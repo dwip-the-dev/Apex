@@ -143,8 +143,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.kotlinx.coroutines.test)
 
-    // GeckoView
-    implementation(libs.geckoview)
+    // GeckoView - use a known stable version
+    // implementation("org.mozilla.geckoview:geckoview:120.0.20231128034946")
+    // For now, comment out to test build without GeckoView
+    // implementation(libs.geckoview)
 
     // Testing
     testImplementation(libs.junit)
