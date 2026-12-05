@@ -1,0 +1,62 @@
+package com.apex.browser.data
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Bookmark(
+    val id: Long = 0L,
+    val title: String,
+    val url: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class HistoryEntry(
+    val id: Long = 0L,
+    val title: String,
+    val url: String,
+    val visitedAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class DownloadEntry(
+    val id: Long = 0L,
+    val systemId: Long = -1L,
+    val fileName: String,
+    val url: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class SearchEngine(
+    val id: Long = 0L,
+    val name: String,
+    val searchUrl: String,
+    val isDefault: Boolean = false
+)
+
+data class AppSettings(
+    val themeMode: Int = 0,
+    val homepage: String = "apex://newtab",
+    val defaultSearchEngineId: Long = 1L,
+    val searchSuggestions: Boolean = true,
+    val shieldsEnabled: Boolean = true,
+    val blockTrackers: Boolean = true,
+    val blockCookies: Boolean = true,
+    val blockFingerprinting: Boolean = true,
+    val httpsOnly: Boolean = false
+)
+
+data class ShieldsStats(
+    val trackersBlocked: Int = 0,
+    val adsBlocked: Int = 0,
+    val httpsUpgrades: Int = 0
+)
+
+val DEFAULT_SEARCH_ENGINES = listOf(
+    SearchEngine(1L, "DuckDuckGo", "https://duckduckgo.com/?q=%s", true),
+    SearchEngine(2L, "Google", "https://www.google.com/search?q=%s"),
+    SearchEngine(3L, "Bing", "https://www.bing.com/search?q=%s"),
+    SearchEngine(4L, "Brave Search", "https://search.brave.com/search?q=%s"),
+    SearchEngine(5L, "Startpage", "https://www.startpage.com/sp/search?q=%s")
+)

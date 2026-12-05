@@ -1,240 +1,289 @@
 package com.apex.browser.ui
 
 import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import com.apex.browser.ApexApplication
-import com.apex.browser.data.local.ApexDatabase
-import com.apex.browser.data.local.BookmarkEntity
-import com.apex.browser.data.local.HistoryEntity
-import com.apex.browser.data.preferences.PreferencesRepository
-import com.apex.browser.engine.GeckoViewManager
-import com.apex.browser.shields.ShieldsManager
-import com.apex.browser.ui.components.BookmarkItem
-import com.apex.browser.ui.components.RecentSite
-import com.apex.browser.util.AppExecutors
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import com.apex.browser.data.AppSettings
+import com.apex.browser.data.DEFAULT_SEARCH_ENGINES
+import com.apex.browser.data.DownloadEntry
+import com.apex.browser.engine.BrowserEngine
+import com.apex.browser.engine.SessionListener
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import timber.log.Timber
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebResponse
+
+class BrowserTab(
+    val id: Long,
+    val isPrivate: Boolean,
+    val session: GeckoSession
+) {
+    var title by mutableStateOf("New Tab")
+    var url by mutableStateOf("")
+    var progress by mutableStateOf(0)
+    var isLoading by mutableStateOf(false)
+    var canGoBack by mutableStateOf(false)
+    var canGoForward by mutableStateOf(false)
+    var isSecure by mutableStateOf(false)
+    var desktopMode by mutableStateOf(false)
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val apexApp = application as ApexApplication
-    private val database: ApexDatabase = apexApp.getDatabase()
-    private val preferencesRepository: PreferencesRepository = apexApp.getPreferencesRepository()
-    private val geckoViewManager: GeckoViewManager = apexApp.getGeckoViewManager()
-    private val shieldsManager: ShieldsManager = apexApp.getShieldsManager()
-    private val appExecutors: AppExecutors = apexApp.getAppExecutors()
+    private val app = application as ApexApplication
+    private val prefs = app.preferences
+    private val engine: BrowserEngine? = app.engine
+    private val downloads = app.downloads
+    private val shields = app.shields
 
-    // UI State
-    private val _addressText = MutableLiveData<String>("")
-    val addressText: LiveData<String> = _addressText
+    val engineError: String? =
+        if (engine == null) "GeckoView could not start on this device." else null
 
-    private val _isLoading = MutableLiveData<Boolean>(false)
-    val isLoading: LiveData<Boolean> = _isLoading
+    val tabs = mutableStateListOf<BrowserTab>()
+    var activeTab by mutableStateOf<BrowserTab?>(null)
+        private set
 
-    private val _canGoBack = MutableLiveData<Boolean>(false)
-    val canGoBack: LiveData<Boolean> = _canGoBack
+    val settings = prefs.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+    val bookmarks = prefs.bookmarks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val history = prefs.history.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val downloadsList = prefs.downloads.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val searchEngines = prefs.searchEngines.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        DEFAULT_SEARCH_ENGINES
+    )
 
-    private val _canGoForward = MutableLiveData<Boolean>(false)
-    val canGoForward: LiveData<Boolean> = _canGoForward
+    val shieldsStats = shields.stats
 
-    private val _currentTitle = MutableLiveData<String>("")
-    val currentTitle: LiveData<String> = _currentTitle
-
-    private val _currentUrl = MutableLiveData<String>("")
-    val currentUrl: LiveData<String> = _currentUrl
-
-    private val _shieldsStatus = MutableLiveData<ShieldsStatus>()
-    val shieldsStatus: LiveData<ShieldsStatus> = _shieldsStatus
-
-    private val _tabCount = MutableLiveData<Int>(0)
-    val tabCount: LiveData<Int> = _tabCount
-
-    private val _isPrivate = MutableLiveData<Boolean>(false)
-    val isPrivate: LiveData<Boolean> = _isPrivate
-
-    // Recent sites and bookmarks for new tab page
-    private val _recentSites = MutableLiveData<List<RecentSite>>(emptyList())
-    val recentSites: LiveData<List<RecentSite>> = _recentSites
-
-    private val _bookmarks = MutableLiveData<List<BookmarkItem>>(emptyList())
-    val bookmarks: LiveData<List<BookmarkItem>> = _bookmarks
+    private var nextTabId = 0L
 
     init {
-        loadInitialData()
-        observeShields()
-    }
-
-    private fun loadInitialData() {
-        viewModelScope.launch {
-            // Load recent sites from history
-            loadRecentSites()
-
-            // Load bookmarks
-            loadBookmarks()
+        viewModelScope.launch { prefs.ensureSeeded() }
+        if (engine != null) {
+            newTab()
         }
     }
 
-    private fun loadRecentSites() {
-        appExecutors.getIoExecutor().execute {
-            try {
-                val history = database.historyDao().getHistory(20, 0).first()
-                val sites = history
-                    .filter { it.title != null && it.title!.isNotBlank() }
-                    .distinctBy { it.domain }
-                    .take(8)
-                    .map { RecentSite(
-                        title = it.title!!,
-                        url = it.url,
-                        domain = it.domain,
-                        faviconUrl = it.faviconUrl,
-                        lastVisited = it.visitTime
-                    ) }
-                _recentSites.postValue(sites)
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to load recent sites")
+    // ---- Tabs ----
+
+    fun newTab(isPrivate: Boolean = false, url: String? = null) {
+        val eng = engine ?: return
+        val id = ++nextTabId
+        var tab: BrowserTab? = null
+
+        val session = eng.createSession(isPrivate, object : SessionListener {
+            override fun onTitle(title: String) {
+                if (title.isNotBlank()) tab?.title = title
+            }
+
+            override fun onLocation(location: String) {
+                tab?.let {
+                    it.url = location
+                    it.isSecure = location.startsWith("https://")
+                }
+            }
+
+            override fun onProgress(progress: Int) {
+                tab?.progress = progress
+            }
+
+            override fun onPageStart(url: String) {
+                tab?.isLoading = true
+            }
+
+            override fun onPageStop(success: Boolean) {
+                tab?.let {
+                    it.isLoading = false
+                    it.progress = 100
+                    if (success && !it.isPrivate) {
+                        viewModelScope.launch { prefs.addHistory(it.title, it.url) }
+                    }
+                }
+            }
+
+            override fun onCanGoBack(value: Boolean) {
+                tab?.canGoBack = value
+            }
+
+            override fun onCanGoForward(value: Boolean) {
+                tab?.canGoForward = value
+            }
+
+            override fun onTrackerBlocked(url: String) {
+                shields.onBlocked(url)
+            }
+
+            override fun onDownload(response: WebResponse) {
+                val name = response.uri
+                    .substringAfterLast('/')
+                    .substringBefore('?')
+                    .ifBlank { null }
+                downloads.enqueue(response.uri, name, null)
+            }
+        })
+
+        val created = BrowserTab(id, isPrivate, session)
+        tab = created
+        tabs.add(created)
+        activeTab = created
+
+        if (!url.isNullOrBlank()) {
+            created.url = url
+            session.loadUri(url)
+        } else {
+            loadHomepage(created)
+        }
+    }
+
+    fun selectTab(tab: BrowserTab) {
+        activeTab = tab
+    }
+
+    fun closeTab(tab: BrowserTab) {
+        runCatching { tab.session.close() }
+        tabs.remove(tab)
+        if (activeTab == tab) {
+            activeTab = tabs.lastOrNull()
+            if (activeTab == null) {
+                newTab()
             }
         }
     }
 
-    private fun loadBookmarks() {
-        appExecutors.getIoExecutor().execute {
-            try {
-                val bookmarksList = database.bookmarkDao().getAll().first()
-                val items = bookmarksList
-                    .take(8)
-                    .map { BookmarkItem(
-                        id = it.id,
-                        title = it.title,
-                        url = it.url,
-                        folderId = it.folderId
-                    ) }
-                _bookmarks.postValue(items)
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to load bookmarks")
-            }
-        }
-    }
+    // ---- Navigation ----
 
-    private fun observeShields() {
-        viewModelScope.launch {
-            shieldsManager.getShieldsStatus("").let { status ->
-                _shieldsStatus.postValue(status)
-            }
-        }
-    }
-
-    // Actions
-    fun onAddressChanged(text: String) {
-        _addressText.value = text
-    }
-
-    fun onAddressSubmitted(text: String) {
-        val url = normalizeUrl(text)
-        _addressText.value = url
-        loadUrl(url)
-    }
-
-    fun loadUrl(url: String) {
-        _isLoading.value = true
-        // Actual loading happens in the GeckoSessionWrapper
-        // This would be called from the UI layer with the session
-    }
-
-    fun onPageLoadStart(url: String) {
-        _isLoading.value = true
-        _currentUrl.value = url
-    }
-
-    fun onPageLoadStop(url: String, success: Boolean) {
-        _isLoading.value = false
-        if (success) {
-            _currentUrl.value = url
-        }
-    }
-
-    fun onTitleChanged(title: String?) {
-        _currentTitle.value = title ?: ""
-    }
-
-    fun onNavigationStateChanged(canGoBack: Boolean, canGoForward: Boolean) {
-        _canGoBack.value = canGoBack
-        _canGoForward.value = canGoForward
+    fun loadAddress(input: String) {
+        val tab = activeTab ?: return
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        val url = normalizeInput(trimmed)
+        tab.url = url
+        tab.session.loadUri(url)
     }
 
     fun goBack() {
-        // Handled by session
+        activeTab?.session?.goBack()
     }
 
     fun goForward() {
-        // Handled by session
+        activeTab?.session?.goForward()
     }
 
     fun reload() {
-        // Handled by session
+        activeTab?.session?.reload()
     }
 
     fun stop() {
-        // Handled by session
+        activeTab?.session?.stop()
     }
 
-    fun toggleShields() {
-        // Toggle shields for current site
+    fun goHome() {
+        activeTab?.let { loadHomepage(it) }
     }
 
-    fun openShieldsPanel() {
-        // Show shields bottom sheet
+    fun toggleDesktopMode() {
+        val tab = activeTab ?: return
+        val desktop = !tab.desktopMode
+        tab.desktopMode = desktop
+        tab.session.settings.setUserAgentMode(
+            if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        )
+        tab.session.reload()
     }
 
-    fun newTab(isPrivate: Boolean = false) {
-        // Create new tab
+    private fun loadHomepage(tab: BrowserTab) {
+        val home = settings.value.homepage
+        if (home.isBlank() || home == "apex://newtab") {
+            tab.url = ""
+            tab.title = "New Tab"
+        } else {
+            tab.url = home
+            tab.session.loadUri(home)
+        }
     }
 
-    fun closeTab(tabId: Long) {
-        // Close tab
-    }
-
-    private fun normalizeUrl(input: String): String {
-        val trimmed = input.trim()
-        if (trimmed.isEmpty()) return ""
-
-        // Check if it's a valid URL
-        if (trimmed.contains(".") && !trimmed.contains(" ") && (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.contains("."))) {
-            if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-                return "https://$trimmed"
-            }
-            return trimmed
+    private fun normalizeInput(input: String): String {
+        if (input.startsWith("http://", true) ||
+            input.startsWith("https://", true) ||
+            input.startsWith("about:", true) ||
+            input.startsWith("file:", true)
+        ) {
+            return input
         }
 
-        // Otherwise treat as search query
-        val searchEngine = getDefaultSearchEngine()
-        return String.format(searchEngine, Uri.encode(trimmed))
+        val looksLikeHost = !input.contains(' ') && (input.contains('.') || input == "localhost")
+        if (looksLikeHost) {
+            return "https://$input"
+        }
+
+        val currentSettings = settings.value
+        val template = searchEngines.value
+            .firstOrNull { it.id == currentSettings.defaultSearchEngineId }
+            ?.searchUrl
+            ?: "https://duckduckgo.com/?q=%s"
+
+        return template.replace("%s", Uri.encode(input))
     }
 
-    private fun getDefaultSearchEngine(): String {
-        // Get from preferences
-        return "https://duckduckgo.com/?q=%s"
+    // ---- Bookmarks / History ----
+
+    fun bookmarkCurrent() {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) return
+        viewModelScope.launch { prefs.addBookmark(tab.title, tab.url) }
     }
 
-    fun updateShieldsStatus(status: ShieldsStatus) {
-        _shieldsStatus.postValue(status)
+    fun removeBookmark(id: Long) {
+        viewModelScope.launch { prefs.removeBookmark(id) }
     }
 
-    fun updateTabCount(count: Int) {
-        _tabCount.postValue(count)
+    fun removeHistory(id: Long) {
+        viewModelScope.launch { prefs.removeHistory(id) }
     }
 
-    fun setPrivateMode(isPrivate: Boolean) {
-        _isPrivate.postValue(isPrivate)
+    fun clearHistory() {
+        viewModelScope.launch { prefs.clearHistory() }
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        // Cleanup
+    // ---- Downloads ----
+
+    fun openDownload(entry: DownloadEntry) = downloads.open(entry)
+
+    fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
+
+    // ---- Search engines ----
+
+    fun setDefaultSearchEngine(id: Long) {
+        viewModelScope.launch { prefs.setDefaultSearchEngineId(id) }
     }
+
+    fun addSearchEngine(name: String, searchUrl: String) {
+        viewModelScope.launch { prefs.addSearchEngine(name, searchUrl) }
+    }
+
+    fun removeSearchEngine(id: Long) {
+        viewModelScope.launch { prefs.removeSearchEngine(id) }
+    }
+
+    // ---- Settings ----
+
+    fun setThemeMode(value: Int) = viewModelScope.launch { prefs.setThemeMode(value) }
+    fun setHomepage(value: String) = viewModelScope.launch { prefs.setHomepage(value) }
+    fun setSearchSuggestions(value: Boolean) = viewModelScope.launch { prefs.setSearchSuggestions(value) }
+    fun setShieldsEnabled(value: Boolean) = viewModelScope.launch { prefs.setShieldsEnabled(value) }
+    fun setBlockTrackers(value: Boolean) = viewModelScope.launch { prefs.setBlockTrackers(value) }
+    fun setBlockCookies(value: Boolean) = viewModelScope.launch { prefs.setBlockCookies(value) }
+    fun setBlockFingerprinting(value: Boolean) = viewModelScope.launch { prefs.setBlockFingerprinting(value) }
+    fun setHttpsOnly(value: Boolean) = viewModelScope.launch { prefs.setHttpsOnly(value) }
+
+    fun resetShieldsStatistics() = shields.reset()
 }

@@ -47,6 +47,7 @@
     <color name="apex_info">#60A5FA</color>
 
     <!-- Ripple / Pressed States -->
+    <color name="apex_ripple">#FFFFFF1A</color>
     <color name="apex_ripple_light">#0000001A</color>
     <color name="apex_ripple_dark">#FFFFFF1A</color>
 
