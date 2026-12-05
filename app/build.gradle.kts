@@ -120,7 +120,6 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.constraintlayout.compose)
 
     // Room Database
     implementation(libs.androidx.room.runtime)
@@ -130,27 +129,14 @@ dependencies {
     // DataStore (Preferences)
     implementation(libs.androidx.datastore.preferences)
 
-    // Preferences (for settings screen fallback)
-    implementation(libs.androidx.preference)
-
     // WorkManager
     implementation(libs.androidx.work.runtime.ktx)
 
     // Networking
     implementation(libs.okhttp)
 
-    // Image loading
-    implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
-
-    // Media
-    implementation(libs.media3.exoplayer)
-    implementation(libs.media3.ui)
-    implementation(libs.media3.datasource.okhttp)
-
     // Security
     implementation(libs.androidx.security.crypto)
-    implementation(libs.androidx.exifinterface)
 
     // Serialization & Coroutines
     implementation(libs.kotlinx.serialization.json)
