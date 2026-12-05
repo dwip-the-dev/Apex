@@ -1,204 +1,242 @@
 package com.apex.browser.data
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
 
-private val Context.apexDataStore: DataStore<Preferences> by preferencesDataStore(name = "apex_preferences")
-
+/**
+ * Lightweight persistence built on [SharedPreferences] and kotlinx.serialization.
+ *
+ * Structured data (bookmarks, history, downloads, search engines) is stored as
+ * JSON strings; simple settings are stored as individual preference entries.
+ * In-memory [StateFlow]s keep the Compose UI reactive without needing a
+ * database or DataStore.
+ */
 class PreferencesRepository(context: Context) {
 
-    private val dataStore = context.applicationContext.apexDataStore
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE)
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
     private object Keys {
-        val THEME_MODE = intPreferencesKey("theme_mode")
-        val HOMEPAGE = stringPreferencesKey("homepage")
-        val DEFAULT_SEARCH_ENGINE_ID = longPreferencesKey("default_search_engine_id")
-        val SEARCH_SUGGESTIONS = booleanPreferencesKey("search_suggestions")
-        val SHIELDS_ENABLED = booleanPreferencesKey("shields_enabled")
-        val BLOCK_TRACKERS = booleanPreferencesKey("block_trackers")
-        val BLOCK_COOKIES = booleanPreferencesKey("block_cookies")
-        val BLOCK_FINGERPRINTING = booleanPreferencesKey("block_fingerprinting")
-        val HTTPS_ONLY = booleanPreferencesKey("https_only")
+        const val THEME_MODE = "theme_mode"
+        const val HOMEPAGE = "homepage"
+        const val DEFAULT_SEARCH_ENGINE_ID = "default_search_engine_id"
+        const val SEARCH_SUGGESTIONS = "search_suggestions"
+        const val SHIELDS_ENABLED = "shields_enabled"
+        const val BLOCK_TRACKERS = "block_trackers"
+        const val BLOCK_COOKIES = "block_cookies"
+        const val BLOCK_FINGERPRINTING = "block_fingerprinting"
+        const val HTTPS_ONLY = "https_only"
 
-        val BOOKMARKS = stringPreferencesKey("bookmarks_json")
-        val HISTORY = stringPreferencesKey("history_json")
-        val DOWNLOADS = stringPreferencesKey("downloads_json")
-        val SEARCH_ENGINES = stringPreferencesKey("search_engines_json")
-    }
-
-    val settings: Flow<AppSettings> = dataStore.data.map { prefs ->
-        AppSettings(
-            themeMode = prefs[Keys.THEME_MODE] ?: 0,
-            homepage = prefs[Keys.HOMEPAGE] ?: "apex://newtab",
-            defaultSearchEngineId = prefs[Keys.DEFAULT_SEARCH_ENGINE_ID] ?: 1L,
-            searchSuggestions = prefs[Keys.SEARCH_SUGGESTIONS] ?: true,
-            shieldsEnabled = prefs[Keys.SHIELDS_ENABLED] ?: true,
-            blockTrackers = prefs[Keys.BLOCK_TRACKERS] ?: true,
-            blockCookies = prefs[Keys.BLOCK_COOKIES] ?: true,
-            blockFingerprinting = prefs[Keys.BLOCK_FINGERPRINTING] ?: true,
-            httpsOnly = prefs[Keys.HTTPS_ONLY] ?: false
-        )
-    }
-
-    val bookmarks: Flow<List<Bookmark>> = dataStore.data.map { prefs ->
-        decodeList(prefs[Keys.BOOKMARKS], Bookmark.serializer())
-            .sortedByDescending { it.createdAt }
-    }
-
-    val history: Flow<List<HistoryEntry>> = dataStore.data.map { prefs ->
-        decodeList(prefs[Keys.HISTORY], HistoryEntry.serializer())
-            .sortedByDescending { it.visitedAt }
-    }
-
-    val downloads: Flow<List<DownloadEntry>> = dataStore.data.map { prefs ->
-        decodeList(prefs[Keys.DOWNLOADS], DownloadEntry.serializer())
-            .sortedByDescending { it.createdAt }
-    }
-
-    val searchEngines: Flow<List<SearchEngine>> = dataStore.data.map { prefs ->
-        decodeList(prefs[Keys.SEARCH_ENGINES], SearchEngine.serializer())
-            .ifEmpty { DEFAULT_SEARCH_ENGINES }
-    }
-
-    suspend fun ensureSeeded() {
-        dataStore.edit { prefs ->
-            if (prefs[Keys.SEARCH_ENGINES].isNullOrBlank()) {
-                prefs[Keys.SEARCH_ENGINES] = encodeList(DEFAULT_SEARCH_ENGINES, SearchEngine.serializer())
-            }
-            if (prefs[Keys.HOMEPAGE].isNullOrBlank()) {
-                prefs[Keys.HOMEPAGE] = "apex://newtab"
-            }
-        }
+        const val BOOKMARKS = "bookmarks_json"
+        const val HISTORY = "history_json"
+        const val DOWNLOADS = "downloads_json"
+        const val SEARCH_ENGINES = "search_engines_json"
     }
 
     // ---- Settings ----
 
-    suspend fun setThemeMode(value: Int) = dataStore.edit { it[Keys.THEME_MODE] = value }
-    suspend fun setHomepage(value: String) = dataStore.edit { it[Keys.HOMEPAGE] = value }
-    suspend fun setDefaultSearchEngineId(value: Long) = dataStore.edit { it[Keys.DEFAULT_SEARCH_ENGINE_ID] = value }
-    suspend fun setSearchSuggestions(value: Boolean) = dataStore.edit { it[Keys.SEARCH_SUGGESTIONS] = value }
-    suspend fun setShieldsEnabled(value: Boolean) = dataStore.edit { it[Keys.SHIELDS_ENABLED] = value }
-    suspend fun setBlockTrackers(value: Boolean) = dataStore.edit { it[Keys.BLOCK_TRACKERS] = value }
-    suspend fun setBlockCookies(value: Boolean) = dataStore.edit { it[Keys.BLOCK_COOKIES] = value }
-    suspend fun setBlockFingerprinting(value: Boolean) = dataStore.edit { it[Keys.BLOCK_FINGERPRINTING] = value }
-    suspend fun setHttpsOnly(value: Boolean) = dataStore.edit { it[Keys.HTTPS_ONLY] = value }
+    private val _settings = MutableStateFlow(readSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    // ---- Collections ----
+
+    private val _bookmarks = MutableStateFlow(
+        readList(Keys.BOOKMARKS, Bookmark.serializer()).sortedByDescending { it.createdAt }
+    )
+    val bookmarks: StateFlow<List<Bookmark>> = _bookmarks.asStateFlow()
+
+    private val _history = MutableStateFlow(
+        readList(Keys.HISTORY, HistoryEntry.serializer()).sortedByDescending { it.visitedAt }
+    )
+    val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+
+    private val _downloads = MutableStateFlow(
+        readList(Keys.DOWNLOADS, DownloadEntry.serializer()).sortedByDescending { it.createdAt }
+    )
+    val downloads: StateFlow<List<DownloadEntry>> = _downloads.asStateFlow()
+
+    private val _searchEngines = MutableStateFlow(
+        readList(Keys.SEARCH_ENGINES, SearchEngine.serializer()).ifEmpty { DEFAULT_SEARCH_ENGINES }
+    )
+    val searchEngines: StateFlow<List<SearchEngine>> = _searchEngines.asStateFlow()
+
+    suspend fun ensureSeeded() {
+        if (!prefs.contains(Keys.SEARCH_ENGINES)) {
+            writeList(Keys.SEARCH_ENGINES, DEFAULT_SEARCH_ENGINES, SearchEngine.serializer())
+            _searchEngines.value = DEFAULT_SEARCH_ENGINES
+        }
+        if (!prefs.contains(Keys.HOMEPAGE)) {
+            prefs.edit().putString(Keys.HOMEPAGE, "apex://newtab").apply()
+        }
+    }
+
+    // ---- Settings setters ----
+
+    suspend fun setThemeMode(value: Int) = updateSettings { it.copy(themeMode = value) }
+    suspend fun setHomepage(value: String) = updateSettings { it.copy(homepage = value) }
+    suspend fun setDefaultSearchEngineId(value: Long) =
+        updateSettings { it.copy(defaultSearchEngineId = value) }
+
+    suspend fun setSearchSuggestions(value: Boolean) =
+        updateSettings { it.copy(searchSuggestions = value) }
+
+    suspend fun setShieldsEnabled(value: Boolean) =
+        updateSettings { it.copy(shieldsEnabled = value) }
+
+    suspend fun setBlockTrackers(value: Boolean) =
+        updateSettings { it.copy(blockTrackers = value) }
+
+    suspend fun setBlockCookies(value: Boolean) =
+        updateSettings { it.copy(blockCookies = value) }
+
+    suspend fun setBlockFingerprinting(value: Boolean) =
+        updateSettings { it.copy(blockFingerprinting = value) }
+
+    suspend fun setHttpsOnly(value: Boolean) = updateSettings { it.copy(httpsOnly = value) }
 
     // ---- Bookmarks ----
 
     suspend fun addBookmark(title: String, url: String) {
         if (url.isBlank()) return
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.BOOKMARKS], Bookmark.serializer())
-                .filterNot { it.url == url }
-            val bookmark = Bookmark(
-                id = nextId(),
-                title = title.ifBlank { url },
-                url = url
-            )
-            prefs[Keys.BOOKMARKS] = encodeList(listOf(bookmark) + current, Bookmark.serializer())
-        }
+        val current = _bookmarks.value.filterNot { it.url == url }
+        val bookmark = Bookmark(
+            id = nextId(),
+            title = title.ifBlank { url },
+            url = url
+        )
+        val updated = (listOf(bookmark) + current).sortedByDescending { it.createdAt }
+        _bookmarks.value = updated
+        writeList(Keys.BOOKMARKS, updated, Bookmark.serializer())
     }
 
     suspend fun removeBookmark(id: Long) {
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.BOOKMARKS], Bookmark.serializer())
-            prefs[Keys.BOOKMARKS] = encodeList(current.filterNot { it.id == id }, Bookmark.serializer())
-        }
+        val updated = _bookmarks.value.filterNot { it.id == id }
+        _bookmarks.value = updated
+        writeList(Keys.BOOKMARKS, updated, Bookmark.serializer())
     }
 
     // ---- History ----
 
     suspend fun addHistory(title: String, url: String) {
         if (url.isBlank() || !url.startsWith("http")) return
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.HISTORY], HistoryEntry.serializer())
-            if (current.firstOrNull()?.url == url) return@edit
-            val entry = HistoryEntry(
-                id = nextId(),
-                title = title.ifBlank { url },
-                url = url
-            )
-            prefs[Keys.HISTORY] = encodeList((listOf(entry) + current).take(1000), HistoryEntry.serializer())
-        }
+        val current = _history.value
+        if (current.firstOrNull()?.url == url) return
+        val entry = HistoryEntry(
+            id = nextId(),
+            title = title.ifBlank { url },
+            url = url
+        )
+        val updated = (listOf(entry) + current).take(1000)
+        _history.value = updated
+        writeList(Keys.HISTORY, updated, HistoryEntry.serializer())
     }
 
     suspend fun removeHistory(id: Long) {
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.HISTORY], HistoryEntry.serializer())
-            prefs[Keys.HISTORY] = encodeList(current.filterNot { it.id == id }, HistoryEntry.serializer())
-        }
+        val updated = _history.value.filterNot { it.id == id }
+        _history.value = updated
+        writeList(Keys.HISTORY, updated, HistoryEntry.serializer())
     }
 
-    suspend fun clearHistory() = dataStore.edit { it.remove(Keys.HISTORY) }
+    suspend fun clearHistory() {
+        _history.value = emptyList()
+        prefs.edit().remove(Keys.HISTORY).apply()
+    }
 
     // ---- Downloads ----
 
     suspend fun addDownload(entry: DownloadEntry) {
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.DOWNLOADS], DownloadEntry.serializer())
-            prefs[Keys.DOWNLOADS] = encodeList(listOf(entry) + current, DownloadEntry.serializer())
-        }
+        val updated = listOf(entry) + _downloads.value
+        _downloads.value = updated
+        writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
     }
 
     suspend fun removeDownload(id: Long) {
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.DOWNLOADS], DownloadEntry.serializer())
-            prefs[Keys.DOWNLOADS] = encodeList(current.filterNot { it.id == id }, DownloadEntry.serializer())
-        }
+        val updated = _downloads.value.filterNot { it.id == id }
+        _downloads.value = updated
+        writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
     }
 
     // ---- Search engines ----
 
     suspend fun addSearchEngine(name: String, searchUrl: String) {
         if (name.isBlank() || searchUrl.isBlank()) return
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.SEARCH_ENGINES], SearchEngine.serializer())
-                .ifEmpty { DEFAULT_SEARCH_ENGINES }
-            val engine = SearchEngine(id = nextId(), name = name, searchUrl = searchUrl)
-            prefs[Keys.SEARCH_ENGINES] = encodeList(current + engine, SearchEngine.serializer())
-        }
+        val engine = SearchEngine(id = nextId(), name = name, searchUrl = searchUrl)
+        val updated = _searchEngines.value + engine
+        _searchEngines.value = updated
+        writeList(Keys.SEARCH_ENGINES, updated, SearchEngine.serializer())
     }
 
     suspend fun removeSearchEngine(id: Long) {
-        dataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.SEARCH_ENGINES], SearchEngine.serializer())
-                .ifEmpty { DEFAULT_SEARCH_ENGINES }
-            val remaining = current.filterNot { it.id == id }
-            val defaultId = prefs[Keys.DEFAULT_SEARCH_ENGINE_ID] ?: 1L
-            if (defaultId == id) {
-                prefs[Keys.DEFAULT_SEARCH_ENGINE_ID] = remaining.firstOrNull()?.id ?: 1L
-            }
-            prefs[Keys.SEARCH_ENGINES] = encodeList(remaining, SearchEngine.serializer())
+        val remaining = _searchEngines.value.filterNot { it.id == id }
+        _searchEngines.value = remaining
+        writeList(Keys.SEARCH_ENGINES, remaining, SearchEngine.serializer())
+
+        if (_settings.value.defaultSearchEngineId == id) {
+            updateSettings { it.copy(defaultSearchEngineId = remaining.firstOrNull()?.id ?: 1L) }
         }
     }
 
-    private fun <T> decodeList(raw: String?, serializer: KSerializer<T>): List<T> {
+    // ---- Helpers ----
+
+    private fun readSettings(): AppSettings {
+        return AppSettings(
+            themeMode = prefs.getInt(Keys.THEME_MODE, 0),
+            homepage = prefs.getString(Keys.HOMEPAGE, "apex://newtab") ?: "apex://newtab",
+            defaultSearchEngineId = prefs.getLong(Keys.DEFAULT_SEARCH_ENGINE_ID, 1L),
+            searchSuggestions = prefs.getBoolean(Keys.SEARCH_SUGGESTIONS, true),
+            shieldsEnabled = prefs.getBoolean(Keys.SHIELDS_ENABLED, true),
+            blockTrackers = prefs.getBoolean(Keys.BLOCK_TRACKERS, true),
+            blockCookies = prefs.getBoolean(Keys.BLOCK_COOKIES, true),
+            blockFingerprinting = prefs.getBoolean(Keys.BLOCK_FINGERPRINTING, true),
+            httpsOnly = prefs.getBoolean(Keys.HTTPS_ONLY, false)
+        )
+    }
+
+    private fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val updated = transform(_settings.value)
+        _settings.value = updated
+        prefs.edit()
+            .putInt(Keys.THEME_MODE, updated.themeMode)
+            .putString(Keys.HOMEPAGE, updated.homepage)
+            .putLong(Keys.DEFAULT_SEARCH_ENGINE_ID, updated.defaultSearchEngineId)
+            .putBoolean(Keys.SEARCH_SUGGESTIONS, updated.searchSuggestions)
+            .putBoolean(Keys.SHIELDS_ENABLED, updated.shieldsEnabled)
+            .putBoolean(Keys.BLOCK_TRACKERS, updated.blockTrackers)
+            .putBoolean(Keys.BLOCK_COOKIES, updated.blockCookies)
+            .putBoolean(Keys.BLOCK_FINGERPRINTING, updated.blockFingerprinting)
+            .putBoolean(Keys.HTTPS_ONLY, updated.httpsOnly)
+            .apply()
+    }
+
+    private fun <T> readList(key: String, serializer: KSerializer<T>): List<T> {
+        val raw = prefs.getString(key, null)
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             json.decodeFromString(ListSerializer(serializer), raw)
         }.getOrDefault(emptyList())
     }
 
-    private fun <T> encodeList(list: List<T>, serializer: KSerializer<T>): String {
-        return json.encodeToString(ListSerializer(serializer), list)
+    private fun <T> writeList(key: String, list: List<T>, serializer: KSerializer<T>) {
+        prefs.edit()
+            .putString(key, json.encodeToString(ListSerializer(serializer), list))
+            .apply()
     }
 
     private fun nextId(): Long = System.currentTimeMillis() * 1000L + Random.nextInt(1000)
+
+    companion object {
+        private const val STORE_NAME = "apex_preferences"
+    }
 }
