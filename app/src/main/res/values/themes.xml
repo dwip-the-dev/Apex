@@ -21,8 +21,7 @@
         <item name="colorOnSurface">@color/apex_on_surface</item>
         <item name="colorError">@color/apex_error</item>
         <item name="colorOnError">@color/apex_on_error</item>
-        <item name="colorBackground">@color/apex_background</item>
-        <item name="colorOnBackground">@color/apex_on_background</item>
+        <item name="android:colorBackground">@color/apex_background</item>
 
         <!-- Ripple -->
         <item name="colorControlHighlight">@color/apex_ripple</item>
