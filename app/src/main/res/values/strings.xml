@@ -1,0 +1,199 @@
+<resources>
+    <string name="app_name">Apex</string>
+    <string name="app_name_short">Apex</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_tabs">Tabs</string>
+    <string name="nav_bookmarks">Bookmarks</string>
+    <string name="nav_history">History</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Address/Search Bar -->
+    <string name="address_bar_hint">Search or enter address</string>
+    <string name="address_bar_listening">Listening…</string>
+    <string name="search_engine_label">Search engine</string>
+
+    <!-- Shields / Privacy -->
+    <string name="shields_title">Shields</string>
+    <string name="shields_up">Shields Up</string>
+    <string name="shields_down">Shields Down</string>
+    <string name="shields_blocked_count">%d blocked</string>
+    <string name="shields_trackers_blocked">Trackers blocked</string>
+    <string name="shields_ads_blocked">Ads blocked</string>
+    <string name="shields_https_upgraded">HTTPS upgraded</string>
+    <string name="shields_fingerprinting_blocked">Fingerprinting blocked</string>
+    <string name="shields_cookie_protection">Cookie protection</string>
+    <string name="shields_mode_standard">Standard</string>
+    <string name="shields_mode_strict">Strict</string>
+    <string name="shields_mode_custom">Custom</string>
+    <string name="shields_site_controls">Site controls</string>
+    <string name="shields_learn_more">Learn more</string>
+
+    <!-- Tab Management -->
+    <string name="new_tab">New tab</string>
+    <string name="new_private_tab">New private tab</string>
+    <string name="close_tab">Close tab</string>
+    <string name="close_other_tabs">Close other tabs</string>
+    <string name="close_all_tabs">Close all tabs</string>
+    <string name="recently_closed">Recently closed</string>
+    <string name="tab_groups">Tab groups</string>
+    <string name="no_tabs_open">No tabs open</string>
+    <string name="private_browsing_title">Private Browsing</string>
+    <string name="private_browsing_description">Your browsing history, cookies, and site data are not saved.</string>
+
+    <!-- Bookmarks -->
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="add_bookmark">Add bookmark</string>
+    <string name="edit_bookmark">Edit bookmark</string>
+    <string name="delete_bookmark">Delete bookmark</string>
+    <string name="bookmark_folders">Folders</string>
+    <string name="new_folder">New folder</string>
+    <string name="no_bookmarks">No bookmarks yet</string>
+    <string name="import_bookmarks">Import bookmarks</string>
+    <string name="export_bookmarks">Export bookmarks</string>
+
+    <!-- History -->
+    <string name="history_title">History</string>
+    <string name="clear_history">Clear history</string>
+    <string name="clear_history_time_period">Clear history by time period</string>
+    <string name="no_history">No history</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
+    <string name="history_this_week">This week</string>
+    <string name="history_older">Older</string>
+
+    <!-- Downloads -->
+    <string name="downloads_title">Downloads</string>
+    <string name="download_progress">Downloading…</string>
+    <string name="download_paused">Paused</string>
+    <string name="download_complete">Download complete</string>
+    <string name="download_failed">Download failed</string>
+    <string name="open_file">Open file</string>
+    <string name="delete_download">Delete</string>
+    <string name="retry_download">Retry</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_search">Search</string>
+    <string name="settings_privacy">Privacy</string>
+    <string name="settings_security">Security</string>
+    <string name="settings_browsing">Browsing</string>
+    <string name="settings_advanced">Advanced</string>
+    <string name="settings_about">About</string>
+
+    <!-- Appearance Settings -->
+    <string name="setting_theme">Theme</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_system">System default</string>
+    <string name="setting_toolbar_position">Toolbar position</string>
+    <string name="toolbar_top">Top</string>
+    <string name="toolbar_bottom">Bottom</string>
+    <string name="setting_homepage">Homepage</string>
+    <string name="setting_font_size">Font size</string>
+    <string name="setting_accessibility">Accessibility</string>
+
+    <!-- Search Settings -->
+    <string name="setting_default_search_engine">Default search engine</string>
+    <string name="setting_custom_search_engines">Custom search engines</string>
+    <string name="setting_search_suggestions">Search suggestions</string>
+    <string name="search_suggestions_privacy_notice">Suggestions are sent to the search engine as you type.</string>
+
+    <!-- Privacy Settings -->
+    <string name="setting_shields_mode">Shields mode</string>
+    <string name="setting_tracker_protection">Tracker protection</string>
+    <string name="setting_cookie_protection">Cookie protection</string>
+    <string name="setting_fingerprinting_protection">Fingerprinting protection</string>
+    <string name="setting_secure_dns">Secure DNS</string>
+    <string name="setting_https_only">HTTPS only mode</string>
+    <string name="setting_clear_browsing_data">Clear browsing data</string>
+
+    <!-- Security Settings -->
+    <string name="setting_permissions">Permissions</string>
+    <string name="setting_site_security">Site security</string>
+    <string name="setting_certificates">Certificates</string>
+
+    <!-- Browsing Settings -->
+    <string name="setting_tab_behavior">Tab behavior</string>
+    <string name="setting_reader_mode">Reader mode</string>
+    <string name="setting_website_preferences">Website preferences</string>
+
+    <!-- Advanced Settings -->
+    <string name="setting_custom_filter_lists">Custom filter lists</string>
+    <string name="setting_custom_rules">Custom filtering rules</string>
+    <string name="setting_experimental_features">Experimental features</string>
+    <string name="setting_diagnostics">Diagnostics</string>
+
+    <!-- About -->
+    <string name="about_version">Version %s</string>
+    <string name="about_license">Licenses</string>
+    <string name="about_privacy_policy">Privacy policy</string>
+    <string name="about_source_code">Source code</string>
+    <string name="about_report_issue">Report an issue</string>
+
+    <!-- Reader Mode -->
+    <string name="reader_mode_title">Reader mode</string>
+    <string name="reader_mode_unavailable">Reader mode not available for this page</string>
+    <string name="reader_settings">Reader settings</string>
+    <string name="reader_font_size">Font size</string>
+    <string name="reader_theme">Theme</string>
+    <string name="reader_theme_light">Light</string>
+    <string name="reader_theme_dark">Dark</string>
+    <string name="reader_theme_sepia">Sepia</string>
+
+    <!-- Permissions -->
+    <string name="permission_camera">Camera</string>
+    <string name="permission_microphone">Microphone</string>
+    <string name="permission_location">Location</string>
+    <string name="permission_notifications">Notifications</string>
+    <string name="permission_clipboard">Clipboard</string>
+    <string name="permission_popups">Pop-ups</string>
+    <string name="permission_autoplay">Auto-play media</string>
+
+    <!-- Error States -->
+    <string name="error_page_title">Something went wrong</string>
+    <string name="error_connection_failed">Unable to connect</string>
+    <string name="error_page_not_found">Page not found</string>
+    <string name="error_ssl_certificate">Certificate error</string>
+    <string name="try_again">Try again</string>
+    <string name="go_home">Go to homepage</string>
+
+    <!-- Content Descriptions (Accessibility) -->
+    <string name="desc_back">Back</string>
+    <string name="desc_forward">Forward</string>
+    <string name="desc_reload">Reload</string>
+    <string name="desc_stop">Stop</string>
+    <string name="desc_home">Home</string>
+    <string name="desc_tabs">Tabs</string>
+    <string name="desc_menu">Menu</string>
+    <string name="desc_shields">Shields</string>
+    <string name="desc_bookmark">Bookmark</string>
+    <string name="desc_share">Share</string>
+    <string name="desc_more">More</string>
+    <string name="desc_close">Close</string>
+    <string name="desc_new_tab">New tab</string>
+    <string name="desc_private_tab">Private tab</string>
+    <string name="desc_voice_search">Voice search</string>
+    <string name="desc_reader_mode">Reader mode</string>
+    <string name="desc_download">Download</string>
+
+    <!-- Download Notifications -->
+    <string name="download_notification_title">Downloading %s</string>
+    <string name="download_notification_complete">Download complete</string>
+    <string name="download_notification_failed">Download failed</string>
+    <string name="download_notification_action_open">Open</string>
+    <string name="download_notification_action_pause">Pause</string>
+    <string name="download_notification_action_cancel">Cancel</string>
+
+    <!-- Content Blocking -->
+    <string name="filter_lists_updating">Updating filter lists…</string>
+    <string name="filter_lists_updated">Filter lists updated</string>
+    <string name="filter_lists_update_failed">Failed to update filter lists</string>
+    <string name="custom_filter_rule_hint">Enter a custom filter rule (e.g., ||example.com^)</string>
+
+    <!-- Private Browsing Warning -->
+    <string name="private_browsing_notice">Private browsing doesn't make you anonymous. Websites, your ISP, and your employer can still track your activity.</string>
+</resources>

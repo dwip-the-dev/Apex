@@ -1,0 +1,83 @@
+# Gradle
+.gradle/
+build/
+*/build/
+*/build/
+!gradle-wrapper.jar
+
+# Local configuration
+local.properties
+*.local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Keystore
+*.jks
+*.keystore
+keystore.properties
+
+# Build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Generated
+generated/
+*.generated.*
+
+# Logs
+*.log
+
+# Cache
+.caches/
+*.cache
+
+# Test reports
+*/build/reports/
+*/build/test-results/
+
+# Lint
+lint-results*.html
+lint-results*.xml
+
+# Kotlin
+*.klib
+
+# Rust (for adblock-rust JNI)
+target/
+Cargo.lock
+
+# Coverage
+*.ec
+*.exec
+coverage/
+
+# Macros
+*.mconf
+
+# Navigation
+*.navigation
+
+# Room
+schemas/
+
+# DataStore
+datastore/
+
+# Temporary
+tmp/
+temp/
+*.tmp

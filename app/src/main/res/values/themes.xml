@@ -1,0 +1,45 @@
+<resources>
+    <!-- Base theme for Apex - uses Material3 with Compose -->
+    <style name="Theme.Apex" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Status bar & navigation bar -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+
+        <!-- Edge-to-edge -->
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+
+        <!-- Default colors (overridden by Compose) -->
+        <item name="colorPrimary">@color/apex_primary</item>
+        <item name="colorPrimaryVariant">@color/apex_primary_variant</item>
+        <item name="colorOnPrimary">@color/apex_on_primary</item>
+        <item name="colorSecondary">@color/apex_secondary</item>
+        <item name="colorOnSecondary">@color/apex_on_secondary</item>
+        <item name="colorSurface">@color/apex_surface</item>
+        <item name="colorOnSurface">@color/apex_on_surface</item>
+        <item name="colorError">@color/apex_error</item>
+        <item name="colorOnError">@color/apex_on_error</item>
+        <item name="colorBackground">@color/apex_background</item>
+        <item name="colorOnBackground">@color/apex_on_background</item>
+
+        <!-- Ripple -->
+        <item name="colorControlHighlight">@color/apex_ripple</item>
+
+        <!-- Window -->
+        <item name="android:windowBackground">@color/apex_background</item>
+    </style>
+
+    <!-- Splash theme -->
+    <style name="Theme.Apex.Splash" parent="Theme.Apex">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+
+    <!-- Dialog theme -->
+    <style name="Theme.Apex.Dialog" parent="Theme.Material3.DayNight.Dialog">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

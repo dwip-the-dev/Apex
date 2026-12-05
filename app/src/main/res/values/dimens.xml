@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Spacing System (4dp base unit) -->
+    <dimen name="apex_space_0">0dp</dimen>
+    <dimen name="apex_space_1">4dp</dimen>
+    <dimen name="apex_space_2">8dp</dimen>
+    <dimen name="apex_space_3">12dp</dimen>
+    <dimen name="apex_space_4">16dp</dimen>
+    <dimen name="apex_space_5">20dp</dimen>
+    <dimen name="apex_space_6">24dp</dimen>
+    <dimen name="apex_space_7">28dp</dimen>
+    <dimen name="apex_space_8">32dp</dimen>
+    <dimen name="apex_space_10">40dp</dimen>
+    <dimen name="apex_space_12">48dp</dimen>
+    <dimen name="apex_space_16">64dp</dimen>
+
+    <!-- Component Sizing -->
+    <dimen name="apex_toolbar_height">56dp</dimen>
+    <dimen name="apex_toolbar_height_expanded">120dp</dimen>
+    <dimen name="apex_bottom_bar_height">64dp</dimen>
+    <dimen name="apex_tab_bar_height">48dp</dimen>
+    <dimen name="apex_fab_size">56dp</dimen>
+    <dimen name="apex_fab_size_small">40dp</dimen>
+    <dimen name="apex_icon_size_small">20dp</dimen>
+    <dimen name="apex_icon_size_medium">24dp</dimen>
+    <dimen name="apex_icon_size_large">28dp</dimen>
+    <dimen name="apex_avatar_size_small">32dp</dimen>
+    <dimen name="apex_avatar_size_medium">40dp</dimen>
+    <dimen name="apex_avatar_size_large">56dp</dimen>
+
+    <!-- Border Radius -->
+    <dimen name="apex_corner_small">8dp</dimen>
+    <dimen name="apex_corner_medium">12dp</dimen>
+    <dimen name="apex_corner_large">16dp</dimen>
+    <dimen name="apex_corner_full">9999dp</dimen>
+
+    <!-- Elevation / Shadows -->
+    <dimen name="apex_elevation_1">1dp</dimen>
+    <dimen name="apex_elevation_2">3dp</dimen>
+    <dimen name="apex_elevation_3">6dp</dimen>
+    <dimen name="apex_elevation_4">12dp</dimen>
+    <dimen name="apex_elevation_5">24dp</dimen>
+
+    <!-- Stroke -->
+    <dimen name="apex_stroke_hairline">0.5dp</dimen>
+    <dimen name="apex_stroke_thin">1dp</dimen>
+    <dimen name="apex_stroke_medium">2dp</dimen>
+
+    <!-- Text Sizes -->
+    <dimen name="apex_text_xs">11sp</dimen>
+    <dimen name="apex_text_sm">12sp</dimen>
+    <dimen name="apex_text_base">14sp</dimen>
+    <dimen name="apex_text_md">16sp</dimen>
+    <dimen name="apex_text_lg">18sp</dimen>
+    <dimen name="apex_text_xl">20sp</dimen>
+    <dimen name="apex_text_2xl">24sp</dimen>
+    <dimen name="apex_text_3xl">30sp</dimen>
+    <dimen name="apex_text_4xl">36sp</dimen>
+
+    <!-- Line Heights -->
+    <dimen name="apex_line_height_tight">1.2</dimen>
+    <dimen name="apex_line_height_normal">1.5</dimen>
+    <dimen name="apex_line_height_relaxed">1.75</dimen>
+
+    <!-- Tab Switcher -->
+    <dimen name="apex_tab_preview_height">180dp</dimen>
+    <dimen name="apex_tab_preview_width">120dp</dimen>
+
+    <!-- Address Bar -->
+    <dimen name="apex_address_bar_height">48dp</dimen>
+    <dimen name="apex_address_bar_horizontal_padding">16dp</dimen>
+
+    <!-- Bottom Sheet -->
+    <dimen name="apex_bottom_sheet_peek_height">80dp</dimen>
+    <dimen name="apex_bottom_sheet_max_height">0.9</dimen>
+
+    <!-- Card -->
+    <dimen name="apex_card_elevation">2dp</dimen>
+    <dimen name="apex_card_corner">12dp</dimen>
+
+    <!-- Insets (System Bars) -->
+    <dimen name="apex_status_bar_height">0dp</dimen> <!-- Calculated at runtime -->
+    <dimen name="apex_nav_bar_height">0dp</dimen> <!-- Calculated at runtime -->
+</resources>
