@@ -41,6 +41,7 @@ jobs:
           api-level: 37
           ndk-version: r27c
           build-tools-version: 37.0.0
+          licenses: all
 
       - name: Cache GeckoView
         uses: actions/cache@v4
@@ -115,6 +116,7 @@ jobs:
           api-level: 37
           ndk-version: r27c
           build-tools-version: 37.0.0
+          licenses: all
 
       - name: Write signing keystore
         env:
@@ -178,6 +180,7 @@ jobs:
         with:
           api-level: 37
           build-tools-version: 37.0.0
+          licenses: all
 
       - name: Run Lint
         run: |
