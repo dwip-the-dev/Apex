@@ -39,8 +39,6 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           api-level: 34
-          ndk-version: r26d
-          build-tools-version: 34.0.0
           licenses: all
 
       - name: Cache GeckoView
@@ -114,8 +112,6 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           api-level: 34
-          ndk-version: r26d
-          build-tools-version: 34.0.0
           licenses: all
 
       - name: Write signing keystore
