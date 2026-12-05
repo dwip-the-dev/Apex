@@ -23,9 +23,7 @@ datastore = "1.1.5"
 preference = "1.2.2"
 materialIcons = "1.6.0"
 constraintlayout = "2.2.0"
-
-# GeckoView (defined in gradle.properties)
-# geckoviewVersion = "161.0.20261130185826"
+geckoview = "161.0.20261130185826"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -78,7 +76,7 @@ androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "a
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
 
 # GeckoView - resolved from maven.mozilla.org
-geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version = "${geckoviewVersion}" }
+geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref = "geckoview" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
