@@ -9,13 +9,12 @@ val signingFile = System.getenv("KEYSTORE_FILE")
 
 android {
     namespace = "com.apex.browser"
-    compileSdk = 37
-    compileSdkMinor = 2
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.apex.browser"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
 

@@ -38,9 +38,9 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          api-level: 37
-          ndk-version: r27c
-          build-tools-version: 37.0.0
+          api-level: 34
+          ndk-version: r26d
+          build-tools-version: 34.0.0
           licenses: all
 
       - name: Cache GeckoView
@@ -113,9 +113,9 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          api-level: 37
-          ndk-version: r27c
-          build-tools-version: 37.0.0
+          api-level: 34
+          ndk-version: r26d
+          build-tools-version: 34.0.0
           licenses: all
 
       - name: Write signing keystore
