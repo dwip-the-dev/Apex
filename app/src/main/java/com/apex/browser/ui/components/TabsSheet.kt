@@ -27,21 +27,36 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.apex.browser.ui.MainViewModel
+import com.apex.browser.ui.glass.apexBackdrop
+import com.apex.browser.ui.glass.apexGlass
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val backdrop = apexBackdrop()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = Color.Transparent,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .apexGlass(
+                    backdrop,
+                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                )
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "Tabs",

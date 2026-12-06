@@ -4,8 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,12 +27,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.apex.browser.ApexApplication
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.AddressSuggestion
 import com.apex.browser.ui.components.AddressSuggestions
+import com.apex.browser.ui.components.ApexWallpaper
 import com.apex.browser.ui.components.BrowserToolbar
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
@@ -41,6 +42,8 @@ import com.apex.browser.ui.components.MenuSheet
 import com.apex.browser.ui.components.NewTabPage
 import com.apex.browser.ui.components.PromptDialogHost
 import com.apex.browser.ui.components.TabsSheet
+import com.apex.browser.ui.glass.ProvideApexBackdrop
+import com.apex.browser.ui.glass.rememberApexBackdrop
 import com.apex.browser.ui.panels.BookmarksPanel
 import com.apex.browser.ui.panels.DownloadsPanel
 import com.apex.browser.ui.panels.HistoryPanel
@@ -48,6 +51,7 @@ import com.apex.browser.ui.panels.SearchEnginesPanel
 import com.apex.browser.ui.panels.SettingsPanel
 import com.apex.browser.ui.panels.ShieldsPanel
 import com.apex.browser.ui.theme.ApexTheme
+import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.delay
 import org.mozilla.geckoview.GeckoView
 
@@ -61,14 +65,21 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
     }
 
     ApexTheme(darkTheme = darkTheme) {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            BrowserContent(viewModel = viewModel, onExit = onExit)
+        val backdrop = rememberApexBackdrop()
+        ProvideApexBackdrop(backdrop) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                BrowserContent(viewModel = viewModel, onExit = onExit, backdrop = backdrop)
+            }
         }
     }
 }
 
 @Composable
-private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
+private fun BrowserContent(
+    viewModel: MainViewModel,
+    onExit: () -> Unit,
+    backdrop: com.kyant.backdrop.Backdrop
+) {
     val bookmarks by viewModel.bookmarks.collectAsState()
     val history by viewModel.history.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -113,6 +124,7 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
     BackHandler {
         when {
             viewModel.prompt != null -> viewModel.dismissPrompt()
+            viewModel.contextLink != null -> viewModel.contextLink = null
             panel != null -> panel = null
             showMenu -> showMenu = false
             showTabs -> showTabs = false
@@ -124,74 +136,76 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        // Everything behind the glass is recorded into one backdrop layer.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop)
+        ) {
             if (viewModel.engineError != null) {
+                ApexWallpaper(Modifier.fillMaxSize())
                 EngineError(viewModel.engineError!!)
             } else {
-                if (!viewModel.isFullscreen) {
+                if (active != null) {
+                    GeckoViewHost(viewModel = viewModel, tab = active)
+                }
+                if (active == null || active.url.isBlank()) {
+                    ApexWallpaper(Modifier.fillMaxSize())
+                    NewTabPage(
+                        bookmarks = bookmarks,
+                        isPrivate = active?.isPrivate == true,
+                        onSearch = { viewModel.loadAddress(it) },
+                        onOpenBookmark = { viewModel.loadAddress(it) }
+                    )
+                }
+            }
+        }
+
+        // Floating chrome over the glass.
+        if (viewModel.engineError == null && !viewModel.isFullscreen) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
                     if (viewModel.findBarVisible) {
                         FindInPageBar(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding(),
+                            modifier = Modifier.fillMaxWidth(),
                             onQuery = { viewModel.findInPage(it) },
                             onNext = { viewModel.findNext() },
                             onPrevious = { viewModel.findPrevious() },
                             onClose = { viewModel.hideFindBar() }
                         )
                     } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                        ) {
-                            AddressBar(
-                                modifier = Modifier.fillMaxWidth(),
-                                text = addressText,
-                                onTextChange = { addressText = it },
-                                onSubmit = { viewModel.loadAddress(it) },
-                                isLoading = active?.isLoading == true,
-                                isSecure = active?.isSecure == true,
-                                progress = active?.progress ?: 0,
-                                onReload = { viewModel.reload() },
-                                onStop = { viewModel.stop() },
-                                onShieldsClick = { panel = BrowserPanel.SHIELDS }
+                        AddressBar(
+                            modifier = Modifier.fillMaxWidth(),
+                            text = addressText,
+                            onTextChange = { addressText = it },
+                            onSubmit = { viewModel.loadAddress(it) },
+                            isLoading = active?.isLoading == true,
+                            isSecure = active?.isSecure == true,
+                            progress = active?.progress ?: 0,
+                            onReload = { viewModel.reload() },
+                            onStop = { viewModel.stop() },
+                            onShieldsClick = { panel = BrowserPanel.SHIELDS }
+                        )
+                        if (suggestions.isNotEmpty()) {
+                            AddressSuggestions(
+                                suggestions = suggestions,
+                                onSelect = { suggestion ->
+                                    addressText = suggestion.url
+                                    viewModel.loadAddress(suggestion.url)
+                                }
                             )
-                            if (suggestions.isNotEmpty()) {
-                                AddressSuggestions(
-                                    suggestions = suggestions,
-                                    onSelect = { suggestion ->
-                                        addressText = suggestion.url
-                                        viewModel.loadAddress(suggestion.url)
-                                    }
-                                )
-                            }
                         }
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) {
-                    if (active != null) {
-                        GeckoViewHost(viewModel = viewModel, tab = active)
-                    }
-                    if (active == null || active.url.isBlank()) {
-                        Surface(modifier = Modifier.fillMaxSize()) {
-                            NewTabPage(
-                                bookmarks = bookmarks,
-                                isPrivate = active?.isPrivate == true,
-                                onSearch = { viewModel.loadAddress(it) },
-                                onOpenBookmark = { viewModel.loadAddress(it) }
-                            )
-                        }
-                    }
-                }
+                Spacer(Modifier.weight(1f))
 
                 AnimatedVisibility(
-                    visible = !viewModel.isFullscreen,
+                    visible = true,
                     enter = slideInVertically { it },
                     exit = slideOutVertically { it }
                 ) {
@@ -210,7 +224,7 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
             }
         }
 
-        // Toast / status message
+        // Status messages
         val message = viewModel.toastMessage
         if (message != null) {
             LaunchedEffect(message) {
@@ -221,7 +235,7 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp, vertical = 96.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 containerColor = MaterialTheme.colorScheme.inverseSurface,
                 contentColor = MaterialTheme.colorScheme.inverseOnSurface
             ) {
@@ -248,8 +262,7 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
         panel?.let { current ->
             Surface(modifier = Modifier.fillMaxSize()) {
                 when (current) {
-                    BrowserPanel.TABS -> Unit
-                    BrowserPanel.MENU -> Unit
+                    BrowserPanel.TABS, BrowserPanel.MENU -> Unit
                     BrowserPanel.BOOKMARKS -> BookmarksPanel(
                         viewModel = viewModel,
                         onClose = { panel = null },
@@ -337,27 +350,22 @@ private fun android.content.Context.findActivity(): android.content.Context? {
 
 @Composable
 private fun EngineError(message: String) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+        verticalArrangement = Arrangement.Center
     ) {
+        Text("Browser engine unavailable", style = MaterialTheme.typography.titleLarge)
         Text(
-            text = "Browser engine unavailable",
-            style = MaterialTheme.typography.titleLarge
-        )
-        Text(
-            text = message,
+            message,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 12.dp)
         )
-        Button(onClick = {
-            (context as? android.app.Activity)?.recreate()
-        }) {
+        Button(onClick = { (context as? android.app.Activity)?.recreate() }) {
             Text("Restart the app")
         }
     }

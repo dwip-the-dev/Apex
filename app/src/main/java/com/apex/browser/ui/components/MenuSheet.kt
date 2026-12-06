@@ -37,6 +37,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apex.browser.ui.BrowserPanel
 import com.apex.browser.ui.MainViewModel
+import com.apex.browser.ui.glass.apexBackdrop
+import com.apex.browser.ui.glass.apexGlass
 import com.apex.browser.ui.theme.ApexSemanticColors
 
 private data class QuickAction(val label: String, val icon: ImageVector, val onClick: () -> Unit)
@@ -121,12 +124,24 @@ fun MenuSheet(
         }
     )
 
+    val backdrop = apexBackdrop()
+    val sheetTint = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = Color.Transparent,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .apexGlass(
+                    backdrop,
+                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    sheetTint
+                )
+        ) {
         LazyColumn(modifier = Modifier.padding(bottom = 28.dp)) {
             item {
                 Row(
@@ -200,15 +215,22 @@ fun MenuSheet(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 private fun QuickTile(action: QuickAction, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier.clickable(onClick = action.onClick),
+        modifier = modifier
+            .clickable(onClick = action.onClick)
+            .apexGlass(
+                apexBackdrop(),
+                RoundedCornerShape(18.dp),
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+            ),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = Color.Transparent
     ) {
         Column(
             modifier = Modifier.padding(vertical = 14.dp),

@@ -29,6 +29,20 @@ import com.kyant.backdrop.effects.vibrancy
 @Composable
 fun rememberApexBackdrop(): Backdrop = rememberLayerBackdrop()
 
+/** Shared backdrop so any surface in the tree can refract the page behind it. */
+val LocalApexBackdrop = androidx.compose.runtime.compositionLocalOf<Backdrop?> { null }
+
+@Composable
+fun ProvideApexBackdrop(backdrop: Backdrop, content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalApexBackdrop provides backdrop,
+        content = content
+    )
+}
+
+@Composable
+fun apexBackdrop(): Backdrop = LocalApexBackdrop.current ?: rememberApexBackdrop()
+
 /**
  * Frosted, refractive glass surface. Samples the real content behind it via
  * [Backdrop], so the webpage/wallpaper bends through the material.
