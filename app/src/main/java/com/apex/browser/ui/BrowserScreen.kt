@@ -308,6 +308,8 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         factory = { context ->
             val activity = context.findActivity() ?: context
             GeckoView(activity).apply {
+                // TextureView can be sampled by the liquid-glass backdrop.
+                setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                 if (activity is android.app.Activity) {
                     activityContextDelegate = GeckoView.ActivityContextDelegate { activity }
                 }
