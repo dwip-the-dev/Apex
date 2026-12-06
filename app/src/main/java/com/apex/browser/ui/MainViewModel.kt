@@ -60,7 +60,12 @@ class BrowserTab(
 }
 
 /** Long-pressed page element (link/image) for the context menu. */
-data class ContextLink(val uri: String, val title: String?)
+data class ContextLink(
+    val uri: String,
+    val title: String?,
+    val type: Int = GeckoSession.ContentDelegate.ContextElement.TYPE_NONE,
+    val mediaUri: String = uri
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -97,6 +102,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var contextLink by mutableStateOf<ContextLink?>(null)
 
     var isFullscreen by mutableStateOf(false)
+        private set
+
+    /** Rotates on every new tab so the new tab page never looks identical. */
+    var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt(3))
+        private set
+
+    /** Remote image being viewed full-screen by the user. */
+    var imageViewerUrl by mutableStateOf<String?>(null)
         private set
 
     /** System permissions a website is waiting for (camera/mic/location). */
@@ -172,6 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val eng = engine ?: return
         val id = ++nextTabId
+        wallpaperVariant = kotlin.random.Random.nextInt(3)
         var tab: BrowserTab? = null
 
         val session = eng.createSession(
@@ -239,8 +253,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onContextMenu(element: GeckoSession.ContentDelegate.ContextElement) {
-                val uri = element.linkUri ?: element.srcUri ?: return
-                if (uri.isNotBlank()) contextLink = ContextLink(uri, element.title)
+                val uri = element.linkUri?.takeIf { it.isNotBlank() }
+                    ?: element.srcUri?.takeIf { it.isNotBlank() }
+                    ?: return
+                val media = element.srcUri?.takeIf { it.isNotBlank() } ?: uri
+                contextLink = ContextLink(uri, element.title, element.type, media)
             }
 
             override fun onCloseRequest() {
@@ -591,6 +608,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---- Prompts ----
+
+    fun openImageViewer(url: String) {
+        imageViewerUrl = url
+        contextLink = null
+    }
+
+    fun closeImageViewer() {
+        imageViewerUrl = null
+    }
+
+    fun openMediaInTab() {
+        val link = contextLink ?: return
+        newTab(url = link.mediaUri)
+        contextLink = null
+    }
 
     fun dismissPrompt() {
         prompt?.dismiss()

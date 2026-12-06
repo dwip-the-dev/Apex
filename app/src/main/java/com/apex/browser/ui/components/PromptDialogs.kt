@@ -304,6 +304,20 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Copy link") }
+                if (link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
+                    TextButton(
+                        onClick = { viewModel.openImageViewer(link.mediaUri) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("View image") }
+                }
+                if (link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO ||
+                    link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO
+                ) {
+                    TextButton(
+                        onClick = { viewModel.openMediaInTab() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Open media in tab") }
+                }
                 TextButton(
                     onClick = { viewModel.downloadContextLink(context) },
                     modifier = Modifier.fillMaxWidth()

@@ -355,41 +355,19 @@ fun NewTabPage(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .apexGlass(backdrop, RoundedCornerShape(22.dp), glassTint())
-                        .clickable(onClick = onShields),
-                    shape = RoundedCornerShape(22.dp),
-                    color = Color.Transparent
+                GlassIconButton(
+                    backdrop,
+                    onShields,
+                    Modifier.size(44.dp),
+                    tint = glassTint(),
+                    shape = RoundedCornerShape(20.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = ApexSemanticColors.shieldsUp,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (shieldsEnabled) "Shields On" else "Shields Off",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (shieldsEnabled) Color(0xFF4ADE80) else Color(0xFFCF6679)
-                                )
-                        )
-                    }
+                    Icon(
+                        Icons.Default.Lock,
+                        contentDescription = if (shieldsEnabled) "Shields on" else "Shields off",
+                        tint = if (shieldsEnabled) Color(0xFF4ADE80) else Color(0xFFCF6679),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 Spacer(Modifier.weight(1f))
                 GlassIconButton(backdrop, onTabs, Modifier.size(44.dp),
@@ -416,13 +394,7 @@ fun NewTabPage(
         }
 
         item {
-            Spacer(Modifier.height(36.dp))
-            Image(
-                painter = painterResource(R.drawable.apex_logo),
-                contentDescription = "Apex logo",
-                modifier = Modifier.size(92.dp).clip(RoundedCornerShape(26.dp))
-            )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(46.dp))
             Text(
                 "APEX",
                 fontSize = 38.sp,
@@ -495,10 +467,10 @@ fun NewTabPage(
 
         item {
             val shortcuts = listOf(
-                Triple("YouTube", "https://youtube.com", Color(0xFFFF0000)),
-                Triple("GitHub", "https://github.com", Color(0xFF24292E)),
-                Triple("Discord", "https://discord.com", Color(0xFF5865F2)),
-                Triple("X", "https://x.com", Color(0xFF000000))
+                BrandShortcut("YouTube", "https://youtube.com", R.drawable.ic_brand_youtube),
+                BrandShortcut("GitHub", "https://github.com", R.drawable.ic_brand_github),
+                BrandShortcut("Discord", "https://discord.com", R.drawable.ic_brand_discord),
+                BrandShortcut("X", "https://x.com", R.drawable.ic_brand_x)
             )
             Surface(
                 modifier = Modifier
@@ -514,10 +486,12 @@ fun NewTabPage(
                         .padding(vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    shortcuts.forEach { (name, url, color) ->
-                        ShortcutTile(name, color) { onOpenBookmark(url) }
+                    shortcuts.forEach { shortcut ->
+                        ShortcutTile(shortcut.name, shortcut.iconRes, Color(0x33FFFFFF)) {
+                            onOpenBookmark(shortcut.url)
+                        }
                     }
-                    ShortcutTile("Add", ApexSemanticColors.privateAccent, onAddShortcut)
+                    ShortcutTile("Add", null, ApexSemanticColors.privateAccent, onAddShortcut)
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -698,27 +672,28 @@ fun NewTabPage(
     }
 }
 
+private data class BrandShortcut(val name: String, val url: String, val iconRes: Int)
+
 @Composable
-private fun ShortcutTile(name: String, color: Color, onClick: () -> Unit) {
+private fun ShortcutTile(name: String, iconRes: Int?, color: Color, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
             modifier = Modifier
                 .size(48.dp)
                 .clickable(onClick = onClick),
             shape = RoundedCornerShape(15.dp),
-            color = color.copy(alpha = if (name == "X") 1f else 0.9f)
+            color = color.copy(alpha = 0.9f)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text(
-                    when (name) {
-                        "Add" -> "+"
-                        "X" -> "𝕏"
-                        else -> name.first().toString()
-                    },
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                if (iconRes != null) {
+                    Image(
+                        painter = painterResource(iconRes),
+                        contentDescription = name,
+                        modifier = Modifier.size(26.dp)
+                    )
+                } else {
+                    Text("+", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         Spacer(Modifier.height(7.dp))

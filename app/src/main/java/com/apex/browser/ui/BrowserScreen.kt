@@ -39,6 +39,7 @@ import com.apex.browser.ui.components.ApexWallpaper
 import com.apex.browser.ui.components.BrowserToolbar
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
+import com.apex.browser.ui.components.ImageViewer
 import com.apex.browser.ui.components.MenuSheet
 import com.apex.browser.ui.components.NewTabPage
 import com.apex.browser.ui.components.PromptDialogHost
@@ -131,6 +132,7 @@ private fun BrowserContent(
             viewModel.findBarVisible -> viewModel.hideFindBar()
             viewModel.isFullscreen -> viewModel.exitFullscreen()
             active?.canGoBack == true -> viewModel.goBack()
+            showPage -> viewModel.goHome()
             else -> onExit()
         }
     }
@@ -141,7 +143,7 @@ private fun BrowserContent(
         // graphics layer, or the compositor can crash on some devices.
         val showPage = active != null && active.url.isNotBlank()
         Box(modifier = Modifier.fillMaxSize()) {
-            ApexWallpaper(Modifier.fillMaxSize())
+            ApexWallpaper(Modifier.fillMaxSize(), viewModel.wallpaperVariant)
             if (!showPage && viewModel.engineError == null) {
                 val blocked = viewModel.shieldsStats.value
                 NewTabPage(
@@ -307,6 +309,9 @@ private fun BrowserContent(
 
         PromptDialogHost(viewModel = viewModel)
         ContextLinkDialog(viewModel = viewModel)
+        viewModel.imageViewerUrl?.let { url ->
+            ImageViewer(url = url, onClose = { viewModel.closeImageViewer() })
+        }
     }
 }
 
