@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,7 +85,9 @@ import com.apex.browser.ui.glass.apexBackdrop
 import com.apex.browser.ui.glass.apexGlass
 import com.apex.browser.ui.theme.ApexSemanticColors
 
+@Composable
 private fun glassTint(): Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)
+@Composable
 private fun cardTint(): Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.58f)
 
 @Composable
@@ -968,7 +971,12 @@ fun TabCard(
                     )
                 }
                 GlassIconButton(backdrop, onClose, Modifier.size(30.dp), tint = Color.Transparent) {
-                    Icon(Icons.Default.Close, "Close tab", tint = Color.White, Modifier.size(16.dp))
+                    Icon(
+                        Icons.Default.Close,
+                        "Close tab",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
             Spacer(Modifier.height(5.dp))
