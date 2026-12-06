@@ -72,6 +72,9 @@ class PreferencesRepository(context: Context) {
     )
     val searchEngines: StateFlow<List<SearchEngine>> = _searchEngines.asStateFlow()
 
+    /** Synchronous snapshot of the current settings (used at engine startup). */
+    fun currentSettings(): AppSettings = readSettings()
+
     suspend fun ensureSeeded() {
         if (!prefs.contains(Keys.SEARCH_ENGINES)) {
             writeList(Keys.SEARCH_ENGINES, DEFAULT_SEARCH_ENGINES, SearchEngine.serializer())

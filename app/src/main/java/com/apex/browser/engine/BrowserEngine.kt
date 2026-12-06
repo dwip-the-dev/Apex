@@ -2,6 +2,7 @@ package com.apex.browser.engine
 
 import android.content.Context
 import android.util.Log
+import com.apex.browser.data.AppSettings
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -46,7 +47,7 @@ interface SessionListener {
     }
 }
 
-class BrowserEngine(context: Context) {
+class BrowserEngine(context: Context, initial: AppSettings) {
 
     val runtime: GeckoRuntime
 
@@ -55,11 +56,20 @@ class BrowserEngine(context: Context) {
     init {
         val appContext = context.applicationContext
         val configFile = File(appContext.filesDir, "geckoview-config.yaml")
-        runCatching { configFile.writeText(buildConfigYaml()) }
+        runCatching { configFile.writeText(buildConfigYaml(initial)) }
 
         val contentBlocking = ContentBlocking.Settings.Builder()
-            .antiTracking(ContentBlocking.AntiTracking.STRICT)
-            .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
+            .antiTracking(
+                if (initial.shieldsEnabled && initial.blockTrackers) {
+                    ContentBlocking.AntiTracking.STRICT
+                } else {
+                    ContentBlocking.AntiTracking.NONE
+                }
+            )
+            .cookieBehavior(
+                if (initial.blockCookies) ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
+                else ContentBlocking.CookieBehavior.ACCEPT_ALL
+            )
             .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
             .build()
 
@@ -326,7 +336,7 @@ class BrowserEngine(context: Context) {
          * Gecko preferences applied at runtime creation: rendering/performance
          * for benchmark and scroll smoothness, plus privacy hardening.
          */
-        private fun buildConfigYaml(): String = buildString {
+        private fun buildConfigYaml(s: AppSettings): String = buildString {
             append("prefs:\n")
             // Rendering and throughput
             append("  gfx.webrender.all: true\n")
@@ -339,11 +349,14 @@ class BrowserEngine(context: Context) {
             append("  network.prefetch-next: true\n")
             append("  network.dns.disablePrefetch: false\n")
             append("  network.http.speculative-parallel-limit: 8\n")
-            // Privacy
+            // Privacy (mirrors the user's Shields settings at engine startup)
             append("  privacy.donottrackheader.enabled: true\n")
             append("  privacy.globalprivacycontrol.enabled: true\n")
             append("  privacy.partition.network_state: true\n")
-            append("  network.cookie.cookieBehavior: 5\n")
+            append("  privacy.trackingprotection.enabled: ${s.shieldsEnabled && s.blockTrackers}\n")
+            append("  privacy.fingerprintingProtection: ${s.blockFingerprinting}\n")
+            append("  network.cookie.cookieBehavior: ${if (s.blockCookies) 5 else 0}\n")
+            append("  dom.security.https_only_mode: ${s.httpsOnly}\n")
             append("  network.http.referer.defaultPolicy: 2\n")
             append("  network.http.referer.XOriginTrimmingPolicy: 2\n")
             append("  dom.security.https_first: true\n")

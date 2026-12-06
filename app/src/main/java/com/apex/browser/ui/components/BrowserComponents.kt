@@ -78,13 +78,11 @@ fun AddressBar(
     onTextChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     isLoading: Boolean,
-    canGoBack: Boolean,
     isSecure: Boolean,
     progress: Int,
     onReload: () -> Unit,
     onStop: () -> Unit,
     onShieldsClick: () -> Unit,
-    onClear: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
@@ -520,6 +518,61 @@ fun ListItemRow(
         if (onDelete != null) {
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.Delete, contentDescription = "Delete")
+            }
+        }
+    }
+}
+
+data class AddressSuggestion(val title: String, val url: String, val isSearch: Boolean)
+
+@Composable
+fun AddressSuggestions(
+    suggestions: List<AddressSuggestion>,
+    onSelect: (AddressSuggestion) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        tonalElevation = 4.dp
+    ) {
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            suggestions.forEach { suggestion ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(suggestion) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (suggestion.isSearch) Icons.Default.Search
+                        else Icons.Default.Star,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = suggestion.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!suggestion.isSearch) {
+                            Text(
+                                text = suggestion.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }

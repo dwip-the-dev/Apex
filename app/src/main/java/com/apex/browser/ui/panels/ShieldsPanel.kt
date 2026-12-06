@@ -44,7 +44,7 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             ) {
                 StatCard("Trackers", stats.trackersBlocked.toString(), Modifier.weight(1f))
                 StatCard("Ads", stats.adsBlocked.toString(), Modifier.weight(1f))
-                StatCard("HTTPS", stats.httpsUpgrades.toString(), Modifier.weight(1f))
+                StatCard("Filter rules", "97,799", Modifier.weight(1f))
             }
 
             Spacer(Modifier.height(8.dp))
@@ -100,6 +100,14 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             ) {
                 Text("Reset statistics")
             }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Cookie, fingerprinting and HTTPS engine settings take " +
+                    "effect after restarting Apex. Tracker blocking and the " +
+                    "network filter list update immediately.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(Modifier.height(24.dp))
         }
     }

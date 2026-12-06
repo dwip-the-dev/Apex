@@ -95,6 +95,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var isFullscreen by mutableStateOf(false)
         private set
 
+    /** System permissions a website is waiting for (camera/mic/location). */
+    var sitePermissions by mutableStateOf<Array<String>?>(null)
+        private set
+
+    private var sitePermissionCallback: GeckoSession.PermissionDelegate.Callback? = null
+
     var findBarVisible by mutableStateOf(false)
 
     var toastMessage by mutableStateOf<String?>(null)
@@ -136,7 +142,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Tabs ----
 
-    fun newTab(isPrivate: Boolean = false, url: String? = null, select: Boolean = true) {
+    fun newTab(
+        isPrivate: Boolean = false,
+        url: String? = null,
+        select: Boolean = true,
+        loadHome: Boolean = true
+    ) {
         val eng = engine ?: return
         val id = ++nextTabId
         var tab: BrowserTab? = null
@@ -148,7 +159,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onLocation(location: String) {
                 tab?.let {
-                    it.url = location
+                    // Keep the native new-tab page visible for empty documents.
+                    it.url = if (location == "about:blank") "" else location
                     it.isSecure = location.startsWith("https://")
                 }
             }
@@ -215,9 +227,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onNewSession(uri: String): GeckoSession? {
-                val created = newTabForPopup(isPrivate = tab?.isPrivate == true)
-                if (uri.isNotBlank() && created != null) loadUrl(created, uri)
-                return created?.session
+                return newTabForPopup(isPrivate = tab?.isPrivate == true)?.session
             }
 
             override fun onAndroidPermissions(
@@ -227,7 +237,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val granted = permissions.all {
                     ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
                 }
-                if (granted) callback.grant() else callback.reject()
+                if (granted) {
+                    callback.grant()
+                } else {
+                    sitePermissionCallback = callback
+                    sitePermissions = permissions
+                }
             }
         })
 
@@ -241,7 +256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!url.isNullOrBlank()) {
             created.url = url
             loadUrl(created, url)
-        } else {
+        } else if (loadHome) {
             loadHomepage(created)
         }
     }
@@ -249,7 +264,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Creates a tab and returns it (used for window.open). */
     private fun newTabForPopup(isPrivate: Boolean): BrowserTab? {
         val before = tabs.size
-        newTab(isPrivate = isPrivate, select = true)
+        // Gecko loads the popup URL itself; loading anything here is forbidden.
+        newTab(isPrivate = isPrivate, select = true, loadHome = false)
         return if (tabs.size > before) tabs.last() else null
     }
 
@@ -274,16 +290,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeOtherTabs(tab: BrowserTab) {
-        tabs.filter { it !== tab }.forEach { runCatching { it.session.close() } }
+        tabs.filter { it !== tab }.forEach {
+            detachIfAttached(it)
+            runCatching { it.session.close() }
+        }
         tabs.removeAll { it !== tab }
         activeTab = tab
+        runCatching { tab.session.setActive(true) }
     }
 
     fun closeAllTabs() {
-        tabs.forEach { runCatching { it.session.close() } }
+        tabs.forEach {
+            detachIfAttached(it)
+            runCatching { it.session.close() }
+        }
         tabs.clear()
         activeTab = null
         newTab()
+    }
+
+    private fun detachIfAttached(tab: BrowserTab) {
+        val view = activeGeckoViewRef?.get() ?: return
+        if (view.session === tab.session) {
+            runCatching { view.releaseSession() }
+        }
     }
 
     // ---- Navigation ----
@@ -292,20 +322,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tab = activeTab ?: return
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
+        if (trimmed.equals("apex://newtab", ignoreCase = true)) {
+            loadHomepage(tab)
+            return
+        }
         val url = normalizeInput(trimmed)
         tab.url = url
         loadUrl(tab, url)
     }
 
     private fun loadUrl(tab: BrowserTab, url: String) {
+        val target = if (settings.value.httpsOnly && url.startsWith("http://")) {
+            "https://" + url.removePrefix("http://")
+        } else {
+            url
+        }
         runCatching {
             if (!tab.session.isOpen) {
                 val runtime = engine?.runtime ?: return@runCatching
                 tab.session.open(runtime)
             }
             tab.session.setActive(true)
-            tab.session.loadUri(url)
-        }.onFailure { Log.e(TAG, "Unable to load $url", it) }
+            tab.session.loadUri(target)
+        }.onFailure { Log.e(TAG, "Unable to load $target", it) }
     }
 
     fun goBack() = runCatching { activeTab?.session?.goBack() }
@@ -339,6 +378,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (home.isBlank() || home == "apex://newtab") {
             tab.url = ""
             tab.title = "New Tab"
+            // Clear the rendered page so the native new-tab page is shown.
+            runCatching { tab.session.loadUri("about:blank") }
         } else {
             tab.url = home
             loadUrl(tab, home)
@@ -346,6 +387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun normalizeInput(input: String): String {
+        if (input.equals("apex://newtab", true)) return "about:blank"
         if (input.startsWith("http://", true) ||
             input.startsWith("https://", true) ||
             input.startsWith("about:", true) ||
@@ -502,6 +544,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prompt = null
     }
 
+    /** Called by the activity after the system permission dialog closes. */
+    fun onSitePermissionsResult(granted: Boolean) {
+        val callback = sitePermissionCallback
+        sitePermissionCallback = null
+        sitePermissions = null
+        if (granted) callback?.grant() else callback?.reject()
+    }
+
     // ---- Bookmarks / History ----
 
     fun bookmarkCurrent() {
@@ -550,11 +600,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShieldsEnabled(value: Boolean) = updatePrivacy { prefs.setShieldsEnabled(value) }
     fun setBlockTrackers(value: Boolean) = updatePrivacy { prefs.setBlockTrackers(value) }
-    fun setBlockCookies(value: Boolean) = updatePrivacy { prefs.setBlockCookies(value) }
-    fun setBlockFingerprinting(value: Boolean) =
-        updatePrivacy { prefs.setBlockFingerprinting(value) }
 
-    fun setHttpsOnly(value: Boolean) = updatePrivacy { prefs.setHttpsOnly(value) }
+    fun setBlockCookies(value: Boolean) {
+        updatePrivacy { prefs.setBlockCookies(value) }
+        toast("Cookie behavior applies after restarting Apex")
+    }
+
+    fun setBlockFingerprinting(value: Boolean) {
+        updatePrivacy { prefs.setBlockFingerprinting(value) }
+        toast("Fingerprinting protection applies after restarting Apex")
+    }
+
+    fun setHttpsOnly(value: Boolean) {
+        updatePrivacy { prefs.setHttpsOnly(value) }
+        toast("HTTPS-only mode applies to new loads; restart for full coverage")
+    }
 
     fun resetShieldsStatistics() = shields.reset()
 

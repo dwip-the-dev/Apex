@@ -22,7 +22,7 @@ class ApexApplication : Application() {
      */
     val engine: BrowserEngine? by lazy {
         try {
-            BrowserEngine(this)
+            BrowserEngine(this, preferences.currentSettings())
         } catch (t: Throwable) {
             Log.e(TAG, "GeckoView failed to initialize", t)
             null

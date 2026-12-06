@@ -64,6 +64,8 @@ class ApexDownloadManager(
 
     private fun guessFileName(url: String): String {
         val segment = Uri.parse(url).lastPathSegment
+            ?.substringBefore('?')
+            ?.substringBefore('#')
         return if (segment.isNullOrBlank()) "download" else segment
     }
 

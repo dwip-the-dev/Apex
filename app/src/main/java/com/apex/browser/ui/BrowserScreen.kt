@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.apex.browser.ApexApplication
 import com.apex.browser.ui.components.AddressBar
+import com.apex.browser.ui.components.AddressSuggestion
+import com.apex.browser.ui.components.AddressSuggestions
 import com.apex.browser.ui.components.BrowserToolbar
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
@@ -68,6 +70,8 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
 @Composable
 private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
     val bookmarks by viewModel.bookmarks.collectAsState()
+    val history by viewModel.history.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val active = viewModel.activeTab
 
     var panel by remember { mutableStateOf<BrowserPanel?>(null) }
@@ -77,6 +81,33 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
 
     LaunchedEffect(active?.url) {
         addressText = active?.url.orEmpty()
+    }
+
+    val suggestions = remember(
+        addressText,
+        active?.url,
+        bookmarks,
+        history,
+        settings.searchSuggestions
+    ) {
+        val query = addressText.trim()
+        if (!settings.searchSuggestions || query.isEmpty() || query == active?.url) {
+            emptyList()
+        } else {
+            val lower = query.lowercase()
+            val results = mutableListOf(AddressSuggestion("Search for \"$query\"", query, true))
+            (bookmarks.map { it.title to it.url } + history.map { it.title to it.url })
+                .filter {
+                    it.second.contains(lower, ignoreCase = true) ||
+                        it.first.contains(lower, ignoreCase = true)
+                }
+                .distinctBy { it.second }
+                .take(5)
+                .forEach {
+                    results += AddressSuggestion(it.first.ifBlank { it.second }, it.second, false)
+                }
+            results
+        }
     }
 
     BackHandler {
@@ -109,22 +140,33 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
                             onClose = { viewModel.hideFindBar() }
                         )
                     } else {
-                        AddressBar(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .statusBarsPadding(),
-                            text = addressText,
-                            onTextChange = { addressText = it },
-                            onSubmit = { viewModel.loadAddress(it) },
-                            isLoading = active?.isLoading == true,
-                            canGoBack = active?.canGoBack == true,
-                            isSecure = active?.isSecure == true,
-                            progress = active?.progress ?: 0,
-                            onReload = { viewModel.reload() },
-                            onStop = { viewModel.stop() },
-                            onShieldsClick = { panel = BrowserPanel.SHIELDS },
-                            onClear = { viewModel.loadAddress("") }
-                        )
+                                .statusBarsPadding()
+                        ) {
+                            AddressBar(
+                                modifier = Modifier.fillMaxWidth(),
+                                text = addressText,
+                                onTextChange = { addressText = it },
+                                onSubmit = { viewModel.loadAddress(it) },
+                                isLoading = active?.isLoading == true,
+                                isSecure = active?.isSecure == true,
+                                progress = active?.progress ?: 0,
+                                onReload = { viewModel.reload() },
+                                onStop = { viewModel.stop() },
+                                onShieldsClick = { panel = BrowserPanel.SHIELDS }
+                            )
+                            if (suggestions.isNotEmpty()) {
+                                AddressSuggestions(
+                                    suggestions = suggestions,
+                                    onSelect = { suggestion ->
+                                        addressText = suggestion.url
+                                        viewModel.loadAddress(suggestion.url)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -194,10 +236,6 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
                 onOpenPanel = {
                     showMenu = false
                     panel = it
-                },
-                onOpenTabs = {
-                    showMenu = false
-                    showTabs = true
                 },
                 onExit = onExit
             )
@@ -299,6 +337,7 @@ private fun android.content.Context.findActivity(): android.content.Context? {
 
 @Composable
 private fun EngineError(message: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -316,7 +355,9 @@ private fun EngineError(message: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 12.dp)
         )
-        Button(onClick = {}) {
+        Button(onClick = {
+            (context as? android.app.Activity)?.recreate()
+        }) {
             Text("Restart the app")
         }
     }

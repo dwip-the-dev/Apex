@@ -55,7 +55,6 @@ fun MenuSheet(
     viewModel: MainViewModel,
     onDismiss: () -> Unit,
     onOpenPanel: (BrowserPanel) -> Unit,
-    onOpenTabs: () -> Unit,
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
