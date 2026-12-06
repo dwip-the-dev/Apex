@@ -47,6 +47,12 @@ data class AppSettings(
     val httpsOnly: Boolean = false
 )
 
+@Serializable
+data class OpenTab(
+    val url: String = "",
+    val isPrivate: Boolean = false
+)
+
 data class ShieldsStats(
     val trackersBlocked: Int = 0,
     val adsBlocked: Int = 0,

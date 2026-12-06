@@ -43,6 +43,8 @@ class PreferencesRepository(context: Context) {
         const val HISTORY = "history_json"
         const val DOWNLOADS = "downloads_json"
         const val SEARCH_ENGINES = "search_engines_json"
+        const val OPEN_TABS = "open_tabs_json"
+        const val ACTIVE_TAB_INDEX = "active_tab_index"
     }
 
     // ---- Settings ----
@@ -74,6 +76,17 @@ class PreferencesRepository(context: Context) {
 
     /** Synchronous snapshot of the current settings (used at engine startup). */
     fun currentSettings(): AppSettings = readSettings()
+
+    // ---- Open tab session (private tabs are intentionally never stored) ----
+
+    fun readOpenTabs(): List<OpenTab> = readList(Keys.OPEN_TABS, OpenTab.serializer())
+
+    fun readActiveTabIndex(): Int = prefs.getInt(Keys.ACTIVE_TAB_INDEX, 0)
+
+    fun saveOpenTabs(tabs: List<OpenTab>, activeIndex: Int) {
+        writeList(Keys.OPEN_TABS, tabs, OpenTab.serializer())
+        prefs.edit().putInt(Keys.ACTIVE_TAB_INDEX, activeIndex).apply()
+    }
 
     suspend fun ensureSeeded() {
         if (!prefs.contains(Keys.SEARCH_ENGINES)) {

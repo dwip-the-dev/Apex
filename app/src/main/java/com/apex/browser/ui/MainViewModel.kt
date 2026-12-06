@@ -26,6 +26,7 @@ import com.apex.browser.R
 import com.apex.browser.data.AppSettings
 import com.apex.browser.data.DEFAULT_SEARCH_ENGINES
 import com.apex.browser.data.DownloadEntry
+import com.apex.browser.data.OpenTab
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
@@ -52,6 +53,9 @@ class BrowserTab(
     var canGoForward by mutableStateOf(false)
     var isSecure by mutableStateOf(false)
     var desktopMode by mutableStateOf(false)
+
+    /** False until the session has loaded a page (used for lazy tab restore). */
+    var loadedOnce: Boolean = false
 }
 
 /** Long-pressed page element (link/image) for the context menu. */
@@ -109,7 +113,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch { prefs.ensureSeeded() }
-        if (engine != null) newTab()
+        if (engine != null) {
+            val saved = prefs.readOpenTabs()
+            val activeIndex = prefs.readActiveTabIndex()
+                .coerceIn(0, (saved.size - 1).coerceAtLeast(0))
+            if (saved.isEmpty()) {
+                newTab()
+            } else {
+                saved.forEachIndexed { index, savedTab ->
+                    newTab(select = index == activeIndex, loadHome = false)
+                    val created = tabs.lastOrNull() ?: return@forEachIndexed
+                    created.url = savedTab.url
+                    if (index == activeIndex && savedTab.url.isNotBlank()) {
+                        loadUrl(created, savedTab.url)
+                    }
+                }
+                if (tabs.isEmpty()) newTab()
+            }
+        }
 
         // Keep the network-level blocker in sync with the Shields master switch.
         viewModelScope.launch {
@@ -170,6 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onPageStart(url: String) {
                 tab?.isLoading = true
+                tab?.loadedOnce = true
             }
 
             override fun onPageStop(success: Boolean) {
@@ -179,6 +201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (success && !it.isPrivate) {
                         viewModelScope.launch { prefs.addHistory(it.title, it.url) }
                     }
+                    persistTabs()
                 }
             }
 
@@ -258,6 +281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else if (loadHome) {
             loadHomepage(created)
         }
+        persistTabs()
     }
 
     /** Creates a tab and returns it (used for window.open). */
@@ -273,6 +297,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { activeTab?.session?.setActive(false) }
         activeTab = tab
         runCatching { tab.session.setActive(true) }
+        // Restored background tabs only load when they are first selected.
+        if (!tab.loadedOnce && tab.url.isNotBlank()) loadUrl(tab, tab.url)
+        persistTabs()
     }
 
     fun closeTab(tab: BrowserTab) {
@@ -286,6 +313,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeTab = tabs.lastOrNull()
             if (activeTab == null) newTab()
         }
+        persistTabs()
     }
 
     fun closeOtherTabs(tab: BrowserTab) {
@@ -296,6 +324,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tabs.removeAll { it !== tab }
         activeTab = tab
         runCatching { tab.session.setActive(true) }
+        persistTabs()
     }
 
     fun closeAllTabs() {
@@ -306,12 +335,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tabs.clear()
         activeTab = null
         newTab()
+        persistTabs()
     }
 
     private fun detachIfAttached(tab: BrowserTab) {
         val view = activeGeckoViewRef?.get() ?: return
         if (view.session === tab.session) {
             runCatching { view.releaseSession() }
+        }
+    }
+
+    /** Saves normal (non-private) tabs so they survive an app restart. */
+    private fun persistTabs() {
+        runCatching {
+            val normal = tabs.filter { !it.isPrivate }
+            val active = activeTab
+            val index = if (active != null && !active.isPrivate) {
+                normal.indexOf(active).coerceAtLeast(0)
+            } else {
+                0
+            }
+            prefs.saveOpenTabs(normal.map { OpenTab(it.url, it.isPrivate) }, index)
         }
     }
 
