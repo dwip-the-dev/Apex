@@ -105,6 +105,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch { prefs.ensureSeeded() }
         if (engine != null) newTab()
+
+        // Keep the network-level blocker in sync with the Shields master switch.
+        viewModelScope.launch {
+            settings.collect { engine?.setShieldEnabled(it.shieldsEnabled) }
+        }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(3000)
+            engine?.setShieldEnabled(settings.value.shieldsEnabled)
+        }
     }
 
     // ---- GeckoView host wiring ----

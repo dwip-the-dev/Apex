@@ -1,0 +1,21 @@
+{
+  "manifest_version": 2,
+  "name": "Apex Shield",
+  "version": "1.0.0",
+  "description": "Blocks ads, trackers, analytics and fingerprinting endpoints using EasyList, EasyPrivacy and Apex custom rules.",
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["domains.js", "background.js"],
+    "persistent": true
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "shield@apex.browser",
+      "strict_min_version": "120.0"
+    }
+  }
+}

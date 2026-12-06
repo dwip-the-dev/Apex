@@ -49,8 +49,11 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
 
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Enhanced Tracking Protection is provided by GeckoView. " +
-                    "Blocked requests are reported here as you browse.",
+                text = "Network-level blocking by Apex Shield: 97,766 ad, tracker, " +
+                    "analytics and fingerprinting rules from EasyList, EasyPrivacy " +
+                    "and Apex's custom host list. GeckoView's strict Enhanced " +
+                    "Tracking Protection, cookie partitioning, Global Privacy " +
+                    "Control and Do Not Track run alongside it.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -5,10 +5,14 @@ import android.util.Log
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebResponse
+import java.io.File
 
 /** Callbacks from a [GeckoSession]. All methods have safe defaults. */
 interface SessionListener {
@@ -44,11 +48,75 @@ interface SessionListener {
 
 class BrowserEngine(context: Context) {
 
-    val runtime: GeckoRuntime = try {
-        GeckoRuntime.create(context.applicationContext)
-    } catch (t: Throwable) {
-        Log.e(TAG, "Unable to create GeckoRuntime", t)
-        throw t
+    val runtime: GeckoRuntime
+
+    private var shieldExtension: WebExtension? = null
+
+    init {
+        val appContext = context.applicationContext
+        val configFile = File(appContext.filesDir, "geckoview-config.yaml")
+        runCatching { configFile.writeText(buildConfigYaml()) }
+
+        val contentBlocking = ContentBlocking.Settings.Builder()
+            .antiTracking(ContentBlocking.AntiTracking.STRICT)
+            .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
+            .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
+            .build()
+
+        val settings = GeckoRuntimeSettings.Builder()
+            .aboutConfigEnabled(false)
+            .consoleOutput(false)
+            .debugLogging(false)
+            .extensionsProcessEnabled(false)
+            .globalPrivacyControlEnabled(true)
+            .configFilePath(configFile.absolutePath)
+            .contentBlocking(contentBlocking)
+            .build()
+
+        runtime = try {
+            GeckoRuntime.create(appContext, settings)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Unable to create GeckoRuntime", t)
+            throw t
+        }
+
+        installShield()
+    }
+
+    /**
+     * Installs the bundled Apex Shield WebExtension (EasyList + EasyPrivacy +
+     * custom hosts). It blocks ad/tracker requests at the network layer, which
+     * GeckoView's Enhanced Tracking Protection alone does not do.
+     */
+    private fun installShield() {
+        runCatching {
+            runtime.webExtensionController.ensureBuiltIn(SHIELD_ASSET_URI, SHIELD_ID).accept(
+                { ext ->
+                    shieldExtension = ext
+                    if (ext != null) {
+                        runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
+                        runtime.webExtensionController.enable(
+                            ext,
+                            WebExtensionController.EnableSource.APP
+                        )
+                        Log.i(TAG, "Apex Shield installed")
+                    }
+                },
+                { error -> Log.e(TAG, "Apex Shield installation failed", error) }
+            )
+        }.onFailure { Log.e(TAG, "Apex Shield installation error", it) }
+    }
+
+    fun setShieldEnabled(enabled: Boolean) {
+        val ext = shieldExtension ?: return
+        runCatching {
+            val action = if (enabled) {
+                runtime.webExtensionController.enable(ext, WebExtensionController.EnableSource.APP)
+            } else {
+                runtime.webExtensionController.disable(ext, WebExtensionController.EnableSource.APP)
+            }
+            action.accept({}, { error -> Log.w(TAG, "Unable to toggle shield", error) })
+        }
     }
 
     fun createSession(isPrivate: Boolean, listener: SessionListener): GeckoSession {
@@ -251,5 +319,40 @@ class BrowserEngine(context: Context) {
 
     companion object {
         private const val TAG = "BrowserEngine"
+        private const val SHIELD_ASSET_URI = "resource://android/assets/extensions/apex_shield/"
+        private const val SHIELD_ID = "shield@apex.browser"
+
+        /**
+         * Gecko preferences applied at runtime creation: rendering/performance
+         * for benchmark and scroll smoothness, plus privacy hardening.
+         */
+        private fun buildConfigYaml(): String = buildString {
+            append("prefs:\n")
+            // Rendering and throughput
+            append("  gfx.webrender.all: true\n")
+            append("  layers.acceleration.force-enabled: true\n")
+            append("  layout.frame_rate: 0\n")
+            append("  fission.autostart: false\n")
+            append("  dom.ipc.processCount: 4\n")
+            append("  dom.ipc.processCount.webIsolated: 4\n")
+            append("  browser.cache.memory.capacity: 32768\n")
+            append("  network.prefetch-next: true\n")
+            append("  network.dns.disablePrefetch: false\n")
+            append("  network.http.speculative-parallel-limit: 8\n")
+            // Privacy
+            append("  privacy.donottrackheader.enabled: true\n")
+            append("  privacy.globalprivacycontrol.enabled: true\n")
+            append("  privacy.partition.network_state: true\n")
+            append("  network.cookie.cookieBehavior: 5\n")
+            append("  network.http.referer.defaultPolicy: 2\n")
+            append("  network.http.referer.XOriginTrimmingPolicy: 2\n")
+            append("  dom.security.https_first: true\n")
+            append("  security.pki.crlite_mode: 2\n")
+            // Allow the bundled, unsigned Apex Shield extension.
+            append("  xpinstall.signatures.required: false\n")
+            // Do not let sites read battery/sensor data used for fingerprinting.
+            append("  device.sensors.enabled: false\n")
+            append("  dom.battery.enabled: false\n")
+        }
     }
 }
