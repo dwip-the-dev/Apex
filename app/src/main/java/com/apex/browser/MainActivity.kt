@@ -3,14 +3,14 @@ package com.apex.browser
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.apex.browser.ui.BrowserScreen
 import com.apex.browser.ui.MainViewModel
-import com.apex.browser.ui.theme.ApexTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -21,6 +21,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
+            // Hide the system bars for fullscreen video, restore them on exit.
+            LaunchedEffect(viewModel.isFullscreen) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (viewModel.isFullscreen) {
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+
             BrowserScreen(
                 viewModel = viewModel,
                 onExit = { finish() }
@@ -40,13 +50,5 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { viewModel.loadAddress(it) }
         }
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun PreviewPlaceholder() {
-    ApexTheme {
-        // Preview-only placeholder; the real UI requires a GeckoView runtime.
     }
 }

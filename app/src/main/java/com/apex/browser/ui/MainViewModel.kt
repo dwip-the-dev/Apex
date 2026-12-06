@@ -1,18 +1,34 @@
 package com.apex.browser.ui
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Environment
+import android.util.Log
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.apex.browser.ApexApplication
+import com.apex.browser.MainActivity
+import com.apex.browser.R
 import com.apex.browser.data.AppSettings
 import com.apex.browser.data.DEFAULT_SEARCH_ENGINES
 import com.apex.browser.data.DownloadEntry
 import com.apex.browser.engine.BrowserEngine
+import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -21,6 +37,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebResponse
+import java.io.File
 import java.lang.ref.WeakReference
 
 class BrowserTab(
@@ -37,6 +54,9 @@ class BrowserTab(
     var isSecure by mutableStateOf(false)
     var desktopMode by mutableStateOf(false)
 }
+
+/** Long-pressed page element (link/image) for the context menu. */
+data class ContextLink(val uri: String, val title: String?)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -65,10 +85,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val shieldsStats = shields.stats
 
+    /** GeckoView prompt waiting for user input (JS dialogs, uploads, popups…). */
+    var prompt by mutableStateOf<PromptRequest?>(null)
+        private set
+
+    /** Page element the user long-pressed. */
+    var contextLink by mutableStateOf<ContextLink?>(null)
+
+    var isFullscreen by mutableStateOf(false)
+        private set
+
+    var findBarVisible by mutableStateOf(false)
+
+    var toastMessage by mutableStateOf<String?>(null)
+
     private var nextTabId = 0L
     private var activeGeckoViewRef: WeakReference<GeckoView>? = null
 
-    /** Called by the Compose GeckoView host so tab switches/closes stay safe. */
+    init {
+        viewModelScope.launch { prefs.ensureSeeded() }
+        if (engine != null) newTab()
+    }
+
+    // ---- GeckoView host wiring ----
+
     fun attachGeckoView(view: GeckoView) {
         activeGeckoViewRef = WeakReference(view)
     }
@@ -77,16 +117,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (activeGeckoViewRef?.get() === view) activeGeckoViewRef = null
     }
 
-    init {
-        viewModelScope.launch { prefs.ensureSeeded() }
-        if (engine != null) {
-            newTab()
-        }
+    fun toast(message: String) {
+        toastMessage = message
+    }
+
+    fun clearToast() {
+        toastMessage = null
     }
 
     // ---- Tabs ----
 
-    fun newTab(isPrivate: Boolean = false, url: String? = null) {
+    fun newTab(isPrivate: Boolean = false, url: String? = null, select: Boolean = true) {
         val eng = engine ?: return
         val id = ++nextTabId
         var tab: BrowserTab? = null
@@ -139,13 +180,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .substringBefore('?')
                     .ifBlank { null }
                 downloads.enqueue(response.uri, name, null)
+                toast("Download started")
+            }
+
+            override fun onFullscreen(fullscreen: Boolean) {
+                isFullscreen = fullscreen
+            }
+
+            override fun onPrompt(request: PromptRequest) {
+                prompt = request
+            }
+
+            override fun onContextMenu(element: GeckoSession.ContentDelegate.ContextElement) {
+                val uri = element.uri ?: return
+                if (uri.isNotBlank()) contextLink = ContextLink(uri, element.title)
+            }
+
+            override fun onCloseRequest() {
+                tab?.let { closeTab(it) }
+            }
+
+            override fun onCrash() {
+                toast("This tab crashed. Reload to continue.")
+                tab?.let { reload(it) }
+            }
+
+            override fun onNewSession(uri: String): GeckoSession? {
+                val created = newTabForPopup(isPrivate = tab?.isPrivate == true)
+                if (uri.isNotBlank() && created != null) loadUrl(created, uri)
+                return created?.session
+            }
+
+            override fun onAndroidPermissions(
+                permissions: Array<String>,
+                callback: GeckoSession.PermissionDelegate.Callback
+            ) {
+                val granted = permissions.all {
+                    ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
+                }
+                if (granted) callback.grant() else callback.reject()
             }
         })
 
         val created = BrowserTab(id, isPrivate, session)
         tab = created
         tabs.add(created)
-        activeTab = created
+        if (select) activeTab = created
+
+        applyPrivacyToSession(created)
 
         if (!url.isNullOrBlank()) {
             created.url = url
@@ -153,6 +235,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             loadHomepage(created)
         }
+    }
+
+    /** Creates a tab and returns it (used for window.open). */
+    private fun newTabForPopup(isPrivate: Boolean): BrowserTab? {
+        val before = tabs.size
+        newTab(isPrivate = isPrivate, select = true)
+        return if (tabs.size > before) tabs.last() else null
     }
 
     fun selectTab(tab: BrowserTab) {
@@ -163,8 +252,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeTab(tab: BrowserTab) {
-        // Detach the session from the view before closing it; closing a session
-        // that is still attached crashes GeckoView.
         val view = activeGeckoViewRef?.get()
         if (view != null && view.session === tab.session) {
             runCatching { view.releaseSession() }
@@ -173,10 +260,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tabs.remove(tab)
         if (activeTab == tab) {
             activeTab = tabs.lastOrNull()
-            if (activeTab == null) {
-                newTab()
-            }
+            if (activeTab == null) newTab()
         }
+    }
+
+    fun closeOtherTabs(tab: BrowserTab) {
+        tabs.filter { it !== tab }.forEach { runCatching { it.session.close() } }
+        tabs.removeAll { it !== tab }
+        activeTab = tab
+    }
+
+    fun closeAllTabs() {
+        tabs.forEach { runCatching { it.session.close() } }
+        tabs.clear()
+        activeTab = null
+        newTab()
     }
 
     // ---- Navigation ----
@@ -198,26 +296,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             tab.session.setActive(true)
             tab.session.loadUri(url)
-        }.onFailure {
-            android.util.Log.e("MainViewModel", "Unable to load $url", it)
-        }
+        }.onFailure { Log.e(TAG, "Unable to load $url", it) }
     }
 
-    fun goBack() {
-        runCatching { activeTab?.session?.goBack() }
-    }
+    fun goBack() = runCatching { activeTab?.session?.goBack() }
+    fun goForward() = runCatching { activeTab?.session?.goForward() }
+    fun reload() = runCatching { activeTab?.session?.reload() }
 
-    fun goForward() {
-        runCatching { activeTab?.session?.goForward() }
-    }
+    private fun reload(tab: BrowserTab) = runCatching { tab.session.reload() }
 
-    fun reload() {
-        runCatching { activeTab?.session?.reload() }
-    }
-
-    fun stop() {
-        runCatching { activeTab?.session?.stop() }
-    }
+    fun stop() = runCatching { activeTab?.session?.stop() }
 
     fun goHome() {
         activeTab?.let { loadHomepage(it) }
@@ -234,6 +322,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             tab.session.reload()
         }
+        toast(if (desktop) "Desktop site enabled" else "Mobile site enabled")
     }
 
     private fun loadHomepage(tab: BrowserTab) {
@@ -257,17 +346,151 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val looksLikeHost = !input.contains(' ') && (input.contains('.') || input == "localhost")
-        if (looksLikeHost) {
-            return "https://$input"
-        }
+        if (looksLikeHost) return "https://$input"
 
-        val currentSettings = settings.value
         val template = searchEngines.value
-            .firstOrNull { it.id == currentSettings.defaultSearchEngineId }
+            .firstOrNull { it.id == settings.value.defaultSearchEngineId }
             ?.searchUrl
             ?: "https://duckduckgo.com/?q=%s"
-
         return template.replace("%s", Uri.encode(input))
+    }
+
+    // ---- Find in page ----
+
+    fun showFindBar() {
+        findBarVisible = true
+    }
+
+    fun hideFindBar() {
+        findBarVisible = false
+        runCatching { activeTab?.session?.finder?.clear() }
+    }
+
+    fun findInPage(query: String) {
+        val tab = activeTab ?: return
+        runCatching {
+            tab.session.finder.setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL)
+            if (query.isBlank()) tab.session.finder.clear()
+            else tab.session.finder.find(query, 0)
+        }
+    }
+
+    fun findNext() {
+        runCatching { activeTab?.session?.finder?.find(null, 0) }
+    }
+
+    fun findPrevious() {
+        runCatching {
+            activeTab?.session?.finder?.find(null, GeckoSession.FINDER_FIND_BACKWARDS)
+        }
+    }
+
+    // ---- Page actions ----
+
+    fun sharePage(context: Context) {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, tab.title)
+            putExtra(Intent.EXTRA_TEXT, tab.url)
+        }
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(send, "Share page").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun copyLink(context: Context, uri: String? = null) {
+        val value = uri ?: activeTab?.url ?: return
+        if (value.isBlank()) return
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("link", value))
+        toast("Link copied")
+    }
+
+    fun openExternally(context: Context) {
+        val url = activeTab?.url ?: return
+        try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: ActivityNotFoundException) {
+            toast("No app can open this link")
+        }
+    }
+
+    fun addToHomeScreen(context: Context) {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) return
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(tab.url), context, MainActivity::class.java)
+            val shortcut = ShortcutInfoCompat.Builder(context, "apex_site_${tab.id}")
+                .setShortLabel(tab.title.ifBlank { tab.url }.take(24))
+                .setLongLabel(tab.title.ifBlank { tab.url }.take(48))
+                .setIcon(IconCompat.createWithResource(context, R.drawable.apex_logo))
+                .setIntent(intent)
+                .build()
+            val pinned = ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+            toast(if (pinned) "Added to home screen" else "Shortcut not supported")
+        }.onFailure { toast("Unable to add shortcut") }
+    }
+
+    fun savePageAsPdf(context: Context) {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) return
+        toast("Saving PDF…")
+        runCatching {
+            tab.session.saveAsPdf().accept({ stream ->
+                if (stream == null) {
+                    toast("PDF not available for this page")
+                    return@accept
+                }
+                runCatching {
+                    val base = tab.title.ifBlank { "page" }
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_").take(60)
+                    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        ?: context.filesDir
+                    val file = File(dir, "$base.pdf")
+                    file.outputStream().use { out -> stream.copyTo(out) }
+                    toast("PDF saved to ${file.absolutePath}")
+                }.onFailure { toast("Unable to write PDF") }
+            }, {
+                toast("Unable to save PDF")
+            })
+        }
+    }
+
+    fun downloadContextLink(context: Context) {
+        val link = contextLink ?: return
+        downloads.enqueue(link.uri, link.uri.substringAfterLast('/'), null)
+        toast("Download started")
+        contextLink = null
+    }
+
+    fun openContextLinkInNewTab() {
+        val link = contextLink ?: return
+        newTab(url = link.uri)
+        contextLink = null
+    }
+
+    // ---- Fullscreen ----
+
+    fun exitFullscreen() {
+        runCatching { activeTab?.session?.exitFullScreen() }
+        isFullscreen = false
+    }
+
+    // ---- Prompts ----
+
+    fun dismissPrompt() {
+        prompt?.dismiss()
+        prompt = null
+    }
+
+    fun completePrompt() {
+        prompt = null
     }
 
     // ---- Bookmarks / History ----
@@ -276,50 +499,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tab = activeTab ?: return
         if (tab.url.isBlank()) return
         viewModelScope.launch { prefs.addBookmark(tab.title, tab.url) }
+        toast("Bookmark added")
     }
 
-    fun removeBookmark(id: Long) {
-        viewModelScope.launch { prefs.removeBookmark(id) }
+    fun isCurrentPageBookmarked(): Boolean {
+        val url = activeTab?.url ?: return false
+        return bookmarks.value.any { it.url == url }
     }
 
-    fun removeHistory(id: Long) {
-        viewModelScope.launch { prefs.removeHistory(id) }
-    }
+    fun removeBookmark(id: Long) = viewModelScope.launch { prefs.removeBookmark(id) }
+    fun removeHistory(id: Long) = viewModelScope.launch { prefs.removeHistory(id) }
+    fun clearHistory() = viewModelScope.launch { prefs.clearHistory() }
 
-    fun clearHistory() {
+    fun clearBrowsingData() {
         viewModelScope.launch { prefs.clearHistory() }
+        engine?.clearSiteData()
+        toast("Browsing data cleared")
     }
 
     // ---- Downloads ----
 
     fun openDownload(entry: DownloadEntry) = downloads.open(entry)
-
     fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
 
     // ---- Search engines ----
 
-    fun setDefaultSearchEngine(id: Long) {
+    fun setDefaultSearchEngine(id: Long) =
         viewModelScope.launch { prefs.setDefaultSearchEngineId(id) }
-    }
 
-    fun addSearchEngine(name: String, searchUrl: String) {
+    fun addSearchEngine(name: String, searchUrl: String) =
         viewModelScope.launch { prefs.addSearchEngine(name, searchUrl) }
-    }
 
-    fun removeSearchEngine(id: Long) {
-        viewModelScope.launch { prefs.removeSearchEngine(id) }
-    }
+    fun removeSearchEngine(id: Long) = viewModelScope.launch { prefs.removeSearchEngine(id) }
 
     // ---- Settings ----
 
     fun setThemeMode(value: Int) = viewModelScope.launch { prefs.setThemeMode(value) }
     fun setHomepage(value: String) = viewModelScope.launch { prefs.setHomepage(value) }
-    fun setSearchSuggestions(value: Boolean) = viewModelScope.launch { prefs.setSearchSuggestions(value) }
-    fun setShieldsEnabled(value: Boolean) = viewModelScope.launch { prefs.setShieldsEnabled(value) }
-    fun setBlockTrackers(value: Boolean) = viewModelScope.launch { prefs.setBlockTrackers(value) }
-    fun setBlockCookies(value: Boolean) = viewModelScope.launch { prefs.setBlockCookies(value) }
-    fun setBlockFingerprinting(value: Boolean) = viewModelScope.launch { prefs.setBlockFingerprinting(value) }
-    fun setHttpsOnly(value: Boolean) = viewModelScope.launch { prefs.setHttpsOnly(value) }
+    fun setSearchSuggestions(value: Boolean) =
+        viewModelScope.launch { prefs.setSearchSuggestions(value) }
+
+    fun setShieldsEnabled(value: Boolean) = updatePrivacy { prefs.setShieldsEnabled(value) }
+    fun setBlockTrackers(value: Boolean) = updatePrivacy { prefs.setBlockTrackers(value) }
+    fun setBlockCookies(value: Boolean) = updatePrivacy { prefs.setBlockCookies(value) }
+    fun setBlockFingerprinting(value: Boolean) =
+        updatePrivacy { prefs.setBlockFingerprinting(value) }
+
+    fun setHttpsOnly(value: Boolean) = updatePrivacy { prefs.setHttpsOnly(value) }
 
     fun resetShieldsStatistics() = shields.reset()
+
+    private fun updatePrivacy(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            block()
+            tabs.forEach { applyPrivacyToSession(it) }
+        }
+    }
+
+    private fun applyPrivacyToSession(tab: BrowserTab) {
+        val s = settings.value
+        runCatching {
+            tab.session.settings.useTrackingProtection = s.shieldsEnabled && s.blockTrackers
+        }
+    }
+
+    companion object {
+        private const val TAG = "MainViewModel"
+    }
 }

@@ -1,6 +1,10 @@
 package com.apex.browser.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,10 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,16 +33,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.apex.browser.ApexApplication
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.BrowserToolbar
+import com.apex.browser.ui.components.ContextLinkDialog
+import com.apex.browser.ui.components.FindInPageBar
+import com.apex.browser.ui.components.MenuSheet
 import com.apex.browser.ui.components.NewTabPage
+import com.apex.browser.ui.components.PromptDialogHost
+import com.apex.browser.ui.components.TabsSheet
 import com.apex.browser.ui.panels.BookmarksPanel
 import com.apex.browser.ui.panels.DownloadsPanel
 import com.apex.browser.ui.panels.HistoryPanel
-import com.apex.browser.ui.panels.MenuPanel
 import com.apex.browser.ui.panels.SearchEnginesPanel
 import com.apex.browser.ui.panels.SettingsPanel
 import com.apex.browser.ui.panels.ShieldsPanel
-import com.apex.browser.ui.panels.TabsPanel
 import com.apex.browser.ui.theme.ApexTheme
+import kotlinx.coroutines.delay
 import org.mozilla.geckoview.GeckoView
 
 @Composable
@@ -60,6 +71,8 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
     val active = viewModel.activeTab
 
     var panel by remember { mutableStateOf<BrowserPanel?>(null) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showTabs by remember { mutableStateOf(false) }
     var addressText by remember { mutableStateOf("") }
 
     LaunchedEffect(active?.url) {
@@ -68,7 +81,12 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
 
     BackHandler {
         when {
+            viewModel.prompt != null -> viewModel.dismissPrompt()
             panel != null -> panel = null
+            showMenu -> showMenu = false
+            showTabs -> showTabs = false
+            viewModel.findBarVisible -> viewModel.hideFindBar()
+            viewModel.isFullscreen -> viewModel.exitFullscreen()
             active?.canGoBack == true -> viewModel.goBack()
             else -> onExit()
         }
@@ -79,25 +97,35 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
             if (viewModel.engineError != null) {
                 EngineError(viewModel.engineError!!)
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                ) {
-                    AddressBar(
-                        text = addressText,
-                        onTextChange = { addressText = it },
-                        onSubmit = { viewModel.loadAddress(it) },
-                        isLoading = active?.isLoading == true,
-                        canGoBack = active?.canGoBack == true,
-                        canGoForward = active?.canGoForward == true,
-                        isSecure = active?.isSecure == true,
-                        onBack = { viewModel.goBack() },
-                        onForward = { viewModel.goForward() },
-                        onReload = { viewModel.reload() },
-                        onStop = { viewModel.stop() },
-                        onShieldsClick = { panel = BrowserPanel.SHIELDS }
-                    )
+                if (!viewModel.isFullscreen) {
+                    if (viewModel.findBarVisible) {
+                        FindInPageBar(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding(),
+                            onQuery = { viewModel.findInPage(it) },
+                            onNext = { viewModel.findNext() },
+                            onPrevious = { viewModel.findPrevious() },
+                            onClose = { viewModel.hideFindBar() }
+                        )
+                    } else {
+                        AddressBar(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding(),
+                            text = addressText,
+                            onTextChange = { addressText = it },
+                            onSubmit = { viewModel.loadAddress(it) },
+                            isLoading = active?.isLoading == true,
+                            canGoBack = active?.canGoBack == true,
+                            isSecure = active?.isSecure == true,
+                            progress = active?.progress ?: 0,
+                            onReload = { viewModel.reload() },
+                            onStop = { viewModel.stop() },
+                            onShieldsClick = { panel = BrowserPanel.SHIELDS },
+                            onClear = { viewModel.loadAddress("") }
+                        )
+                    }
                 }
 
                 Box(
@@ -120,26 +148,70 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
                     }
                 }
 
-                BrowserToolbar(
-                    tabCount = viewModel.tabs.size,
-                    isPrivate = active?.isPrivate == true,
-                    onHome = { viewModel.goHome() },
-                    onBookmark = { viewModel.bookmarkCurrent() },
-                    onTabs = { panel = BrowserPanel.TABS },
-                    onMenu = { panel = BrowserPanel.MENU }
-                )
+                AnimatedVisibility(
+                    visible = !viewModel.isFullscreen,
+                    enter = slideInVertically { it },
+                    exit = slideOutVertically { it }
+                ) {
+                    BrowserToolbar(
+                        tabCount = viewModel.tabs.size,
+                        isPrivate = active?.isPrivate == true,
+                        canGoBack = active?.canGoBack == true,
+                        canGoForward = active?.canGoForward == true,
+                        onBack = { viewModel.goBack() },
+                        onForward = { viewModel.goForward() },
+                        onHome = { viewModel.goHome() },
+                        onTabs = { showTabs = true },
+                        onMenu = { showMenu = true }
+                    )
+                }
             }
+        }
+
+        // Toast / status message
+        val message = viewModel.toastMessage
+        if (message != null) {
+            LaunchedEffect(message) {
+                delay(3200)
+                viewModel.clearToast()
+            }
+            Snackbar(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 96.dp),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+            ) {
+                Text(message)
+            }
+        }
+
+        if (showMenu) {
+            MenuSheet(
+                viewModel = viewModel,
+                onDismiss = { showMenu = false },
+                onOpenPanel = {
+                    showMenu = false
+                    panel = it
+                },
+                onOpenTabs = {
+                    showMenu = false
+                    showTabs = true
+                },
+                onExit = onExit
+            )
+        }
+
+        if (showTabs) {
+            TabsSheet(viewModel = viewModel, onDismiss = { showTabs = false })
         }
 
         panel?.let { current ->
             Surface(modifier = Modifier.fillMaxSize()) {
                 when (current) {
-                    BrowserPanel.TABS -> TabsPanel(viewModel) { panel = null }
-                    BrowserPanel.MENU -> MenuPanel(
-                        viewModel = viewModel,
-                        onClose = { panel = null },
-                        onOpenPanel = { panel = it }
-                    )
+                    BrowserPanel.TABS -> Unit
+                    BrowserPanel.MENU -> Unit
                     BrowserPanel.BOOKMARKS -> BookmarksPanel(
                         viewModel = viewModel,
                         onClose = { panel = null },
@@ -171,6 +243,9 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
                 }
             }
         }
+
+        PromptDialogHost(viewModel = viewModel)
+        ContextLinkDialog(viewModel = viewModel)
     }
 }
 

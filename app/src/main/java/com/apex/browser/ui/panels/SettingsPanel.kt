@@ -117,6 +117,13 @@ fun SettingsPanel(
             ) {
                 Text("Clear browsing history")
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { viewModel.clearBrowsingData() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Clear cookies, cache and site data")
+            }
 
             SectionTitle("About")
             Text(
