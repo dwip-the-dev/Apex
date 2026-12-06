@@ -2,6 +2,7 @@ package com.apex.browser.engine
 
 import android.content.Context
 import android.util.Log
+import com.apex.browser.core.BrowserFeatureFlags
 import com.apex.browser.data.AppSettings
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
@@ -344,32 +345,42 @@ class BrowserEngine(context: Context, initial: AppSettings) {
          */
         private fun buildConfigYaml(s: AppSettings): String = buildString {
             append("prefs:\n")
-            // Rendering and throughput
-            append("  gfx.webrender.all: true\n")
-            append("  layers.acceleration.force-enabled: true\n")
-            append("  layout.frame_rate: 0\n")
+            // GPU / rendering pipeline
+            append("  gfx.webrender.all: ${BrowserFeatureFlags.WEBRENDER}\n")
+            append("  gfx.webrender.compositor: ${BrowserFeatureFlags.GPU_COMPOSITING}\n")
+            append("  gfx.webrender.software: false\n")
+            append("  gfx.canvas.accelerated: true\n")
+            append("  layers.acceleration.force-enabled: ${BrowserFeatureFlags.GPU_COMPOSITING}\n")
+            append("  webgl.disabled: false\n")
+            if (BrowserFeatureFlags.FORCE_HIGH_REFRESH_RATE) {
+                append("  layout.frame_rate: 0\n")
+            }
             append("  fission.autostart: false\n")
             append("  dom.ipc.processCount: 4\n")
             append("  dom.ipc.processCount.webIsolated: 4\n")
             append("  browser.cache.memory.capacity: 32768\n")
-            append("  network.prefetch-next: true\n")
+            append("  network.prefetch-next: ${BrowserFeatureFlags.SPECULATIVE_PRECONNECT}\n")
             append("  network.dns.disablePrefetch: false\n")
             append("  network.http.speculative-parallel-limit: 8\n")
-            // Privacy (mirrors the user's Shields settings at engine startup)
-            append("  privacy.donottrackheader.enabled: true\n")
-            append("  privacy.globalprivacycontrol.enabled: true\n")
-            append("  privacy.partition.network_state: true\n")
+            // Media: hardware decode for smooth video/audio playback
+            append("  media.hardware-video-decoding.enabled: ${BrowserFeatureFlags.HARDWARE_VIDEO_DECODING}\n")
+            append("  media.decoder.do-not-block-hardware-decoding: true\n")
+            append("  media.eme.enabled: true\n")
+            // Privacy
+            append("  privacy.donottrackheader.enabled: ${BrowserFeatureFlags.DO_NOT_TRACK}\n")
+            append("  privacy.globalprivacycontrol.enabled: ${BrowserFeatureFlags.GLOBAL_PRIVACY_CONTROL}\n")
+            append("  privacy.partition.network_state: ${BrowserFeatureFlags.NETWORK_STATE_PARTITIONING}\n")
             append("  privacy.trackingprotection.enabled: ${s.shieldsEnabled && s.blockTrackers}\n")
             append("  privacy.fingerprintingProtection: ${s.blockFingerprinting}\n")
             append("  network.cookie.cookieBehavior: ${if (s.blockCookies) 5 else 0}\n")
             append("  dom.security.https_only_mode: ${s.httpsOnly}\n")
             append("  network.http.referer.defaultPolicy: 2\n")
             append("  network.http.referer.XOriginTrimmingPolicy: 2\n")
-            append("  dom.security.https_first: true\n")
+            append("  dom.security.https_first: ${BrowserFeatureFlags.HTTPS_FIRST}\n")
             append("  security.pki.crlite_mode: 2\n")
-            // Allow the bundled, unsigned Apex Shield extension.
+            // Bundled unsigned Apex Shield extension
             append("  xpinstall.signatures.required: false\n")
-            // Do not let sites read battery/sensor data used for fingerprinting.
+            // Anti-fingerprinting
             append("  device.sensors.enabled: false\n")
             append("  dom.battery.enabled: false\n")
         }
