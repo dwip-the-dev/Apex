@@ -85,6 +85,7 @@ private fun BrowserContent(
     val history by viewModel.history.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val active = viewModel.activeTab
+    val showPage = active != null && active.url.isNotBlank()
 
     var panel by remember { mutableStateOf<BrowserPanel?>(null) }
     var showMenu by remember { mutableStateOf(false) }
@@ -141,7 +142,6 @@ private fun BrowserContent(
         // Only ordinary Compose content is recorded into the glass backdrop.
         // GeckoView is a native SurfaceView/TextureView and must stay outside a
         // graphics layer, or the compositor can crash on some devices.
-        val showPage = active != null && active.url.isNotBlank()
         Box(modifier = Modifier.fillMaxSize()) {
             ApexWallpaper(Modifier.fillMaxSize(), viewModel.wallpaperVariant)
             if (!showPage && viewModel.engineError == null) {
