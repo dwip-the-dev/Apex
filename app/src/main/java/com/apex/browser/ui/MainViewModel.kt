@@ -43,7 +43,8 @@ import java.lang.ref.WeakReference
 class BrowserTab(
     val id: Long,
     val isPrivate: Boolean,
-    val session: GeckoSession
+    val session: GeckoSession,
+    val awaitingGeckoOpen: Boolean = false
 ) {
     var title by mutableStateOf("New Tab")
     var url by mutableStateOf("")
@@ -166,13 +167,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isPrivate: Boolean = false,
         url: String? = null,
         select: Boolean = true,
-        loadHome: Boolean = true
+        loadHome: Boolean = true,
+        awaitGeckoOpen: Boolean = false
     ) {
         val eng = engine ?: return
         val id = ++nextTabId
         var tab: BrowserTab? = null
 
-        val session = eng.createSession(isPrivate, object : SessionListener {
+        val session = eng.createSession(
+            isPrivate,
+            object : SessionListener {
             override fun onTitle(title: String) {
                 if (title.isNotBlank()) tab?.title = title
             }
@@ -266,9 +270,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sitePermissions = permissions
                 }
             }
-        })
+        },
+            openSession = !awaitGeckoOpen
+        )
 
-        val created = BrowserTab(id, isPrivate, session)
+        val created = BrowserTab(id, isPrivate, session, awaitGeckoOpen)
         tab = created
         tabs.add(created)
         if (select) activeTab = created
@@ -287,8 +293,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Creates a tab and returns it (used for window.open). */
     private fun newTabForPopup(isPrivate: Boolean): BrowserTab? {
         val before = tabs.size
-        // Gecko loads the popup URL itself; loading anything here is forbidden.
-        newTab(isPrivate = isPrivate, select = true, loadHome = false)
+        // Gecko opens and loads the popup session itself; it must be unopened.
+        newTab(
+            isPrivate = isPrivate,
+            select = true,
+            loadHome = false,
+            awaitGeckoOpen = true
+        )
         return if (tabs.size > before) tabs.last() else null
     }
 
@@ -375,6 +386,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadUrl(tab: BrowserTab, url: String) {
+        // A popup session belongs to Gecko until it opens it.
+        if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
         val target = if (settings.value.httpsOnly && url.startsWith("http://")) {
             "https://" + url.removePrefix("http://")
         } else {

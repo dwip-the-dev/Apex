@@ -52,7 +52,6 @@ import com.apex.browser.ui.panels.SearchEnginesPanel
 import com.apex.browser.ui.panels.SettingsPanel
 import com.apex.browser.ui.panels.ShieldsPanel
 import com.apex.browser.ui.theme.ApexTheme
-import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.delay
 import org.mozilla.geckoview.GeckoView
 
@@ -141,11 +140,7 @@ private fun BrowserContent(
         // GeckoView is a native SurfaceView/TextureView and must stay outside a
         // graphics layer, or the compositor can crash on some devices.
         val showPage = active != null && active.url.isNotBlank()
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(backdrop)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             ApexWallpaper(Modifier.fillMaxSize())
             if (!showPage && viewModel.engineError == null) {
                 NewTabPage(
@@ -331,6 +326,8 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
 }
 
 private fun GeckoView.bindSession(tab: BrowserTab) {
+    // Popup sessions are opened by Gecko itself; attaching early breaks them.
+    if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
     runCatching {
         if (!tab.session.isOpen) {
             val runtime = ApexApplication.instance.engine?.runtime

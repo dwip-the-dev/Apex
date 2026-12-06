@@ -129,7 +129,11 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         }
     }
 
-    fun createSession(isPrivate: Boolean, listener: SessionListener): GeckoSession {
+    fun createSession(
+        isPrivate: Boolean,
+        listener: SessionListener,
+        openSession: Boolean = true
+    ): GeckoSession {
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(isPrivate)
             .useTrackingProtection(true)
@@ -313,7 +317,9 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             }
         }
 
-        session.open(runtime)
+        // Gecko opens sessions returned from onNewSession itself. Opening one
+        // here would fail with "Must use an unopened GeckoSession instance".
+        if (openSession) session.open(runtime)
         return session
     }
 
