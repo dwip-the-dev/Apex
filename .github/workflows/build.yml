@@ -84,9 +84,19 @@ jobs:
           fi
 
           URL=""
+          ID=""
           RESPONSE=$(curl -sS --fail --retry 3 --retry-delay 5 --max-time 900 \
-            -F "file=@${APK}" https://pixeldrain.com/api/file || true)
+            -T "$APK" https://pixeldrain.com || true)
           ID=$(echo "$RESPONSE" | jq -r '.id // empty' 2>/dev/null || true)
+          if [ -z "$ID" ]; then
+            ID=$(echo "$RESPONSE" | grep -o 'pixeldrain\.com/u/[A-Za-z0-9_-]\+' \
+              | head -n 1 | cut -d/ -f3 || true)
+          fi
+          if [ -z "$ID" ]; then
+            RESPONSE=$(curl -sS --fail --retry 2 --max-time 900 \
+              -T "$APK" https://pixeldrain.com/api/file || true)
+            ID=$(echo "$RESPONSE" | jq -r '.id // empty' 2>/dev/null || true)
+          fi
           if [ -n "$ID" ]; then
             URL="https://pixeldrain.com/u/${ID}"
           else
