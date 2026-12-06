@@ -28,7 +28,8 @@ class MainActivity : ComponentActivity() {
     private val sitePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        viewModel.onSitePermissionsResult(result.values.all { it })
+        // An empty result means the dialog was dismissed: treat it as a denial.
+        viewModel.onSitePermissionsResult(result.isNotEmpty() && result.values.all { it })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

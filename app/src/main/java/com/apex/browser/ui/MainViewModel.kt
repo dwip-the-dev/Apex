@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Environment
 import android.util.Log
-import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -396,7 +395,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return input
         }
 
-        val looksLikeHost = !input.contains(' ') && (input.contains('.') || input == "localhost")
+        val looksLikeHost = !input.contains(' ') &&
+            (input.contains('.') || input.startsWith("localhost"))
         if (looksLikeHost) return "https://$input"
 
         val template = searchEngines.value

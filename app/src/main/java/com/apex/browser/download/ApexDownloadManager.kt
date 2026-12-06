@@ -2,6 +2,7 @@ package com.apex.browser.download
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.util.Log
@@ -53,8 +54,22 @@ class ApexDownloadManager(
     }
 
     fun open(entry: DownloadEntry) {
-        runCatching { manager.openDownloadedFile(entry.systemId) }
-            .onFailure { Log.w(TAG, "Unable to open download", it) }
+        runCatching {
+            val uri = manager.getUriForDownloadedFile(entry.systemId)
+            if (uri == null) {
+                Log.w(TAG, "No file available for download ${entry.systemId}")
+                return
+            }
+            val mime = runCatching {
+                manager.getMimeTypeForDownloadedFile(entry.systemId)
+            }.getOrNull() ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure { Log.w(TAG, "Unable to open download", it) }
     }
 
     fun remove(entry: DownloadEntry) {
