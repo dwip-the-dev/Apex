@@ -137,29 +137,32 @@ private fun BrowserContent(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Everything behind the glass is recorded into one backdrop layer.
+        // Only ordinary Compose content is recorded into the glass backdrop.
+        // GeckoView is a native SurfaceView/TextureView and must stay outside a
+        // graphics layer, or the compositor can crash on some devices.
+        val showPage = active != null && active.url.isNotBlank()
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(backdrop)
         ) {
-            if (viewModel.engineError != null) {
-                ApexWallpaper(Modifier.fillMaxSize())
-                EngineError(viewModel.engineError!!)
-            } else {
-                if (active != null) {
-                    GeckoViewHost(viewModel = viewModel, tab = active)
-                }
-                if (active == null || active.url.isBlank()) {
-                    ApexWallpaper(Modifier.fillMaxSize())
-                    NewTabPage(
-                        bookmarks = bookmarks,
-                        isPrivate = active?.isPrivate == true,
-                        onSearch = { viewModel.loadAddress(it) },
-                        onOpenBookmark = { viewModel.loadAddress(it) }
-                    )
-                }
+            ApexWallpaper(Modifier.fillMaxSize())
+            if (!showPage && viewModel.engineError == null) {
+                NewTabPage(
+                    bookmarks = bookmarks,
+                    isPrivate = active?.isPrivate == true,
+                    onSearch = { viewModel.loadAddress(it) },
+                    onOpenBookmark = { viewModel.loadAddress(it) }
+                )
             }
+        }
+
+        // Native content lives outside the recorded backdrop layer.
+        if (viewModel.engineError == null && showPage && active != null) {
+            GeckoViewHost(viewModel = viewModel, tab = active)
+        }
+        if (viewModel.engineError != null) {
+            EngineError(viewModel.engineError!!)
         }
 
         // Floating chrome over the glass.
@@ -308,8 +311,6 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         factory = { context ->
             val activity = context.findActivity() ?: context
             GeckoView(activity).apply {
-                // TextureView can be sampled by the liquid-glass backdrop.
-                setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                 if (activity is android.app.Activity) {
                     activityContextDelegate = GeckoView.ActivityContextDelegate { activity }
                 }

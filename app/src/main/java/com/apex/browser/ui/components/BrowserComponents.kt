@@ -62,7 +62,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
@@ -343,7 +342,6 @@ fun ApexWallpaper(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .size(320.dp)
                 .offset(x = (-60).dp + (60 * drift1).dp, y = (-120).dp + (40 * drift2).dp)
-                .blur(90.dp)
                 .background(
                     Brush.radialGradient(
                         listOf(
@@ -359,7 +357,6 @@ fun ApexWallpaper(modifier: Modifier = Modifier) {
                 .align(Alignment.BottomEnd)
                 .size(380.dp)
                 .offset(x = (40 - 50 * drift2).dp, y = (90 - 40 * drift1).dp)
-                .blur(110.dp)
                 .background(
                     Brush.radialGradient(
                         listOf(
@@ -398,8 +395,7 @@ fun NewTabPage(
                 Box(
                     modifier = Modifier
                         .size(150.dp)
-                        .blur(46.dp)
-                        .background(
+                                .background(
                             Brush.radialGradient(
                                 listOf(
                                     ApexSemanticColors.privateAccent.copy(alpha = 0.55f),
