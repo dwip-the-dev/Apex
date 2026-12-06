@@ -78,7 +78,7 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
 private fun BrowserContent(
     viewModel: MainViewModel,
     onExit: () -> Unit,
-    backdrop: com.kyant.backdrop.backdrops.LayerBackdrop
+    backdrop: com.kyant.backdrop.Backdrop
 ) {
     val bookmarks by viewModel.bookmarks.collectAsState()
     val history by viewModel.history.collectAsState()
