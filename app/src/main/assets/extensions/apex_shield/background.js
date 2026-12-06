@@ -34,7 +34,11 @@
     function (details) {
       try {
         const url = new URL(details.url);
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') return {};
+        const protocol = url.protocol;
+        if (protocol !== 'http:' && protocol !== 'https:' &&
+            protocol !== 'ws:' && protocol !== 'wss:') {
+          return {};
+        }
         const host = url.hostname.toLowerCase();
         if (isBlockedHost(host)) {
           return { cancel: true };
@@ -44,7 +48,7 @@
       }
       return {};
     },
-    { urls: ['*://*/*'] },
+    { urls: ['<all_urls>'] },
     ['blocking']
   );
 })();
