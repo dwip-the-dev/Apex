@@ -117,6 +117,9 @@ dependencies {
 
     implementation(libs.geckoview)
 
+    implementation(libs.liquid.glass)
+    implementation(libs.kyant.shapes)
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)

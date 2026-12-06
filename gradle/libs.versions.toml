@@ -12,6 +12,8 @@ junit = "4.13.2"
 androidxJunit = "1.2.1"
 espresso = "3.6.1"
 geckoview = "161.0.20261130185826"
+liquidGlass = "2.0.2"
+kyantShapes = "1.2.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -40,6 +42,10 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 
 # GeckoView - resolved from maven.mozilla.org
 geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref = "geckoview" }
+
+# Liquid glass
+liquid-glass = { group = "io.github.kyant0", name = "backdrop", version.ref = "liquidGlass" }
+kyant-shapes = { group = "io.github.kyant0", name = "shapes", version.ref = "kyantShapes" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
