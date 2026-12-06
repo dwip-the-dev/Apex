@@ -339,12 +339,15 @@ fun NewTabPage(
 ) {
     val backdrop = apexBackdrop()
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .statusBarsPadding()
     ) {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
         item {
             Row(
                 modifier = Modifier
@@ -680,20 +683,18 @@ fun NewTabPage(
             Spacer(Modifier.height(24.dp))
         }
 
-        item {
-            Spacer(Modifier.height(8.dp))
-            BrowserToolbar(
-                tabCount = tabCount,
-                isPrivate = isPrivate,
-                canGoBack = false,
-                canGoForward = false,
-                onBack = {},
-                onForward = {},
-                onHome = {},
-                onTabs = onTabs,
-                onMenu = onMenu
-            )
         }
+        BrowserToolbar(
+            tabCount = tabCount,
+            isPrivate = isPrivate,
+            canGoBack = false,
+            canGoForward = false,
+            onBack = {},
+            onForward = {},
+            onHome = {},
+            onTabs = onTabs,
+            onMenu = onMenu
+        )
     }
 }
 
