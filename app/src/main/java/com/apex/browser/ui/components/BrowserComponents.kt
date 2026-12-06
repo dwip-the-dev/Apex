@@ -7,8 +7,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,15 +20,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -63,11 +61,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -77,21 +78,62 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apex.browser.R
 import com.apex.browser.data.Bookmark
+import com.apex.browser.data.HistoryEntry
 import com.apex.browser.ui.glass.GlassIconButton
 import com.apex.browser.ui.glass.apexBackdrop
 import com.apex.browser.ui.glass.apexGlass
 import com.apex.browser.ui.theme.ApexSemanticColors
 
-private val GlassTintLight = Color(0x2BFFFFFF)
-private val GlassTintDark = Color(0x21FFFFFF)
+private fun glassTint(): Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)
+private fun cardTint(): Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.58f)
 
 @Composable
-private fun glassTint(): Color = if (MaterialTheme.colorScheme.isLight()) GlassTintLight else GlassTintDark
+fun ApexWallpaper(modifier: Modifier = Modifier, variant: Int = 0) {
+    // Only plain content belongs here: this is the layer the glass samples.
+    val transition = rememberInfiniteTransition(label = "wallpaper")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(26000), RepeatMode.Reverse),
+        label = "drift"
+    )
+    val images = listOf(
+        R.drawable.wallpaper_earth,
+        R.drawable.wallpaper_nebula,
+        R.drawable.wallpaper_stars
+    )
+    val painter = painterResource(images[variant % images.size])
 
-private fun androidx.compose.material3.ColorScheme.isLight(): Boolean =
-    background.luminance() > 0.5f
-
-private fun Color.luminance(): Float = (0.299f * red + 0.587f * green + 0.114f * blue)
+    Box(modifier = modifier.fillMaxSize()) {
+        Image(
+            painter = painter,
+            contentDescription = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val scale = 1.06f + 0.05f * drift
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = -12f * drift
+                    translationY = 8f * drift
+                },
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xAA05050A),
+                            Color(0x6605050A),
+                            Color(0xDD05050A)
+                        )
+                    )
+                )
+        )
+    }
+}
 
 @Composable
 fun AddressBar(
@@ -107,18 +149,14 @@ fun AddressBar(
     modifier: Modifier = Modifier
 ) {
     val backdrop = apexBackdrop()
-    val tint = glassTint()
 
     Column(modifier = modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(
                 modifier = Modifier
                     .weight(1f)
                     .height(54.dp)
-                    .apexGlass(backdrop, RoundedCornerShape(28.dp), tint),
+                    .apexGlass(backdrop, RoundedCornerShape(28.dp), glassTint()),
                 shape = RoundedCornerShape(28.dp),
                 color = Color.Transparent
             ) {
@@ -134,7 +172,6 @@ fun AddressBar(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(10.dp))
-
                     TextField(
                         value = text,
                         onValueChange = onTextChange,
@@ -153,44 +190,31 @@ fun AddressBar(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
                             focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            cursorColor = MaterialTheme.colorScheme.primary
+                            unfocusedIndicatorColor = Color.Transparent
                         )
                     )
-
                     if (text.isNotEmpty()) {
                         androidx.compose.material3.IconButton(onClick = { onTextChange("") }) {
-                            Icon(
-                                Icons.Default.Clear,
-                                contentDescription = "Clear",
-                                modifier = Modifier.size(17.dp)
-                            )
+                            Icon(Icons.Default.Clear, contentDescription = "Clear", Modifier.size(17.dp))
                         }
                     }
                     GlassIconButton(
-                        backdrop = backdrop,
-                        onClick = if (isLoading) onStop else onReload,
-                        modifier = Modifier.size(42.dp),
-                        tint = Color.Transparent,
-                        shape = CircleShape
+                        backdrop,
+                        if (isLoading) onStop else onReload,
+                        Modifier.size(42.dp),
+                        tint = Color.Transparent
                     ) {
                         Icon(
-                            imageVector = if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
+                            if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
                             contentDescription = if (isLoading) "Stop" else "Reload",
                             modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
-
             Spacer(Modifier.width(8.dp))
-            GlassIconButton(
-                backdrop = backdrop,
-                onClick = onShieldsClick,
-                modifier = Modifier.size(54.dp),
-                tint = tint,
-                shape = RoundedCornerShape(24.dp)
-            ) {
+            GlassIconButton(backdrop, onShieldsClick, Modifier.size(54.dp),
+                tint = glassTint(), shape = RoundedCornerShape(24.dp)) {
                 Icon(
                     Icons.Default.Lock,
                     contentDescription = "Shields",
@@ -215,7 +239,7 @@ fun AddressBar(
                         .height(3.dp)
                         .background(
                             Brush.horizontalGradient(
-                                listOf(ApexSemanticColors.shieldsUp, ApexSemanticColors.privateAccent)
+                                listOf(ApexSemanticColors.privateAccent, Color(0xFF60A5FA))
                             )
                         )
                 )
@@ -238,12 +262,11 @@ fun BrowserToolbar(
     modifier: Modifier = Modifier
 ) {
     val backdrop = apexBackdrop()
-    val tint = glassTint()
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
@@ -251,187 +274,162 @@ fun BrowserToolbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .apexGlass(backdrop, RoundedCornerShape(32.dp), tint),
+                .apexGlass(backdrop, RoundedCornerShape(32.dp), glassTint()),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             GlassIconButton(backdrop, onBack, Modifier.size(46.dp), tint = Color.Transparent) {
                 Icon(
-                    Icons.Default.ArrowBack,
-                    contentDescription = "Back",
-                    tint = if (canGoBack) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    Icons.Default.ArrowBack, "Back",
+                    tint = if (canGoBack) Color.White else Color.White.copy(alpha = 0.35f)
                 )
             }
             GlassIconButton(backdrop, onForward, Modifier.size(46.dp), tint = Color.Transparent) {
                 Icon(
-                    Icons.Default.ArrowForward,
-                    contentDescription = "Forward",
-                    tint = if (canGoForward) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    Icons.Default.ArrowForward, "Forward",
+                    tint = if (canGoForward) Color.White else Color.White.copy(alpha = 0.35f)
                 )
             }
             GlassIconButton(backdrop, onHome, Modifier.size(46.dp), tint = Color.Transparent) {
-                Icon(Icons.Default.Home, contentDescription = "Home")
+                Icon(Icons.Default.Home, "Home", tint = ApexSemanticColors.privateAccent)
             }
-
             GlassIconButton(backdrop, onTabs, Modifier.size(52.dp), tint = Color.Transparent) {
-                Box(contentAlignment = Alignment.Center) {
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = if (isPrivate) ApexSemanticColors.privateAccent
-                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = tabCount.toString(),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPrivate) Color.White else MaterialTheme.colorScheme.primary
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (isPrivate) ApexSemanticColors.privateAccent
+                    else ApexSemanticColors.privateAccent.copy(alpha = 0.22f)
+                ) {
+                    Text(
+                        tabCount.toString(),
+                        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
-
             GlassIconButton(backdrop, onMenu, Modifier.size(46.dp), tint = Color.Transparent) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                Icon(Icons.Default.MoreVert, "Menu", tint = Color.White)
             }
         }
-    }
-}
-
-@Composable
-fun ApexWallpaper(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "wallpaper")
-    val drift1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(14000), RepeatMode.Reverse),
-        label = "drift1"
-    )
-    val drift2 by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(18000), RepeatMode.Reverse),
-        label = "drift2"
-    )
-    val dark = !MaterialTheme.colorScheme.isLight()
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = if (dark) {
-                        listOf(
-                            Color(0xFF07070D),
-                            Color(0xFF0D0A18),
-                            Color(0xFF120B20)
-                        )
-                    } else {
-                        listOf(
-                            Color(0xFFF7F4FF),
-                            Color(0xFFEEF6FF),
-                            Color(0xFFFFF5F8)
-                        )
-                    }
-                )
-            )
-    ) {
-        Box(
-            modifier = Modifier
-                .size(320.dp)
-                .offset(x = (-60).dp + (60 * drift1).dp, y = (-120).dp + (40 * drift2).dp)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            ApexSemanticColors.privateAccent.copy(alpha = if (dark) 0.45f else 0.25f),
-                            Color.Transparent
-                        )
-                    ),
-                    CircleShape
-                )
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .size(380.dp)
-                .offset(x = (40 - 50 * drift2).dp, y = (90 - 40 * drift1).dp)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            Color(0xFF2563EB).copy(alpha = if (dark) 0.28f else 0.16f),
-                            Color.Transparent
-                        )
-                    ),
-                    CircleShape
-                )
-        )
     }
 }
 
 @Composable
 fun NewTabPage(
     bookmarks: List<Bookmark>,
+    history: List<HistoryEntry>,
+    shieldsEnabled: Boolean,
+    blockedCount: Int,
+    tabCount: Int,
     isPrivate: Boolean,
     onSearch: (String) -> Unit,
     onOpenBookmark: (String) -> Unit,
+    onOpenHistory: (String) -> Unit,
+    onShields: () -> Unit,
+    onHistory: () -> Unit,
+    onTabs: () -> Unit,
+    onMenu: () -> Unit,
+    onAddShortcut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val backdrop = apexBackdrop()
-    val tint = glassTint()
-    val scale by animateFloatAsState(1f, animationSpec = spring(dampingRatio = 0.6f), label = "logo")
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
-            Spacer(Modifier.height(64.dp))
-        }
-
-        item {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
                     modifier = Modifier
-                        .size(150.dp)
-                                .background(
-                            Brush.radialGradient(
-                                listOf(
-                                    ApexSemanticColors.privateAccent.copy(alpha = 0.55f),
-                                    Color.Transparent
-                                )
-                            ),
-                            CircleShape
+                        .height(42.dp)
+                        .apexGlass(backdrop, RoundedCornerShape(22.dp), glassTint())
+                        .clickable(onClick = onShields),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Transparent
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = ApexSemanticColors.shieldsUp,
+                            modifier = Modifier.size(17.dp)
                         )
-                )
-                Image(
-                    painter = painterResource(id = R.drawable.apex_logo),
-                    contentDescription = "Apex logo",
-                    modifier = Modifier
-                        .size(104.dp)
-                        .scale(scale)
-                        .clip(RoundedCornerShape(30.dp))
-                )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (shieldsEnabled) "Shields On" else "Shields Off",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (shieldsEnabled) Color(0xFF4ADE80) else Color(0xFFCF6679)
+                                )
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                GlassIconButton(backdrop, onTabs, Modifier.size(44.dp),
+                    tint = glassTint(), shape = RoundedCornerShape(20.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ApexSemanticColors.privateAccent.copy(alpha = 0.25f)
+                    ) {
+                        Text(
+                            tabCount.toString(),
+                            Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                GlassIconButton(backdrop, onMenu, Modifier.size(44.dp),
+                    tint = glassTint(), shape = RoundedCornerShape(20.dp)) {
+                    Icon(Icons.Default.MoreVert, "Menu", tint = Color.White)
+                }
             }
         }
 
         item {
-            Spacer(Modifier.height(22.dp))
-            Text(
-                text = if (isPrivate) "Private Browsing" else "APEX",
-                fontSize = if (isPrivate) 24.sp else 36.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 4.sp,
-                color = if (isPrivate) ApexSemanticColors.privateAccent
-                else MaterialTheme.colorScheme.onBackground
+            Spacer(Modifier.height(36.dp))
+            Image(
+                painter = painterResource(R.drawable.apex_logo),
+                contentDescription = "Apex logo",
+                modifier = Modifier.size(92.dp).clip(RoundedCornerShape(26.dp))
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(18.dp))
             Text(
-                text = if (isPrivate) "Nothing here is saved. Ever."
-                else "The web, without the watching.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                "APEX",
+                fontSize = 38.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = 12.sp,
+                color = Color.White
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "PRIVATE BY DESIGN. FAST BY DEFAULT.",
+                fontSize = 11.sp,
+                letterSpacing = 2.sp,
+                color = Color.White.copy(alpha = 0.55f)
             )
             Spacer(Modifier.height(34.dp))
         }
@@ -442,8 +440,9 @@ fun NewTabPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .height(60.dp)
-                    .apexGlass(backdrop, RoundedCornerShape(30.dp), tint),
+                    .height(58.dp)
+                    .apexGlass(backdrop, RoundedCornerShape(30.dp), glassTint())
+                    .clickable { if (query.isNotBlank()) onSearch(query) },
                 shape = RoundedCornerShape(30.dp),
                 color = Color.Transparent
             ) {
@@ -451,8 +450,26 @@ fun NewTabPage(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    placeholder = { Text("Search privately or enter a URL") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    placeholder = {
+                        Text(
+                            "Search or enter address...",
+                            color = Color.White.copy(alpha = 0.55f)
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            null,
+                            tint = Color.White.copy(alpha = 0.7f)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            Icons.Default.ArrowForward,
+                            contentDescription = "Go",
+                            tint = Color.White.copy(alpha = 0.7f)
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(
                         onGo = { if (query.isNotBlank()) onSearch(query) }
@@ -461,72 +478,262 @@ fun NewTabPage(
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,
                         focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
                     )
                 )
             }
-            Spacer(Modifier.height(34.dp))
+            Spacer(Modifier.height(22.dp))
         }
 
-        if (bookmarks.isNotEmpty()) {
-            item {
-                Text(
-                    text = "FAVORITES",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 2.sp,
+        item {
+            val shortcuts = listOf(
+                Triple("YouTube", "https://youtube.com", Color(0xFFFF0000)),
+                Triple("GitHub", "https://github.com", Color(0xFF24292E)),
+                Triple("Discord", "https://discord.com", Color(0xFF5865F2)),
+                Triple("X", "https://x.com", Color(0xFF000000))
+            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .apexGlass(backdrop, RoundedCornerShape(24.dp), cardTint()),
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Transparent
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 28.dp, bottom = 12.dp)
+                        .padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    shortcuts.forEach { (name, url, color) ->
+                        ShortcutTile(name, color) { onOpenBookmark(url) }
+                    }
+                    ShortcutTile("Add", ApexSemanticColors.privateAccent, onAddShortcut)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .apexGlass(backdrop, RoundedCornerShape(24.dp), cardTint()),
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Transparent
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ApexSemanticColors.privateAccent.copy(alpha = 0.2f),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    null,
+                                    tint = ApexSemanticColors.privateAccent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Enhanced Protection",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                "Trackers & Ads Blocked",
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSize = 12.sp
+                            )
+                        }
+                        Text(
+                            blockedCount.toString(),
+                            color = ApexSemanticColors.privateAccent,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Sparkline(color = ApexSemanticColors.privateAccent)
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onShields)
+                            .padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            null,
+                            tint = Color.White.copy(alpha = 0.6f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Privacy Dashboard",
+                            color = ApexSemanticColors.privateAccent,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            Icons.Default.ArrowForward,
+                            null,
+                            tint = Color.White.copy(alpha = 0.5f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Refresh,
+                    null,
+                    tint = Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "RECENTLY VISITED",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "See All →",
+                    color = ApexSemanticColors.privateAccent,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable(onClick = onHistory)
                 )
             }
-            item {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+            Spacer(Modifier.height(10.dp))
+        }
+
+        item {
+            val recent = history.take(3).map { it.title to it.url }
+                .ifEmpty { bookmarks.take(3).map { it.title to it.url } }
+            if (recent.isNotEmpty()) {
+                LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(((bookmarks.take(8).size + 3) / 4 * 100).dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    userScrollEnabled = false
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(bookmarks.take(8), key = { it.id }) { bookmark ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { onOpenBookmark(bookmark.url) }
+                    items(recent) { (title, url) ->
+                        Surface(
+                            modifier = Modifier
+                                .size(width = 150.dp, height = 92.dp)
+                                .apexGlass(backdrop, RoundedCornerShape(18.dp), cardTint())
+                                .clickable { onOpenHistory(url) },
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.Transparent
                         ) {
-                            Surface(
+                            Box(
                                 modifier = Modifier
-                                    .size(56.dp)
-                                    .apexGlass(backdrop, CircleShape, tint),
-                                shape = CircleShape,
-                                color = Color.Transparent
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                ApexSemanticColors.privateAccent.copy(alpha = 0.25f),
+                                                Color(0x3305050A)
+                                            )
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = bookmark.title.firstOrNull()?.uppercase() ?: "A",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 20.sp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                                Text(
+                                    title.take(14).ifBlank { "Site" },
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
                             }
-                            Spacer(Modifier.height(7.dp))
-                            Text(
-                                text = bookmark.title,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(24.dp))
         }
 
-        item { Spacer(Modifier.height(48.dp)) }
+        item {
+            Spacer(Modifier.height(8.dp))
+            BrowserToolbar(
+                tabCount = tabCount,
+                isPrivate = isPrivate,
+                canGoBack = false,
+                canGoForward = false,
+                onBack = {},
+                onForward = {},
+                onHome = {},
+                onTabs = onTabs,
+                onMenu = onMenu
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShortcutTile(name: String, color: Color, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            modifier = Modifier
+                .size(48.dp)
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(15.dp),
+            color = color.copy(alpha = if (name == "X") 1f else 0.9f)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    when (name) {
+                        "Add" -> "+"
+                        "X" -> "𝕏"
+                        else -> name.first().toString()
+                    },
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(name, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun Sparkline(color: Color) {
+    val points = listOf(0.12f, 0.18f, 0.15f, 0.3f, 0.26f, 0.42f, 0.38f, 0.55f, 0.5f, 0.72f, 0.68f, 0.9f)
+    Canvas(modifier = Modifier.fillMaxWidth().height(46.dp)) {
+        val path = Path()
+        val step = size.width / (points.size - 1)
+        points.forEachIndexed { index, value ->
+            val x = step * index
+            val y = size.height - value * size.height * 0.85f
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, color, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
     }
 }
 
@@ -538,12 +745,11 @@ fun AddressSuggestions(
     onSelect: (AddressSuggestion) -> Unit
 ) {
     val backdrop = apexBackdrop()
-    val tint = glassTint()
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .apexGlass(backdrop, RoundedCornerShape(22.dp), tint),
+            .apexGlass(backdrop, RoundedCornerShape(22.dp), glassTint()),
         shape = RoundedCornerShape(22.dp),
         color = Color.Transparent
     ) {
@@ -557,26 +763,20 @@ fun AddressSuggestions(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = if (suggestion.isSearch) Icons.Default.Search else Icons.Default.Star,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        if (suggestion.isSearch) Icons.Default.Search else Icons.Default.Star,
+                        null,
+                        tint = Color.White.copy(alpha = 0.8f),
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text(
-                            suggestion.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(suggestion.title, color = Color.White, maxLines = 1)
                         if (!suggestion.isSearch) {
                             Text(
                                 suggestion.url,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSize = 11.sp,
+                                maxLines = 1
                             )
                         }
                     }
@@ -594,71 +794,55 @@ fun PanelScaffold(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val backdrop = apexBackdrop()
-    val tint = glassTint()
-
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Column(
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xE608080D)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                    .height(56.dp)
+                    .apexGlass(backdrop, RoundedCornerShape(28.dp), glassTint()),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                        .height(58.dp)
-                        .apexGlass(backdrop, RoundedCornerShape(28.dp), tint),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GlassIconButton(backdrop, onClose, Modifier.size(46.dp), tint = Color.Transparent) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-                    }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 8.dp)
-                    )
-                    actions?.invoke()
+                GlassIconButton(backdrop, onClose, Modifier.size(44.dp), tint = Color.Transparent) {
+                    Icon(Icons.Default.ArrowBack, "Back", tint = Color.White)
                 }
-                Spacer(Modifier.height(12.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 18.dp),
-                    content = content
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp)
                 )
+                actions?.invoke()
             }
+            Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                content = content
+            )
         }
     }
 }
 
 @Composable
 fun EmptyState(text: String, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 64.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    Box(modifier.fillMaxWidth().padding(vertical = 64.dp), Alignment.Center) {
+        Text(text, color = Color.White.copy(alpha = 0.6f))
     }
 }
 
 @Composable
 fun SectionTitle(text: String) {
     Text(
-        text = text.uppercase(),
+        text.uppercase(),
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
+        color = ApexSemanticColors.privateAccent,
         letterSpacing = 2.sp,
         modifier = Modifier.padding(top = 22.dp, bottom = 10.dp)
     )
@@ -672,18 +856,16 @@ fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White)
             if (subtitle != null) {
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color.White.copy(alpha = 0.5f),
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
         }
@@ -699,24 +881,18 @@ fun SettingClickRow(
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
             icon()
             Spacer(Modifier.width(16.dp))
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White)
             if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(subtitle, color = Color.White.copy(alpha = 0.5f),
+                    style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -730,30 +906,22 @@ fun ListItemRow(
     onDelete: (() -> Unit)? = null
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 subtitle,
+                color = Color.White.copy(alpha = 0.5f),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         if (onDelete != null) {
             androidx.compose.material3.IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete")
+                Icon(Icons.Default.Delete, "Delete", tint = Color.White)
             }
         }
     }
@@ -770,23 +938,23 @@ fun TabCard(
     modifier: Modifier = Modifier
 ) {
     val backdrop = apexBackdrop()
-    val tint = glassTint()
     Card(
         modifier = modifier
             .fillMaxWidth()
             .apexGlass(
                 backdrop,
                 RoundedCornerShape(22.dp),
-                if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else tint
+                if (isActive) ApexSemanticColors.privateAccent.copy(alpha = 0.28f) else glassTint()
             )
             .clickable(onClick = onSelect),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = title.ifBlank { "New Tab" },
+                    title.ifBlank { "New Tab" },
+                    color = Color.White,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -794,25 +962,20 @@ fun TabCard(
                 )
                 if (isPrivate) {
                     Icon(
-                        Icons.Default.Lock,
-                        contentDescription = "Private",
+                        Icons.Default.Lock, "Private",
                         tint = ApexSemanticColors.privateAccent,
                         modifier = Modifier.size(15.dp)
                     )
                 }
                 GlassIconButton(backdrop, onClose, Modifier.size(30.dp), tint = Color.Transparent) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Close tab",
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Default.Close, "Close tab", tint = Color.White, Modifier.size(16.dp))
                 }
             }
             Spacer(Modifier.height(5.dp))
             Text(
-                text = if (url.isBlank()) "New tab page" else url,
+                url.ifBlank { "New tab page" },
+                color = Color.White.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

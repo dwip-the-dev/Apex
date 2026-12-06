@@ -143,11 +143,22 @@ private fun BrowserContent(
         Box(modifier = Modifier.fillMaxSize()) {
             ApexWallpaper(Modifier.fillMaxSize())
             if (!showPage && viewModel.engineError == null) {
+                val blocked = viewModel.shieldsStats.value
                 NewTabPage(
                     bookmarks = bookmarks,
+                    history = history,
+                    shieldsEnabled = settings.shieldsEnabled,
+                    blockedCount = blocked.trackersBlocked + blocked.adsBlocked,
+                    tabCount = viewModel.tabs.size,
                     isPrivate = active?.isPrivate == true,
                     onSearch = { viewModel.loadAddress(it) },
-                    onOpenBookmark = { viewModel.loadAddress(it) }
+                    onOpenBookmark = { viewModel.loadAddress(it) },
+                    onOpenHistory = { viewModel.loadAddress(it) },
+                    onShields = { panel = BrowserPanel.SHIELDS },
+                    onHistory = { panel = BrowserPanel.HISTORY },
+                    onTabs = { showTabs = true },
+                    onMenu = { showMenu = true },
+                    onAddShortcut = { panel = BrowserPanel.BOOKMARKS }
                 )
             }
         }
@@ -161,7 +172,7 @@ private fun BrowserContent(
         }
 
         // Floating chrome over the glass.
-        if (viewModel.engineError == null && !viewModel.isFullscreen) {
+        if (viewModel.engineError == null && !viewModel.isFullscreen && showPage) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
