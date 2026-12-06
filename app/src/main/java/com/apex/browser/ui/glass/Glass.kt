@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -27,7 +28,7 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 
 @Composable
-fun rememberApexBackdrop(): Backdrop = rememberLayerBackdrop()
+fun rememberApexBackdrop(): LayerBackdrop = rememberLayerBackdrop()
 
 /** Shared backdrop so any surface in the tree can refract the page behind it. */
 val LocalApexBackdrop = androidx.compose.runtime.compositionLocalOf<Backdrop?> { null }

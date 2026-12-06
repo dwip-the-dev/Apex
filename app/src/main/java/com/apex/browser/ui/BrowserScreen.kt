@@ -8,6 +8,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -78,7 +79,7 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
 private fun BrowserContent(
     viewModel: MainViewModel,
     onExit: () -> Unit,
-    backdrop: com.kyant.backdrop.Backdrop
+    backdrop: com.kyant.backdrop.backdrops.LayerBackdrop
 ) {
     val bookmarks by viewModel.bookmarks.collectAsState()
     val history by viewModel.history.collectAsState()

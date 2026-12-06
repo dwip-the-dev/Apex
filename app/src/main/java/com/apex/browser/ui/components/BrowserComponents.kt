@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -255,7 +256,7 @@ fun BrowserToolbar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassIconButton(backdrop, onBack, Modifier.size(46.dp), Color.Transparent) {
+            GlassIconButton(backdrop, onBack, Modifier.size(46.dp), tint = Color.Transparent) {
                 Icon(
                     Icons.Default.ArrowBack,
                     contentDescription = "Back",
@@ -263,19 +264,19 @@ fun BrowserToolbar(
                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                 )
             }
-            GlassIconButton(backdrop, onForward, Modifier.size(46.dp), Color.Transparent) {
+            GlassIconButton(backdrop, onForward, Modifier.size(46.dp), tint = Color.Transparent) {
                 Icon(
-                    androidx.compose.material.icons.filled.ArrowForward,
+                    Icons.Default.ArrowForward,
                     contentDescription = "Forward",
                     tint = if (canGoForward) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                 )
             }
-            GlassIconButton(backdrop, onHome, Modifier.size(46.dp), Color.Transparent) {
+            GlassIconButton(backdrop, onHome, Modifier.size(46.dp), tint = Color.Transparent) {
                 Icon(Icons.Default.Home, contentDescription = "Home")
             }
 
-            GlassIconButton(backdrop, onTabs, Modifier.size(52.dp), Color.Transparent) {
+            GlassIconButton(backdrop, onTabs, Modifier.size(52.dp), tint = Color.Transparent) {
                 Box(contentAlignment = Alignment.Center) {
                     Surface(
                         shape = RoundedCornerShape(9.dp),
@@ -293,7 +294,7 @@ fun BrowserToolbar(
                 }
             }
 
-            GlassIconButton(backdrop, onMenu, Modifier.size(46.dp), Color.Transparent) {
+            GlassIconButton(backdrop, onMenu, Modifier.size(46.dp), tint = Color.Transparent) {
                 Icon(Icons.Default.MoreVert, contentDescription = "Menu")
             }
         }
@@ -615,7 +616,7 @@ fun PanelScaffold(
                         .apexGlass(backdrop, RoundedCornerShape(28.dp), tint),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    GlassIconButton(backdrop, onClose, Modifier.size(46.dp), Color.Transparent) {
+                    GlassIconButton(backdrop, onClose, Modifier.size(46.dp), tint = Color.Transparent) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                     }
                     Text(
@@ -803,7 +804,7 @@ fun TabCard(
                         modifier = Modifier.size(15.dp)
                     )
                 }
-                GlassIconButton(backdrop, onClose, Modifier.size(30.dp), Color.Transparent) {
+                GlassIconButton(backdrop, onClose, Modifier.size(30.dp), tint = Color.Transparent) {
                     Icon(
                         Icons.Default.Close,
                         contentDescription = "Close tab",
