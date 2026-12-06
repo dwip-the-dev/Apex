@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -93,7 +94,12 @@ fun SettingsPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (selected) {
-                                Icon(Icons.Default.Check, null, tint = Color.White, Modifier.size(15.dp))
+                                Icon(
+                                    Icons.Default.Check,
+                                    null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
                                 Spacer(Modifier.width(5.dp))
                             }
                             Text(label, color = Color.White, fontSize = 12.sp)
@@ -233,7 +239,7 @@ fun SettingsPanel(
 private fun SettingsCard(
     backdrop: com.kyant.backdrop.Backdrop,
     tint: Color,
-    content: @Composable Column.() -> Unit
+    content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -282,7 +288,12 @@ private fun SettingLinkRow(
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = ApexSemanticColors.privateAccent, Modifier.size(20.dp))
+        Icon(
+            icon,
+            null,
+            tint = ApexSemanticColors.privateAccent,
+            modifier = Modifier.size(20.dp)
+        )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 14.sp)
