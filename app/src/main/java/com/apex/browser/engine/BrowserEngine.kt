@@ -136,51 +136,80 @@ class BrowserEngine(context: Context) {
             }
         }
 
+        // Returning null tells GeckoView the prompt is handled asynchronously by
+        // the Compose dialog layer.
         session.promptDelegate = object : GeckoSession.PromptDelegate {
             override fun onAlertPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.AlertPrompt
-            ) = listener.onPrompt(PromptRequest.Alert(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.Alert(prompt))
+                return null
+            }
 
             override fun onButtonPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.ButtonPrompt
-            ) = listener.onPrompt(PromptRequest.Confirm(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.Confirm(prompt))
+                return null
+            }
 
             override fun onTextPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.TextPrompt
-            ) = listener.onPrompt(PromptRequest.Text(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.Text(prompt))
+                return null
+            }
 
             override fun onChoicePrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.ChoicePrompt
-            ) = listener.onPrompt(PromptRequest.Choice(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.Choice(prompt))
+                return null
+            }
 
             override fun onAuthPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.AuthPrompt
-            ) = listener.onPrompt(PromptRequest.Auth(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.Auth(prompt))
+                return null
+            }
 
             override fun onPopupPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.PopupPrompt
-            ) = listener.onPrompt(PromptRequest.Popup(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.Popup(prompt))
+                return null
+            }
 
             override fun onBeforeUnloadPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt
-            ) = listener.onPrompt(PromptRequest.BeforeUnload(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.BeforeUnload(prompt))
+                return null
+            }
 
             override fun onRepostConfirmPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.RepostConfirmPrompt
-            ) = listener.onPrompt(PromptRequest.Repost(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.Repost(prompt))
+                return null
+            }
 
             override fun onFilePrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.FilePrompt
-            ) = listener.onPrompt(PromptRequest.File(prompt))
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                listener.onPrompt(PromptRequest.File(prompt))
+                return null
+            }
         }
 
         session.permissionDelegate = object : GeckoSession.PermissionDelegate {

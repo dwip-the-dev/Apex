@@ -128,7 +128,7 @@ sealed class PromptRequest {
 
     class File(private val prompt: GeckoSession.PromptDelegate.FilePrompt) : PromptRequest() {
         override val title: String? get() = prompt.title
-        val mimeTypes: Array<String> get() = prompt.mimeTypes
+        val mimeTypes: Array<String> get() = prompt.mimeTypes ?: emptyArray()
         val isMultiple: Boolean
             get() = prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE
 

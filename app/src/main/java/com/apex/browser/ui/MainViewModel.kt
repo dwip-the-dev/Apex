@@ -192,7 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onContextMenu(element: GeckoSession.ContentDelegate.ContextElement) {
-                val uri = element.uri ?: return
+                val uri = element.linkUri ?: element.srcUri ?: return
                 if (uri.isNotBlank()) contextLink = ContextLink(uri, element.title)
             }
 
