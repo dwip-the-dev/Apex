@@ -73,8 +73,10 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
 
-      - name: Upload APK to pixeldrain (fast direct link)
+      - name: Upload APK to fast mirror (pixeldrain / tmpfiles)
         if: success()
+        env:
+          PIXELDRAIN_API_KEY: ${{ secrets.PIXELDRAIN_API_KEY }}
         run: |
           set -euo pipefail
           APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
@@ -85,25 +87,28 @@ jobs:
 
           URL=""
           ID=""
-          RESPONSE=$(curl -sS --fail --retry 3 --retry-delay 5 --max-time 900 \
-            -T "$APK" https://pixeldrain.com || true)
-          ID=$(echo "$RESPONSE" | jq -r '.id // empty' 2>/dev/null || true)
-          if [ -z "$ID" ]; then
-            ID=$(echo "$RESPONSE" | grep -o 'pixeldrain\.com/u/[A-Za-z0-9_-]\+' \
-              | head -n 1 | cut -d/ -f3 || true)
-          fi
-          if [ -z "$ID" ]; then
-            RESPONSE=$(curl -sS --fail --retry 2 --max-time 900 \
-              -T "$APK" https://pixeldrain.com/api/file || true)
+          # Pixeldrain now requires an API key. Add a repo secret named
+          # PIXELDRAIN_API_KEY to use it; otherwise tmpfiles.org is used.
+          if [ -n "${PIXELDRAIN_API_KEY:-}" ]; then
+            RESPONSE=$(curl -sS --fail --retry 2 --max-time 600 \
+              -T "$APK" -u ":${PIXELDRAIN_API_KEY}" \
+              https://pixeldrain.com/api/file/ || true)
             ID=$(echo "$RESPONSE" | jq -r '.id // empty' 2>/dev/null || true)
-          fi
-          if [ -n "$ID" ]; then
-            URL="https://pixeldrain.com/u/${ID}"
+            if [ -n "$ID" ]; then
+              URL="https://pixeldrain.com/u/${ID}"
+            fi
           else
-            echo "Pixeldrain upload failed; falling back to transfer.sh"
-            URL=$(curl -sS --fail --retry 2 --retry-delay 5 --max-time 900 \
-              --upload-file "$APK" \
-              "https://transfer.sh/$(basename "$APK")" || true)
+            echo "PIXELDRAIN_API_KEY not set; skipping pixeldrain."
+          fi
+
+          # Anonymous fallback that works without any secret.
+          if [ -z "$URL" ]; then
+            RESPONSE=$(curl -sS --fail --retry 2 --max-time 600 \
+              -F "file=@${APK}" https://tmpfiles.org/api/v1/upload || true)
+            VIEW_URL=$(echo "$RESPONSE" | jq -r '.data.url // empty' 2>/dev/null || true)
+            if [ -n "$VIEW_URL" ]; then
+              URL=$(echo "$VIEW_URL" | sed 's#https://tmpfiles.org/#https://tmpfiles.org/dl/#')
+            fi
           fi
 
           if [ -z "$URL" ]; then
