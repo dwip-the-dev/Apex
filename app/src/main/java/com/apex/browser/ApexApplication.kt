@@ -1,6 +1,9 @@
 package com.apex.browser
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.apex.browser.data.PreferencesRepository
 import com.apex.browser.download.ApexDownloadManager
@@ -12,8 +15,19 @@ class ApexApplication : Application() {
     lateinit var preferences: PreferencesRepository
         private set
 
-    var engine: BrowserEngine? = null
-        private set
+    /**
+     * GeckoView is created lazily on the main thread, the first time the browser
+     * UI needs it. Creating it eagerly in [onCreate] slows startup and can also
+     * run inside Gecko's child processes, which must not touch the runtime.
+     */
+    val engine: BrowserEngine? by lazy {
+        try {
+            BrowserEngine(this)
+        } catch (t: Throwable) {
+            Log.e(TAG, "GeckoView failed to initialize", t)
+            null
+        }
+    }
 
     lateinit var downloads: ApexDownloadManager
         private set
@@ -22,16 +36,29 @@ class ApexApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+
+        // GeckoView spawns :gpu, :tab and :socket child processes. Only the main
+        // process may initialize app state or the GeckoRuntime.
+        if (!isMainProcess()) return
+
         instance = this
 
         preferences = PreferencesRepository(this)
         downloads = ApexDownloadManager(this, preferences)
+    }
 
-        engine = try {
-            BrowserEngine(this)
-        } catch (t: Throwable) {
-            Log.e(TAG, "GeckoView failed to initialize", t)
-            null
+    private fun isMainProcess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getProcessName() == packageName
+        } else {
+            try {
+                val pid = android.os.Process.myPid()
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val process = am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName
+                process == null || process == packageName
+            } catch (t: Throwable) {
+                true
+            }
         }
     }
 

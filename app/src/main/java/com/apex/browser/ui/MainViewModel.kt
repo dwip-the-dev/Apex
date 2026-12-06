@@ -19,7 +19,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebResponse
+import java.lang.ref.WeakReference
 
 class BrowserTab(
     val id: Long,
@@ -64,6 +66,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val shieldsStats = shields.stats
 
     private var nextTabId = 0L
+    private var activeGeckoViewRef: WeakReference<GeckoView>? = null
+
+    /** Called by the Compose GeckoView host so tab switches/closes stay safe. */
+    fun attachGeckoView(view: GeckoView) {
+        activeGeckoViewRef = WeakReference(view)
+    }
+
+    fun detachGeckoView(view: GeckoView) {
+        if (activeGeckoViewRef?.get() === view) activeGeckoViewRef = null
+    }
 
     init {
         viewModelScope.launch { prefs.ensureSeeded() }
@@ -137,17 +149,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (!url.isNullOrBlank()) {
             created.url = url
-            session.loadUri(url)
+            loadUrl(created, url)
         } else {
             loadHomepage(created)
         }
     }
 
     fun selectTab(tab: BrowserTab) {
+        if (activeTab === tab) return
+        runCatching { activeTab?.session?.setActive(false) }
         activeTab = tab
+        runCatching { tab.session.setActive(true) }
     }
 
     fun closeTab(tab: BrowserTab) {
+        // Detach the session from the view before closing it; closing a session
+        // that is still attached crashes GeckoView.
+        val view = activeGeckoViewRef?.get()
+        if (view != null && view.session === tab.session) {
+            runCatching { view.releaseSession() }
+        }
         runCatching { tab.session.close() }
         tabs.remove(tab)
         if (activeTab == tab) {
@@ -166,23 +187,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isEmpty()) return
         val url = normalizeInput(trimmed)
         tab.url = url
-        tab.session.loadUri(url)
+        loadUrl(tab, url)
+    }
+
+    private fun loadUrl(tab: BrowserTab, url: String) {
+        runCatching {
+            if (!tab.session.isOpen) {
+                val runtime = engine?.runtime ?: return@runCatching
+                tab.session.open(runtime)
+            }
+            tab.session.setActive(true)
+            tab.session.loadUri(url)
+        }.onFailure {
+            android.util.Log.e("MainViewModel", "Unable to load $url", it)
+        }
     }
 
     fun goBack() {
-        activeTab?.session?.goBack()
+        runCatching { activeTab?.session?.goBack() }
     }
 
     fun goForward() {
-        activeTab?.session?.goForward()
+        runCatching { activeTab?.session?.goForward() }
     }
 
     fun reload() {
-        activeTab?.session?.reload()
+        runCatching { activeTab?.session?.reload() }
     }
 
     fun stop() {
-        activeTab?.session?.stop()
+        runCatching { activeTab?.session?.stop() }
     }
 
     fun goHome() {
@@ -193,11 +227,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tab = activeTab ?: return
         val desktop = !tab.desktopMode
         tab.desktopMode = desktop
-        tab.session.settings.setUserAgentMode(
-            if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
-            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-        )
-        tab.session.reload()
+        runCatching {
+            tab.session.settings.setUserAgentMode(
+                if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            )
+            tab.session.reload()
+        }
     }
 
     private fun loadHomepage(tab: BrowserTab) {
@@ -207,7 +243,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             tab.title = "New Tab"
         } else {
             tab.url = home
-            tab.session.loadUri(home)
+            loadUrl(tab, home)
         }
     }
 

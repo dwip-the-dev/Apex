@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.apex.browser.ApexApplication
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.BrowserToolbar
 import com.apex.browser.ui.components.NewTabPage
@@ -105,7 +106,7 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
                         .weight(1f)
                 ) {
                     if (active != null) {
-                        GeckoViewHost(tab = active)
+                        GeckoViewHost(viewModel = viewModel, tab = active)
                     }
                     if (active == null || active.url.isBlank()) {
                         Surface(modifier = Modifier.fillMaxSize()) {
@@ -174,17 +175,51 @@ private fun BrowserContent(viewModel: MainViewModel, onExit: () -> Unit) {
 }
 
 @Composable
-private fun GeckoViewHost(tab: BrowserTab) {
+private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
     AndroidView(
-        factory = { context -> GeckoView(context) },
         modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            val activity = context.findActivity() ?: context
+            GeckoView(activity).apply {
+                if (activity is android.app.Activity) {
+                    activityContextDelegate = GeckoView.ActivityContextDelegate { activity }
+                }
+                viewModel.attachGeckoView(this)
+                bindSession(tab)
+            }
+        },
         update = { view ->
             if (view.session !== tab.session) {
-                view.releaseSession()
-                view.setSession(tab.session)
+                view.bindSession(tab)
             }
+        },
+        onRelease = { view ->
+            runCatching { view.releaseSession() }
+            viewModel.detachGeckoView(view)
         }
     )
+}
+
+private fun GeckoView.bindSession(tab: BrowserTab) {
+    runCatching {
+        if (!tab.session.isOpen) {
+            val runtime = ApexApplication.instance.engine?.runtime
+            if (runtime != null) tab.session.open(runtime)
+        }
+        if (session !== tab.session) setSession(tab.session)
+        tab.session.setActive(true)
+    }.onFailure {
+        android.util.Log.w("BrowserScreen", "Unable to bind GeckoSession", it)
+    }
+}
+
+private fun android.content.Context.findActivity(): android.content.Context? {
+    var current: android.content.Context? = this
+    while (current is android.content.ContextWrapper) {
+        if (current is android.app.Activity) return current
+        current = current.baseContext
+    }
+    return null
 }
 
 @Composable
