@@ -258,7 +258,7 @@ fun AddressBar(
                     )
                 }
                 IconButton(onClick = onMenu, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.MoreVert, "Menu", tint = Color(0xFF3C4043), modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.MoreVert, "Menu", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
         }

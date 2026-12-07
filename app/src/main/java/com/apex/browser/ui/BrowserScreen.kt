@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,7 +40,6 @@ import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.AddressSuggestion
 import com.apex.browser.ui.components.AddressSuggestions
 import com.apex.browser.ui.components.ApexWallpaper
-import com.apex.browser.ui.components.BrowserToolbar
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
 import com.apex.browser.ui.components.MediaViewer
@@ -139,7 +139,8 @@ private fun BrowserContent(
             viewModel.findBarVisible -> viewModel.hideFindBar()
             viewModel.mediaPermissionPromptUri != null -> viewModel.resolveMediaPermission(false)
             viewModel.isFullscreen -> viewModel.exitFullscreen()
-            viewModel.closeActiveTabOrGoBack() -> Unit
+            active?.canGoBack == true -> viewModel.goBack()
+            active != null && viewModel.tabs.size > 1 -> viewModel.closeTab(active)
             showPage -> viewModel.goHome()
             else -> onExit()
         }
@@ -239,16 +240,6 @@ private fun BrowserContent(
                                 }
                             }
                         }
-                        Spacer(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(12.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color(0x33000000), Color.Transparent)
-                                    )
-                                )
-                        )
                     }
 
                     Box(

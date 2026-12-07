@@ -131,8 +131,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private data class PendingMediaRequest(
         val uri: String,
-        val videoSources: Array<GeckoSession.PermissionDelegate.MediaSource>,
-        val audioSources: Array<GeckoSession.PermissionDelegate.MediaSource>,
+        val videoSources: List<GeckoSession.PermissionDelegate.MediaSource>,
+        val audioSources: List<GeckoSession.PermissionDelegate.MediaSource>,
         val callback: GeckoSession.PermissionDelegate.MediaCallback
     )
 
@@ -323,7 +323,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
                 callback: GeckoSession.PermissionDelegate.MediaCallback
             ) {
-                val request = PendingMediaRequest(uri, video.orEmpty(), audio.orEmpty(), callback)
+                val request = PendingMediaRequest(uri, video?.toList().orEmpty(), audio?.toList().orEmpty(), callback)
                 if (request.videoSources.isEmpty() && request.audioSources.isEmpty()) {
                     callback.reject()
                     return
@@ -381,6 +381,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: BrowserTab) {
         if (activeTab === tab) return
+        siteMediaPrompt?.callback?.reject()
+        siteMediaPrompt = null
+        mediaPermissionPromptUri = null
         runCatching { activeTab?.session?.setActive(false) }
         activeTab = tab
         runCatching { tab.session.setActive(true) }
@@ -817,26 +820,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resolvePendingMediaRequests()
     }
 
-    private fun rejectPendingMediaRequests(@Suppress("UNUSED_PARAMETER") missing: Set<String>) {
+    private fun rejectPendingMediaRequests(deniedPermissions: Set<String>) {
+        if (deniedPermissions.isEmpty()) return
         val iterator = pendingMediaRequests.iterator()
         while (iterator.hasNext()) {
             val request = iterator.next()
-            val needsCamera = request.videoSources.any {
-                it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA
-            }
-            val needsMic = request.audioSources.any {
-                it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE
-            }
-            val cameraDenied = needsCamera && ContextCompat.checkSelfPermission(
-                app, Manifest.permission.CAMERA
-            ) != PackageManager.PERMISSION_GRANTED
-            val micDenied = needsMic && ContextCompat.checkSelfPermission(
-                app, Manifest.permission.RECORD_AUDIO
-            ) != PackageManager.PERMISSION_GRANTED
-            if (cameraDenied || micDenied) {
+            val needsDeniedCamera = Manifest.permission.CAMERA in deniedPermissions &&
+                request.videoSources.any { it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA }
+            val needsDeniedMic = Manifest.permission.RECORD_AUDIO in deniedPermissions &&
+                request.audioSources.any { it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE }
+            if (needsDeniedCamera || needsDeniedMic) {
                 iterator.remove()
                 request.callback.reject()
             }
+        }
+        pendingAndroidPermissions.removeAll { pending ->
+            pending.permissions.any(deniedPermissions::contains)
         }
         sitePermissions = pendingAndroidPermissions.flatMap { it.permissions }.distinct().toTypedArray()
             .takeIf { it.isNotEmpty() }
