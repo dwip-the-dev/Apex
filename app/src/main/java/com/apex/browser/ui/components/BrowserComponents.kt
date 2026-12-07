@@ -86,9 +86,9 @@ import com.apex.browser.ui.glass.apexGlass
 import com.apex.browser.ui.theme.ApexSemanticColors
 
 @Composable
-private fun glassTint(): Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)
+private fun glassTint(): Color = Color(0x2EFFFFFF)
 @Composable
-private fun cardTint(): Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.58f)
+private fun cardTint(): Color = Color(0x1FFFFFF)
 
 @Composable
 fun ApexWallpaper(modifier: Modifier = Modifier, variant: Int = 0) {

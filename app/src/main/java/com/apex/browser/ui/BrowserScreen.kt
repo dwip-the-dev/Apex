@@ -45,6 +45,7 @@ import com.apex.browser.ui.components.NewTabPage
 import com.apex.browser.ui.components.PromptDialogHost
 import com.apex.browser.ui.components.TabsSheet
 import com.apex.browser.ui.glass.ProvideApexBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
 import com.apex.browser.ui.glass.rememberApexBackdrop
 import com.apex.browser.ui.panels.BookmarksPanel
 import com.apex.browser.ui.panels.DownloadsPanel
@@ -79,7 +80,7 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
 private fun BrowserContent(
     viewModel: MainViewModel,
     onExit: () -> Unit,
-    backdrop: com.kyant.backdrop.Backdrop
+    backdrop: com.kyant.backdrop.backdrops.LayerBackdrop
 ) {
     val bookmarks by viewModel.bookmarks.collectAsState()
     val history by viewModel.history.collectAsState()
@@ -139,12 +140,22 @@ private fun BrowserContent(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Only ordinary Compose content is recorded into the glass backdrop.
-        // GeckoView is a native SurfaceView/TextureView and must stay outside a
-        // graphics layer, or the compositor can crash on some devices.
-        Box(modifier = Modifier.fillMaxSize()) {
-            ApexWallpaper(Modifier.fillMaxSize(), viewModel.wallpaperVariant)
-            if (!showPage && viewModel.engineError == null) {
+        when {
+            viewModel.engineError != null -> {
+                ApexWallpaper(Modifier.fillMaxSize(), viewModel.wallpaperVariant)
+                EngineError(viewModel.engineError!!)
+            }
+
+            !showPage -> {
+                // Only the wallpaper is recorded here; every glass surface
+                // lives outside this layer so the backdrop cannot recurse.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(backdrop)
+                ) {
+                    ApexWallpaper(Modifier.fillMaxSize(), viewModel.wallpaperVariant)
+                }
                 val blocked = viewModel.shieldsStats.value
                 NewTabPage(
                     bookmarks = bookmarks,
@@ -163,75 +174,73 @@ private fun BrowserContent(
                     onAddShortcut = { panel = BrowserPanel.BOOKMARKS }
                 )
             }
-        }
 
-        // Native content lives outside the recorded backdrop layer.
-        if (viewModel.engineError == null && showPage && active != null) {
-            GeckoViewHost(viewModel = viewModel, tab = active)
-        }
-        if (viewModel.engineError != null) {
-            EngineError(viewModel.engineError!!)
-        }
-
-        // Floating chrome over the glass.
-        if (viewModel.engineError == null && !viewModel.isFullscreen && showPage) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                ) {
-                    if (viewModel.findBarVisible) {
-                        FindInPageBar(
-                            modifier = Modifier.fillMaxWidth(),
-                            onQuery = { viewModel.findInPage(it) },
-                            onNext = { viewModel.findNext() },
-                            onPrevious = { viewModel.findPrevious() },
-                            onClose = { viewModel.hideFindBar() }
-                        )
-                    } else {
-                        AddressBar(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = addressText,
-                            onTextChange = { addressText = it },
-                            onSubmit = { viewModel.loadAddress(it) },
-                            isLoading = active?.isLoading == true,
-                            isSecure = active?.isSecure == true,
-                            progress = active?.progress ?: 0,
-                            onReload = { viewModel.reload() },
-                            onStop = { viewModel.stop() },
-                            onShieldsClick = { panel = BrowserPanel.SHIELDS }
-                        )
-                        if (suggestions.isNotEmpty()) {
-                            AddressSuggestions(
-                                suggestions = suggestions,
-                                onSelect = { suggestion ->
-                                    addressText = suggestion.url
-                                    viewModel.loadAddress(suggestion.url)
+            active != null -> {
+                // Native page content is sandwiched between the two chrome
+                // bars, so our UI never overlaps the site's own controls.
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (!viewModel.isFullscreen) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                        ) {
+                            if (viewModel.findBarVisible) {
+                                FindInPageBar(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onQuery = { viewModel.findInPage(it) },
+                                    onNext = { viewModel.findNext() },
+                                    onPrevious = { viewModel.findPrevious() },
+                                    onClose = { viewModel.hideFindBar() }
+                                )
+                            } else {
+                                AddressBar(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = addressText,
+                                    onTextChange = { addressText = it },
+                                    onSubmit = { viewModel.loadAddress(it) },
+                                    isLoading = active.isLoading,
+                                    isSecure = active.isSecure,
+                                    progress = active.progress,
+                                    onReload = { viewModel.reload() },
+                                    onStop = { viewModel.stop() },
+                                    onShieldsClick = { panel = BrowserPanel.SHIELDS }
+                                )
+                                if (suggestions.isNotEmpty()) {
+                                    AddressSuggestions(
+                                        suggestions = suggestions,
+                                        onSelect = { suggestion ->
+                                            addressText = suggestion.url
+                                            viewModel.loadAddress(suggestion.url)
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
-                }
 
-                Spacer(Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .layerBackdrop(backdrop)
+                    ) {
+                        GeckoViewHost(viewModel = viewModel, tab = active)
+                    }
 
-                AnimatedVisibility(
-                    visible = true,
-                    enter = slideInVertically { it },
-                    exit = slideOutVertically { it }
-                ) {
-                    BrowserToolbar(
-                        tabCount = viewModel.tabs.size,
-                        isPrivate = active?.isPrivate == true,
-                        canGoBack = active?.canGoBack == true,
-                        canGoForward = active?.canGoForward == true,
-                        onBack = { viewModel.goBack() },
-                        onForward = { viewModel.goForward() },
-                        onHome = { viewModel.goHome() },
-                        onTabs = { showTabs = true },
-                        onMenu = { showMenu = true }
-                    )
+                    if (!viewModel.isFullscreen) {
+                        BrowserToolbar(
+                            tabCount = viewModel.tabs.size,
+                            isPrivate = active.isPrivate,
+                            canGoBack = active.canGoBack,
+                            canGoForward = active.canGoForward,
+                            onBack = { viewModel.goBack() },
+                            onForward = { viewModel.goForward() },
+                            onHome = { viewModel.goHome() },
+                            onTabs = { showTabs = true },
+                            onMenu = { showMenu = true }
+                        )
+                    }
                 }
             }
         }
@@ -322,6 +331,8 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         factory = { context ->
             val activity = context.findActivity() ?: context
             GeckoView(activity).apply {
+                // TextureView is capturable by the glass backdrop layer.
+                setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                 if (activity is android.app.Activity) {
                     activityContextDelegate = GeckoView.ActivityContextDelegate { activity }
                 }

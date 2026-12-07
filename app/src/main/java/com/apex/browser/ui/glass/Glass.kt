@@ -28,12 +28,14 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
 
 /**
- * IMPORTANT: the [LayerBackdrop] must only ever record plain background
- * content (the wallpaper). Every surface using [apexGlass] has to live OUTSIDE
- * that recorded layer, otherwise the backdrop captures itself and the render
- * thread recurses until it stack-overflows.
+ * Only the wallpaper (and, when supported, the webpage) may be recorded into
+ * this layer. Glass surfaces must stay outside it or the backdrop samples
+ * itself and the render thread stack-overflows.
  */
 @Composable
 fun rememberApexBackdrop(): LayerBackdrop = rememberLayerBackdrop()
@@ -48,21 +50,40 @@ fun ProvideApexBackdrop(backdrop: Backdrop, content: @Composable () -> Unit) {
 @Composable
 fun apexBackdrop(): Backdrop = LocalApexBackdrop.current ?: rememberApexBackdrop()
 
-/** Real refractive liquid glass via kyant0 Backdrop. */
+/** Frosted, refractive liquid glass with edge highlight and depth shadow. */
 fun Modifier.apexGlass(
     backdrop: Backdrop,
     shape: Shape = RoundedCornerShape(24.dp),
     tint: Color = Color.Unspecified,
-    blurRadius: Dp = 12.dp,
+    blurRadius: Dp = 18.dp,
     refraction: Boolean = true
 ): Modifier = this.drawBackdrop(
     backdrop = backdrop,
     shape = { shape },
+    highlight = { Highlight.Default.copy(width = 1.1.dp, alpha = 1f) },
+    shadow = {
+        Shadow(
+            radius = 26.dp,
+            color = Color.Black.copy(alpha = 0.42f)
+        )
+    },
+    innerShadow = {
+        InnerShadow(
+            radius = 10.dp,
+            color = Color.White.copy(alpha = 0.14f)
+        )
+    },
     effects = {
         vibrancy()
         blur(blurRadius.toPx())
         if (refraction) {
-            lens(10.dp.toPx(), 18.dp.toPx(), chromaticAberration = true)
+            // Strong edge refraction with a subtle dispersion rim.
+            lens(
+                refractionHeight = 16.dp.toPx(),
+                refractionAmount = 30.dp.toPx(),
+                depthEffect = true,
+                chromaticAberration = true
+            )
         }
     },
     onDrawSurface = {
@@ -78,7 +99,7 @@ fun GlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    tint: Color = Color(0x24FFFFFF),
+    tint: Color = Color(0x38FFFFFF),
     shape: Shape = CircleShape,
     content: @Composable () -> Unit
 ) {
