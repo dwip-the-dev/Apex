@@ -49,10 +49,12 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.apex.browser.ui.glass.rememberApexBackdrop
 import com.apex.browser.ui.panels.BookmarksPanel
 import com.apex.browser.ui.panels.DownloadsPanel
+import com.apex.browser.ui.panels.ExtensionsPanel
 import com.apex.browser.ui.panels.HistoryPanel
 import com.apex.browser.ui.panels.SearchEnginesPanel
 import com.apex.browser.ui.panels.SettingsPanel
 import com.apex.browser.ui.panels.ShieldsPanel
+import com.apex.browser.ui.panels.SitePermissionsPanel
 import com.apex.browser.ui.theme.ApexTheme
 import kotlinx.coroutines.delay
 import org.mozilla.geckoview.GeckoView
@@ -191,7 +193,8 @@ private fun BrowserContent(
                                     onQuery = { viewModel.findInPage(it) },
                                     onNext = { viewModel.findNext() },
                                     onPrevious = { viewModel.findPrevious() },
-                                    onClose = { viewModel.hideFindBar() }
+                                    onClose = { viewModel.hideFindBar() },
+                                    resultText = viewModel.findResultText
                                 )
                             } else {
                                 AddressBar(
@@ -284,6 +287,14 @@ private fun BrowserContent(
             Surface(modifier = Modifier.fillMaxSize()) {
                 when (current) {
                     BrowserPanel.TABS, BrowserPanel.MENU -> Unit
+                    BrowserPanel.EXTENSIONS -> ExtensionsPanel(
+                        viewModel = viewModel,
+                        onClose = { panel = null }
+                    )
+                    BrowserPanel.SITE_PERMISSIONS -> SitePermissionsPanel(
+                        viewModel = viewModel,
+                        onClose = { panel = null }
+                    )
                     BrowserPanel.BOOKMARKS -> BookmarksPanel(
                         viewModel = viewModel,
                         onClose = { panel = null },
@@ -310,7 +321,9 @@ private fun BrowserContent(
                         viewModel = viewModel,
                         onClose = { panel = null },
                         onOpenSearchEngines = { panel = BrowserPanel.SEARCH_ENGINES },
-                        onOpenShields = { panel = BrowserPanel.SHIELDS }
+                        onOpenShields = { panel = BrowserPanel.SHIELDS },
+                        onOpenExtensions = { panel = BrowserPanel.EXTENSIONS },
+                        onOpenPermissions = { panel = BrowserPanel.SITE_PERMISSIONS }
                     )
                 }
             }

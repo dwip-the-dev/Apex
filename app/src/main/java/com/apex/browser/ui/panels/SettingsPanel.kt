@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -58,7 +59,9 @@ fun SettingsPanel(
     viewModel: MainViewModel,
     onClose: () -> Unit,
     onOpenSearchEngines: () -> Unit,
-    onOpenShields: () -> Unit
+    onOpenShields: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onOpenPermissions: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsState()
     val engines by viewModel.searchEngines.collectAsState()

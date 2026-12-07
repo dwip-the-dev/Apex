@@ -34,8 +34,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.lang.ref.WeakReference
@@ -74,6 +76,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val engine: BrowserEngine? = app.engine
     private val downloads = app.downloads
     private val shields = app.shields
+    private val extensionManager get() = app.extensions
+    private val sitePermissionManager get() = app.sitePermissions
+
+    val extensionList = mutableStateListOf<WebExtension>()
+    val sitePermissionList = mutableStateListOf<ContentPermission>()
 
     val engineError: String? =
         if (engine == null) "GeckoView could not start on this device." else null
@@ -119,6 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var sitePermissionCallback: GeckoSession.PermissionDelegate.Callback? = null
 
     var findBarVisible by mutableStateOf(false)
+    var findResultText by mutableStateOf("")
 
     var toastMessage by mutableStateOf<String?>(null)
 
@@ -489,24 +497,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun hideFindBar() {
         findBarVisible = false
         runCatching { activeTab?.session?.finder?.clear() }
+        findResultText = ""
     }
 
     fun findInPage(query: String) {
         val tab = activeTab ?: return
         runCatching {
             tab.session.finder.setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL)
-            if (query.isBlank()) tab.session.finder.clear()
-            else tab.session.finder.find(query, 0)
+            if (query.isBlank()) {
+                tab.session.finder.clear()
+                findResultText = ""
+            } else {
+                tab.session.finder.find(query, 0).accept({ result ->
+                    findResultText = if (result != null && result.total > 0) {
+                        "${result.current}/${result.total}"
+                    } else {
+                        "No matches"
+                    }
+                }, { findResultText = "" })
+            }
         }
     }
 
     fun findNext() {
-        runCatching { activeTab?.session?.finder?.find(null, 0) }
+        runCatching {
+            activeTab?.session?.finder?.find(null, 0)?.accept({ result ->
+                findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
+            }, {})
+        }
     }
 
     fun findPrevious() {
         runCatching {
-            activeTab?.session?.finder?.find(null, GeckoSession.FINDER_FIND_BACKWARDS)
+            activeTab?.session?.finder
+                ?.find(null, GeckoSession.FINDER_FIND_BACKWARDS)
+                ?.accept({ result ->
+                    findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
+                }, {})
         }
     }
 
@@ -706,6 +733,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetShieldsStatistics() = shields.reset()
+
+    // ---- Extensions ----
+
+    fun refreshExtensions() {
+        if (engine == null) return
+        extensionManager.list { list ->
+            extensionList.clear()
+            extensionList.addAll(list)
+        }
+    }
+
+    fun toggleExtension(extension: WebExtension, enabled: Boolean) {
+        extensionManager.setEnabled(extension, enabled)
+        refreshExtensions()
+    }
+
+    fun uninstallExtension(extension: WebExtension) {
+        extensionManager.uninstall(extension) { refreshExtensions() }
+    }
+
+    fun installExtension(uri: String, onResult: (Boolean) -> Unit) {
+        extensionManager.install(uri) { ok ->
+            if (ok) refreshExtensions()
+            onResult(ok)
+        }
+    }
+
+    // ---- Site permissions ----
+
+    fun refreshSitePermissions() {
+        if (engine == null) return
+        sitePermissionManager.list { list ->
+            sitePermissionList.clear()
+            sitePermissionList.addAll(list)
+        }
+    }
+
+    fun setSitePermission(permission: ContentPermission, value: Int) {
+        sitePermissionManager.setPermission(permission, value)
+        refreshSitePermissions()
+    }
 
     private fun updatePrivacy(block: suspend () -> Unit) {
         viewModelScope.launch {

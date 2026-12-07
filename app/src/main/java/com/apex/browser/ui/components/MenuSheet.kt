@@ -132,6 +132,12 @@ fun MenuSheet(
         RowAction("Search engines", Icons.Default.Search) {
             onOpenPanel(BrowserPanel.SEARCH_ENGINES)
         },
+        RowAction("Extensions", Icons.Default.Build) {
+            onOpenPanel(BrowserPanel.EXTENSIONS)
+        },
+        RowAction("Site permissions", Icons.Default.Lock) {
+            onOpenPanel(BrowserPanel.SITE_PERMISSIONS)
+        },
         RowAction("Settings", Icons.Default.Settings) { onOpenPanel(BrowserPanel.SETTINGS) },
         RowAction("Clear browsing data", Icons.Default.Delete) {
             viewModel.clearBrowsingData()

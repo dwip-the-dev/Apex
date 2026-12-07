@@ -8,5 +8,7 @@ enum class BrowserPanel {
     DOWNLOADS,
     SEARCH_ENGINES,
     SHIELDS,
-    SETTINGS
+    SETTINGS,
+    EXTENSIONS,
+    SITE_PERMISSIONS
 }

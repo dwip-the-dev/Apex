@@ -8,6 +8,8 @@ import android.util.Log
 import com.apex.browser.data.PreferencesRepository
 import com.apex.browser.download.ApexDownloadManager
 import com.apex.browser.engine.BrowserEngine
+import com.apex.browser.engine.ExtensionManager
+import com.apex.browser.engine.SitePermissionManager
 import com.apex.browser.shields.ShieldsManager
 
 class ApexApplication : Application() {
@@ -33,6 +35,12 @@ class ApexApplication : Application() {
         private set
 
     val shields: ShieldsManager = ShieldsManager()
+
+    val extensions: ExtensionManager by lazy { ExtensionManager(engine!!.runtime) }
+
+    val sitePermissions: SitePermissionManager by lazy {
+        SitePermissionManager(engine!!.runtime)
+    }
 
     override fun onCreate() {
         super.onCreate()
