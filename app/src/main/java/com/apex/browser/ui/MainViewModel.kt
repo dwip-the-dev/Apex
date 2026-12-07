@@ -1,5 +1,6 @@
 package com.apex.browser.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -119,11 +120,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var imageViewerUrl by mutableStateOf<String?>(null)
         private set
 
-    /** System permissions a website is waiting for (camera/mic/location). */
+    /** Android permissions required by a queued website media request. */
     var sitePermissions by mutableStateOf<Array<String>?>(null)
         private set
 
-    private var sitePermissionCallback: GeckoSession.PermissionDelegate.Callback? = null
+    private data class PendingAndroidPermission(
+        val permissions: Set<String>,
+        val callback: GeckoSession.PermissionDelegate.Callback
+    )
+
+    private data class PendingMediaRequest(
+        val uri: String,
+        val videoSources: Array<GeckoSession.PermissionDelegate.MediaSource>,
+        val audioSources: Array<GeckoSession.PermissionDelegate.MediaSource>,
+        val callback: GeckoSession.PermissionDelegate.MediaCallback
+    )
+
+    private val pendingAndroidPermissions = mutableListOf<PendingAndroidPermission>()
+    private val pendingMediaRequests = mutableListOf<PendingMediaRequest>()
+    private var siteMediaPrompt by mutableStateOf<PendingMediaRequest?>(null)
+    var mediaPermissionPromptUri by mutableStateOf<String?>(null)
+        private set
 
     var findBarVisible by mutableStateOf(false)
     var findResultText by mutableStateOf("")
@@ -287,14 +304,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 permissions: Array<String>,
                 callback: GeckoSession.PermissionDelegate.Callback
             ) {
-                val granted = permissions.all {
+                val requested = permissions.toSet()
+                val alreadyGranted = requested.filterTo(mutableSetOf()) {
                     ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
                 }
-                if (granted) {
+                if (alreadyGranted.containsAll(requested)) {
                     callback.grant()
                 } else {
-                    sitePermissionCallback = callback
-                    sitePermissions = permissions
+                    pendingAndroidPermissions += PendingAndroidPermission(requested, callback)
+                    val missing = requested - alreadyGranted
+                    sitePermissions = (sitePermissions.orEmpty().toSet() + missing).toTypedArray()
+                }
+            }
+
+            override fun onMediaPermissionRequest(
+                uri: String,
+                video: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback
+            ) {
+                val request = PendingMediaRequest(uri, video.orEmpty(), audio.orEmpty(), callback)
+                if (request.videoSources.isEmpty() && request.audioSources.isEmpty()) {
+                    callback.reject()
+                    return
+                }
+                pendingMediaRequests += request
+                val requestedAndroidPermissions = buildSet {
+                    if (request.videoSources.any { it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA }) {
+                        add(Manifest.permission.CAMERA)
+                    }
+                    if (request.audioSources.any { it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE }) {
+                        add(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                val missing = requestedAndroidPermissions.filterNotTo(mutableSetOf()) {
+                    ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
+                }
+                if (missing.isNotEmpty()) {
+                    sitePermissions = (sitePermissions.orEmpty().toSet() + missing).toTypedArray()
+                } else {
+                    showMediaSitePrompt(request)
                 }
             }
         },
@@ -343,7 +392,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun closeActiveTabOrGoBack(): Boolean {
         val tab = activeTab ?: return false
         if (tab.canGoBack) {
-            goBack()
+            runCatching { tab.session.goBack() }
             return true
         }
         if (tabs.size > 1) {
@@ -684,12 +733,114 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prompt = null
     }
 
-    /** Called by the activity after the system permission dialog closes. */
-    fun onSitePermissionsResult(granted: Boolean) {
-        val callback = sitePermissionCallback
-        sitePermissionCallback = null
-        sitePermissions = null
-        if (granted) callback?.grant() else callback?.reject()
+    /** Called by the activity after Android reports each requested permission. */
+    fun onSitePermissionsResult(result: Map<String, Boolean>) {
+        val completed = pendingAndroidPermissions.filter { pending ->
+            pending.permissions.all { permission ->
+                result.containsKey(permission) || ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        pendingAndroidPermissions.removeAll(completed.toSet())
+        completed.forEach { pending ->
+            val granted = pending.permissions.all { permission ->
+                result[permission] == true || ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
+            }
+            if (granted) pending.callback.grant() else pending.callback.reject()
+        }
+        sitePermissions = pendingAndroidPermissions.flatMap { it.permissions }.distinct().toTypedArray()
+            .takeIf { it.isNotEmpty() }
+        rejectPendingMediaRequests(result.filterValues { !it }.keys)
+        resolvePendingMediaRequests()
+    }
+
+    private fun showMediaSitePrompt(request: PendingMediaRequest) {
+        pendingMediaRequests.remove(request)
+        if (siteMediaPrompt != null) {
+            request.callback.reject()
+            return
+        }
+        siteMediaPrompt = request
+        mediaPermissionPromptUri = request.uri
+    }
+
+    private fun resolvePendingMediaRequests() {
+        val iterator = pendingMediaRequests.iterator()
+        while (iterator.hasNext()) {
+            val request = iterator.next()
+            val requiredPermissions = buildSet {
+                if (request.videoSources.any { it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA }) {
+                    add(Manifest.permission.CAMERA)
+                }
+                if (request.audioSources.any { it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE }) {
+                    add(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            val allGranted = requiredPermissions.all {
+                ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
+            }
+            if (allGranted) {
+                iterator.remove()
+                showMediaSitePrompt(request)
+            }
+        }
+    }
+
+    fun resolveMediaPermission(allow: Boolean) {
+        val request = siteMediaPrompt ?: return
+        siteMediaPrompt = null
+        mediaPermissionPromptUri = null
+        if (!allow) {
+            request.callback.reject()
+            return
+        }
+        val videoSource = request.videoSources.firstOrNull { source ->
+            source.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA &&
+                ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        }
+        val audioSource = request.audioSources.firstOrNull { source ->
+            source.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE &&
+                ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        }
+        val unsupportedVideo = request.videoSources.any {
+            it.source != GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA
+        }
+        val unsupportedAudio = request.audioSources.any {
+            it.source != GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE
+        }
+        if (unsupportedVideo || unsupportedAudio ||
+            (request.videoSources.isNotEmpty() && videoSource == null) ||
+            (request.audioSources.isNotEmpty() && audioSource == null)) {
+            request.callback.reject()
+        } else {
+            request.callback.grant(videoSource, audioSource)
+        }
+        resolvePendingMediaRequests()
+    }
+
+    private fun rejectPendingMediaRequests(@Suppress("UNUSED_PARAMETER") missing: Set<String>) {
+        val iterator = pendingMediaRequests.iterator()
+        while (iterator.hasNext()) {
+            val request = iterator.next()
+            val needsCamera = request.videoSources.any {
+                it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA
+            }
+            val needsMic = request.audioSources.any {
+                it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE
+            }
+            val cameraDenied = needsCamera && ContextCompat.checkSelfPermission(
+                app, Manifest.permission.CAMERA
+            ) != PackageManager.PERMISSION_GRANTED
+            val micDenied = needsMic && ContextCompat.checkSelfPermission(
+                app, Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED
+            if (cameraDenied || micDenied) {
+                iterator.remove()
+                request.callback.reject()
+            }
+        }
+        sitePermissions = pendingAndroidPermissions.flatMap { it.permissions }.distinct().toTypedArray()
+            .takeIf { it.isNotEmpty() }
+        if (pendingMediaRequests.isEmpty()) toast("Camera or microphone permission was denied")
     }
 
     // ---- Bookmarks / History ----

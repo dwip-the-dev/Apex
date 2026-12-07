@@ -33,8 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -74,6 +74,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -162,15 +164,17 @@ fun AddressBar(
     modifier: Modifier = Modifier
 ) {
     val backdrop = apexBackdrop()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-    Column(modifier = modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+    Column(modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .apexGlass(backdrop, RoundedCornerShape(24.dp), Color(0xF2F4F6FA)),
+                .height(48.dp)
+                .apexGlass(backdrop, RoundedCornerShape(24.dp), Color(0xCC202124)),
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xFFF4F6FA)
+            color = Color(0xB8202124)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 5.dp),
@@ -178,18 +182,10 @@ fun AddressBar(
             ) {
                 IconButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.size(40.dp)) {
                     Icon(
-                        Icons.Default.ArrowBack,
+                        Icons.AutoMirrored.Filled.ArrowBack,
                         "Back",
-                        tint = if (canGoBack) Color(0xFF202124) else Color(0xFF202124).copy(alpha = 0.35f),
+                        tint = if (canGoBack) Color.White else Color.White.copy(alpha = 0.35f),
                         modifier = Modifier.size(21.dp)
-                    )
-                }
-                IconButton(onClick = onForward, enabled = canGoForward, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Default.ArrowForward,
-                        "Forward",
-                        tint = if (canGoForward) Color(0xFF202124) else Color(0xFF202124).copy(alpha = 0.35f),
-                        modifier = Modifier.size(19.dp)
                     )
                 }
                 TextField(
@@ -201,41 +197,42 @@ fun AddressBar(
                         Icon(
                             imageVector = if (isSecure) Icons.Default.Lock else Icons.Default.Search,
                             contentDescription = if (isSecure) "Secure connection" else "Search or address",
-                            tint = if (isSecure) Color(0xFF188038) else Color(0xFF5F6368),
+                            tint = if (isSecure) Color(0xFF85D5A2) else Color.White.copy(alpha = 0.75f),
                             modifier = Modifier.size(18.dp)
                         )
                     },
                     placeholder = {
                         Text(
                             "Search or enter address",
-                            color = Color(0xFF5F6368),
+                            color = Color.White.copy(alpha = 0.56f),
                             fontSize = 13.sp
                         )
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { onSubmit(text) }),
+                    keyboardActions = KeyboardActions(onGo = {
+                        onSubmit(text)
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    }),
                     colors = TextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF202124),
-                        unfocusedTextColor = Color(0xFF202124),
-                        focusedContainerColor = Color(0xFFE8EAED),
-                        unfocusedContainerColor = Color(0xFFE8EAED),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedContainerColor = Color(0x662D3038),
+                        unfocusedContainerColor = Color(0x662D3038),
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
                     )
                 )
-                IconButton(onClick = onHome, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Home, "Home", tint = Color(0xFF3C4043), modifier = Modifier.size(19.dp))
-                }
                 if (text.isNotEmpty()) {
                     IconButton(onClick = { onTextChange("") }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Clear, "Clear", tint = Color(0xFF5F6368), modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Clear, "Clear", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
                     }
                 }
                 IconButton(onClick = if (isLoading) onStop else onReload, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
                         contentDescription = if (isLoading) "Stop" else "Reload",
-                        tint = Color(0xFF3C4043),
+                        tint = Color.White,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -249,13 +246,13 @@ fun AddressBar(
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color.Transparent,
+                    color = if (isPrivate) ApexSemanticColors.privateAccent.copy(alpha = 0.26f) else Color.Transparent,
                     modifier = Modifier.clickable(onClick = onTabs).padding(horizontal = 2.dp)
                 ) {
                     Text(
                         tabCount.toString(),
                         Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        color = Color(0xFF202124),
+                        color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -285,74 +282,6 @@ fun AddressBar(
                             )
                         )
                 )
-            }
-        }
-    }
-}
-
-@Composable
-fun BrowserToolbar(
-    tabCount: Int,
-    isPrivate: Boolean,
-    canGoBack: Boolean,
-    canGoForward: Boolean,
-    onBack: () -> Unit,
-    onForward: () -> Unit,
-    onHome: () -> Unit,
-    onTabs: () -> Unit,
-    onMenu: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val backdrop = apexBackdrop()
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .navigationBarsPadding(),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .apexGlass(backdrop, RoundedCornerShape(32.dp), glassTint()),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GlassIconButton(backdrop, onBack, Modifier.size(46.dp), tint = Color.Transparent) {
-                Icon(
-                    Icons.Default.ArrowBack, "Back",
-                    tint = if (canGoBack) Color.White else Color.White.copy(alpha = 0.35f)
-                )
-            }
-            GlassIconButton(backdrop, onForward, Modifier.size(46.dp), tint = Color.Transparent) {
-                Icon(
-                    Icons.Default.ArrowForward, "Forward",
-                    tint = if (canGoForward) Color.White else Color.White.copy(alpha = 0.35f)
-                )
-            }
-            GlassIconButton(backdrop, onHome, Modifier.size(46.dp), tint = Color.Transparent) {
-                Icon(Icons.Default.Home, "Home", tint = ApexSemanticColors.privateAccent)
-            }
-            GlassIconButton(backdrop, onTabs, Modifier.size(52.dp), tint = Color.Transparent) {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (isPrivate) ApexSemanticColors.privateAccent
-                    else ApexSemanticColors.privateAccent.copy(alpha = 0.22f)
-                ) {
-                    Text(
-                        tabCount.toString(),
-                        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-            GlassIconButton(backdrop, onMenu, Modifier.size(46.dp), tint = Color.Transparent) {
-                Icon(Icons.Default.MoreVert, "Menu", tint = Color.White)
             }
         }
     }
@@ -483,7 +412,7 @@ fun NewTabPage(
                     },
                     trailingIcon = {
                         Icon(
-                            Icons.Default.ArrowForward,
+                            Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = "Go",
                             tint = Color.White.copy(alpha = 0.7f)
                         )
@@ -608,7 +537,7 @@ fun NewTabPage(
                         )
                         Spacer(Modifier.weight(1f))
                         Icon(
-                            Icons.Default.ArrowForward,
+                            Icons.AutoMirrored.Filled.ArrowForward,
                             null,
                             tint = Color.White.copy(alpha = 0.5f),
                             modifier = Modifier.size(16.dp)
@@ -819,7 +748,7 @@ fun PanelScaffold(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GlassIconButton(backdrop, onClose, Modifier.size(44.dp), tint = Color.Transparent) {
-                    Icon(Icons.Default.ArrowBack, "Back", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
                 }
                 Text(
                     title,

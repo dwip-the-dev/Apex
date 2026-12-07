@@ -46,6 +46,15 @@ interface SessionListener {
     ) {
         callback.reject()
     }
+
+    fun onMediaPermissionRequest(
+        uri: String,
+        video: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+        audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+        callback: GeckoSession.PermissionDelegate.MediaCallback
+    ) {
+        callback.reject()
+    }
 }
 
 class BrowserEngine(context: Context, initial: AppSettings) {
@@ -320,6 +329,16 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                 callback: GeckoSession.PermissionDelegate.Callback
             ) {
                 listener.onAndroidPermissions(permissions ?: emptyArray(), callback)
+            }
+
+            override fun onMediaPermissionRequest(
+                session: GeckoSession,
+                uri: String,
+                video: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback
+            ) {
+                listener.onMediaPermissionRequest(uri, video, audio, callback)
             }
 
             override fun onContentPermissionRequest(

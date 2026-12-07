@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -134,6 +137,7 @@ private fun BrowserContent(
             showMenu -> showMenu = false
             showTabs -> showTabs = false
             viewModel.findBarVisible -> viewModel.hideFindBar()
+            viewModel.mediaPermissionPromptUri != null -> viewModel.resolveMediaPermission(false)
             viewModel.isFullscreen -> viewModel.exitFullscreen()
             viewModel.closeActiveTabOrGoBack() -> Unit
             showPage -> viewModel.goHome()
@@ -183,7 +187,16 @@ private fun BrowserContent(
                 // bars, so our UI never overlaps the site's own controls.
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (!viewModel.isFullscreen) {
-                        Box(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xD9000000), Color(0x6E000000), Color.Transparent)
+                                    )
+                                )
+                                .statusBarsPadding()
+                        ) {
                             if (viewModel.findBarVisible) {
                                 FindInPageBar(
                                     modifier = Modifier.fillMaxWidth(),
@@ -226,6 +239,16 @@ private fun BrowserContent(
                                 }
                             }
                         }
+                        Spacer(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(12.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x33000000), Color.Transparent)
+                                    )
+                                )
+                        )
                     }
 
                     Box(
@@ -321,6 +344,23 @@ private fun BrowserContent(
             }
         }
 
+        viewModel.mediaPermissionPromptUri?.let { uri ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { viewModel.resolveMediaPermission(false) },
+                title = { Text("Allow camera or microphone?") },
+                text = { Text("${android.net.Uri.parse(uri).host ?: "This site"} wants to use your camera or microphone.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.resolveMediaPermission(true) }) {
+                        Text("Allow")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.resolveMediaPermission(false) }) {
+                        Text("Block")
+                    }
+                }
+            )
+        }
         PromptDialogHost(viewModel = viewModel)
         ContextLinkDialog(viewModel = viewModel)
         viewModel.imageViewerUrl?.let { url ->

@@ -63,6 +63,18 @@ jobs:
         env:
           GRADLE_OPTS: "-Xmx4g"
 
+      - name: Publish compact build diagnostics
+        if: always()
+        run: |
+          if [ -f build-debug.log ]; then
+            {
+              echo "## Build diagnostics"
+              echo '```text'
+              grep -E '(^e: |^\* What went wrong:|^Execution failed for task|^BUILD FAILED|^BUILD SUCCESSFUL|Cannot infer type|Unresolved reference|Compilation error)' build-debug.log | tail -n 100 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
