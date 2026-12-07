@@ -12,9 +12,9 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
+import org.json.JSONObject
 import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebResponse
-import org.json.JSONObject
 import java.io.File
 
 /** Callbacks from a [GeckoSession]. All methods have safe defaults. */

@@ -163,7 +163,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            kotlinx.coroutines.delay(3000)
+            kotlinx.coroutines.delay(500)
             engine?.setShieldEnabled(settings.value.shieldsEnabled, settings.value.blockTrackers)
         }
         engine?.setShieldAllowlist(app.siteAllowlist)

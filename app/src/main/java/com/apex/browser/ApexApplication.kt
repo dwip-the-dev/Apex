@@ -39,12 +39,12 @@ class ApexApplication : Application() {
     val siteAllowlist: Set<String>
         get() = preferences.readSiteAllowlist()
 
-    val extensions: ExtensionManager? by lazy {
-        engine?.runtime?.let(::ExtensionManager)
+    val extensions: ExtensionManager by lazy {
+        ExtensionManager(engine?.runtime ?: error("GeckoView is unavailable"))
     }
 
-    val sitePermissions: SitePermissionManager? by lazy {
-        engine?.runtime?.let(::SitePermissionManager)
+    val sitePermissions: SitePermissionManager by lazy {
+        SitePermissionManager(engine?.runtime ?: error("GeckoView is unavailable"))
     }
 
     override fun onCreate() {
