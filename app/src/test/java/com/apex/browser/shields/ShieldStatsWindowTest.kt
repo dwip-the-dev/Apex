@@ -59,7 +59,7 @@ class ShieldStatsWindowTest {
     @Test
     fun normalizesShortAndOverlongBucketLists() {
         assertEquals(List(23) { 0 } + listOf(7), ShieldStatsWindow.normalize(listOf(-5, 7)))
-        assertEquals(List(24) { it + 1 }, ShieldStatsWindow.normalize(List(25) { it + 1 }))
+        assertEquals((2..25).toList(), ShieldStatsWindow.normalize(List(25) { it + 1 }))
     }
 
     @Test
