@@ -56,7 +56,9 @@ data class OpenTab(
 data class ShieldsStats(
     val trackersBlocked: Int = 0,
     val adsBlocked: Int = 0,
-    val httpsUpgrades: Int = 0
+    val httpsUpgrades: Int = 0,
+    /** Blocked requests per time bucket, oldest first (real dashboard data). */
+    val series: List<Int> = List(24) { 0 }
 )
 
 val DEFAULT_SEARCH_ENGINES = listOf(

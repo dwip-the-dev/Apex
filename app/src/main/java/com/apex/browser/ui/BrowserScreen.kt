@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -164,6 +166,7 @@ private fun BrowserContent(
                     history = history,
                     shieldsEnabled = settings.shieldsEnabled,
                     blockedCount = blocked.trackersBlocked + blocked.adsBlocked,
+                    blockedSeries = blocked.series,
                     tabCount = viewModel.tabs.size,
                     isPrivate = active?.isPrivate == true,
                     onSearch = { viewModel.loadAddress(it) },
@@ -186,6 +189,11 @@ private fun BrowserContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x99000000), Color(0x00000000))
+                                    )
+                                )
                         ) {
                             if (viewModel.findBarVisible) {
                                 FindInPageBar(
@@ -205,9 +213,18 @@ private fun BrowserContent(
                                     isLoading = active.isLoading,
                                     isSecure = active.isSecure,
                                     progress = active.progress,
+                                    canGoBack = active.canGoBack,
+                                    canGoForward = active.canGoForward,
+                                    tabCount = viewModel.tabs.size,
+                                    isPrivate = active.isPrivate,
+                                    onBack = { viewModel.goBack() },
+                                    onForward = { viewModel.goForward() },
+                                    onHome = { viewModel.goHome() },
                                     onReload = { viewModel.reload() },
                                     onStop = { viewModel.stop() },
-                                    onShieldsClick = { panel = BrowserPanel.SHIELDS }
+                                    onShieldsClick = { panel = BrowserPanel.SHIELDS },
+                                    onTabs = { showTabs = true },
+                                    onMenu = { showMenu = true }
                                 )
                                 if (suggestions.isNotEmpty()) {
                                     AddressSuggestions(
@@ -231,19 +248,6 @@ private fun BrowserContent(
                         GeckoViewHost(viewModel = viewModel, tab = active)
                     }
 
-                    if (!viewModel.isFullscreen) {
-                        BrowserToolbar(
-                            tabCount = viewModel.tabs.size,
-                            isPrivate = active.isPrivate,
-                            canGoBack = active.canGoBack,
-                            canGoForward = active.canGoForward,
-                            onBack = { viewModel.goBack() },
-                            onForward = { viewModel.goForward() },
-                            onHome = { viewModel.goHome() },
-                            onTabs = { showTabs = true },
-                            onMenu = { showMenu = true }
-                        )
-                    }
                 }
             }
         }

@@ -14,19 +14,37 @@ import java.net.URI
 class ShieldsManager {
 
     private val _stats = mutableStateOf(ShieldsStats())
+    private val buckets = MutableList(24) { 0 }
+    private var bucketStart = System.currentTimeMillis()
     val stats: State<ShieldsStats> get() = _stats
 
     fun onBlocked(uri: String) {
         val host = runCatching { URI(uri).host }.getOrNull().orEmpty()
+        val now = System.currentTimeMillis()
+        if (now - bucketStart >= 15_000L) {
+            buckets.removeAt(0)
+            buckets.add(0)
+            bucketStart = now
+        }
+        buckets[buckets.lastIndex] = buckets[buckets.lastIndex] + 1
+
         val current = _stats.value
         _stats.value = if (isAdHost(host)) {
-            current.copy(adsBlocked = current.adsBlocked + 1)
+            current.copy(
+                adsBlocked = current.adsBlocked + 1,
+                series = buckets.toList()
+            )
         } else {
-            current.copy(trackersBlocked = current.trackersBlocked + 1)
+            current.copy(
+                trackersBlocked = current.trackersBlocked + 1,
+                series = buckets.toList()
+            )
         }
     }
 
     fun reset() {
+        buckets.fill(0)
+        bucketStart = System.currentTimeMillis()
         _stats.value = ShieldsStats()
     }
 
