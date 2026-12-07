@@ -54,6 +54,7 @@ data class OpenTab(
     val isPrivate: Boolean = false
 )
 
+@Serializable
 data class ShieldsStats(
     val trackersBlocked: Int = 0,
     val adsBlocked: Int = 0,
