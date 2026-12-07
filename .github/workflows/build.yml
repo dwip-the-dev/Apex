@@ -55,9 +55,25 @@ jobs:
             geckoview-
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        id: build_apk
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build-debug.log
         env:
           GRADLE_OPTS: "-Xmx4g"
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics
+          path: build-debug.log
+          retention-days: 7
+
+      - name: Stop after failed APK build
+        if: steps.build_apk.outcome == 'failure'
+        run: exit 1
 
       - name: Run Unit Tests
         if: success()
