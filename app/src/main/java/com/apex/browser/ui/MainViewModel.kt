@@ -100,6 +100,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val shieldsStats = shields.stats
+    val siteAllowlist: Set<String>
+        get() = prefs.readSiteAllowlist()
 
     /** GeckoView prompt waiting for user input (JS dialogs, uploads, popups…). */
     var prompt by mutableStateOf<PromptRequest?>(null)
@@ -156,12 +158,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // Keep the network-level blocker in sync with the Shields master switch.
         viewModelScope.launch {
-            settings.collect { engine?.setShieldEnabled(it.shieldsEnabled) }
+            settings.collect {
+                engine?.setShieldEnabled(it.shieldsEnabled, it.blockTrackers)
+            }
         }
         viewModelScope.launch {
             kotlinx.coroutines.delay(3000)
-            engine?.setShieldEnabled(settings.value.shieldsEnabled)
+            engine?.setShieldEnabled(settings.value.shieldsEnabled, settings.value.blockTrackers)
         }
+        engine?.setShieldAllowlist(app.siteAllowlist)
     }
 
     // ---- GeckoView host wiring ----
@@ -738,6 +743,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setShieldsEnabled(value: Boolean) = updatePrivacy { prefs.setShieldsEnabled(value) }
     fun setBlockTrackers(value: Boolean) = updatePrivacy { prefs.setBlockTrackers(value) }
 
+    fun setCurrentSiteAllowed(allowed: Boolean) {
+        val host = activeTab?.url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+            ?: return
+        if (host == "localhost" || host == "127.0.0.1" || !host.contains('.')) return
+        prefs.setSiteAllowed(host, allowed)
+        engine?.setShieldAllowlist(prefs.readSiteAllowlist())
+        toast(if (allowed) "Protection exception saved for $host" else "Protection restored for $host")
+    }
+
     fun setBlockCookies(value: Boolean) {
         updatePrivacy { prefs.setBlockCookies(value) }
         toast("Cookie behavior applies after restarting Apex")
@@ -758,24 +772,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Extensions ----
 
     fun refreshExtensions() {
-        if (engine == null) return
-        extensionManager.list { list ->
+        val manager = extensionManager ?: run {
+            extensionList.clear()
+            return
+        }
+        manager.list { list ->
             extensionList.clear()
             extensionList.addAll(list)
         }
     }
 
     fun toggleExtension(extension: WebExtension, enabled: Boolean) {
-        extensionManager.setEnabled(extension, enabled)
+        extensionManager?.setEnabled(extension, enabled)
         refreshExtensions()
     }
 
     fun uninstallExtension(extension: WebExtension) {
-        extensionManager.uninstall(extension) { refreshExtensions() }
+        extensionManager?.uninstall(extension) { refreshExtensions() }
     }
 
     fun installExtension(uri: String, onResult: (Boolean) -> Unit) {
-        extensionManager.install(uri) { ok ->
+        val manager = extensionManager ?: run {
+            onResult(false)
+            return
+        }
+        manager.install(uri) { ok ->
             if (ok) refreshExtensions()
             onResult(ok)
         }
@@ -784,15 +805,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Site permissions ----
 
     fun refreshSitePermissions() {
-        if (engine == null) return
-        sitePermissionManager.list { list ->
+        val manager = sitePermissionManager ?: run {
+            sitePermissionList.clear()
+            return
+        }
+        manager.list { list ->
             sitePermissionList.clear()
             sitePermissionList.addAll(list)
         }
     }
 
     fun setSitePermission(permission: ContentPermission, value: Int) {
-        sitePermissionManager.setPermission(permission, value)
+        sitePermissionManager?.setPermission(permission, value)
         refreshSitePermissions()
     }
 

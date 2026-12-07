@@ -36,10 +36,15 @@ class ApexApplication : Application() {
 
     val shields: ShieldsManager = ShieldsManager()
 
-    val extensions: ExtensionManager by lazy { ExtensionManager(engine!!.runtime) }
+    val siteAllowlist: Set<String>
+        get() = preferences.readSiteAllowlist()
 
-    val sitePermissions: SitePermissionManager by lazy {
-        SitePermissionManager(engine!!.runtime)
+    val extensions: ExtensionManager? by lazy {
+        engine?.runtime?.let(::ExtensionManager)
+    }
+
+    val sitePermissions: SitePermissionManager? by lazy {
+        engine?.runtime?.let(::SitePermissionManager)
     }
 
     override fun onCreate() {

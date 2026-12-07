@@ -30,6 +30,7 @@ import com.apex.browser.ui.components.SectionTitle
 fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
     val stats by viewModel.shieldsStats
+    val activeHost = viewModel.activeTab?.url?.let { runCatching { android.net.Uri.parse(it).host }.getOrNull() }
 
     PanelScaffold(title = "Shields", onClose = onClose) {
         Column(
@@ -61,6 +62,14 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             )
 
             SectionTitle("Protection")
+            if (!activeHost.isNullOrBlank()) {
+                SettingSwitchRow(
+                    title = "Allow protection exception",
+                    subtitle = "${activeHost}: allow ads and trackers on this site",
+                    checked = activeHost.lowercase().removePrefix("www.") in viewModel.siteAllowlist,
+                    onCheckedChange = viewModel::setCurrentSiteAllowed
+                )
+            }
             SettingSwitchRow(
                 title = "Shields",
                 subtitle = "Master switch for privacy protections",

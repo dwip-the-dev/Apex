@@ -6,6 +6,7 @@
   "permissions": [
     "webRequest",
     "webRequestBlocking",
+    "geckoViewAddons",
     "<all_urls>"
   ],
   "background": {

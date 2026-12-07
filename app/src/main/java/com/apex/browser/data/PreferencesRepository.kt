@@ -45,6 +45,7 @@ class PreferencesRepository(context: Context) {
         const val SEARCH_ENGINES = "search_engines_json"
         const val OPEN_TABS = "open_tabs_json"
         const val ACTIVE_TAB_INDEX = "active_tab_index"
+        const val SITE_ALLOWLIST = "site_allowlist_json"
     }
 
     // ---- Settings ----
@@ -86,6 +87,38 @@ class PreferencesRepository(context: Context) {
     fun saveOpenTabs(tabs: List<OpenTab>, activeIndex: Int) {
         writeList(Keys.OPEN_TABS, tabs, OpenTab.serializer())
         prefs.edit().putInt(Keys.ACTIVE_TAB_INDEX, activeIndex).apply()
+    }
+
+    fun readSiteAllowlist(): Set<String> =
+        readList(Keys.SITE_ALLOWLIST, String.serializer()).mapNotNull(::normalizeHost).toSet()
+
+    fun saveSiteAllowlist(hosts: Set<String>) {
+        writeList(
+            Keys.SITE_ALLOWLIST,
+            hosts.mapNotNull(::normalizeHost).distinct().sorted(),
+            String.serializer()
+        )
+    }
+
+    fun setSiteAllowed(host: String, allowed: Boolean) {
+        val cleanHost = normalizeHost(host) ?: return
+        val hosts = readSiteAllowlist().toMutableSet()
+        if (allowed) hosts.add(cleanHost) else hosts.remove(cleanHost)
+        saveSiteAllowlist(hosts)
+    }
+
+    private fun normalizeHost(host: String): String? {
+        val value = host.trim().lowercase().removeSuffix(".").removePrefix("www.")
+        if (value.isBlank() || value.length > 253 || value.any { it.isWhitespace() || it == '/' || it == ':' }) {
+            return null
+        }
+        val labels = value.split('.')
+        if (labels.any { label ->
+                label.isEmpty() || label.length > 63 || label.startsWith('-') || label.endsWith('-') ||
+                    label.any { !it.isLetterOrDigit() && it != '-' }
+            }
+        ) return null
+        return value
     }
 
     suspend fun ensureSeeded() {

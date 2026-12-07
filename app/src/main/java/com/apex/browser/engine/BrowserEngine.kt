@@ -14,6 +14,7 @@ import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebResponse
+import org.json.JSONObject
 import java.io.File
 
 /** Callbacks from a [GeckoSession]. All methods have safe defaults. */
@@ -53,6 +54,9 @@ class BrowserEngine(context: Context, initial: AppSettings) {
     val runtime: GeckoRuntime
 
     private var shieldExtension: WebExtension? = null
+    @Volatile private var shieldAllowlist: Set<String> = emptySet()
+    @Volatile private var shieldEnabled = true
+    @Volatile private var shieldTrackersEnabled = true
 
     init {
         val appContext = context.applicationContext
@@ -105,11 +109,21 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                 { ext ->
                     shieldExtension = ext
                     if (ext != null) {
+                        shieldEnabled = ext.isBuiltIn
+                        ext.setMessageDelegate(shieldMessageDelegate(), SHIELD_NATIVE_APP)
+                        setShieldAllowlist(shieldAllowlist)
                         runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
-                        runtime.webExtensionController.enable(
-                            ext,
-                            WebExtensionController.EnableSource.APP
-                        )
+                        if (shieldEnabled) {
+                            runtime.webExtensionController.enable(
+                                ext,
+                                WebExtensionController.EnableSource.APP
+                            )
+                        } else {
+                            runtime.webExtensionController.disable(
+                                ext,
+                                WebExtensionController.EnableSource.APP
+                            )
+                        }
                         Log.i(TAG, "Apex Shield installed")
                     }
                 },
@@ -118,15 +132,49 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         }.onFailure { Log.e(TAG, "Apex Shield installation error", it) }
     }
 
-    fun setShieldEnabled(enabled: Boolean) {
+    fun setShieldEnabled(enabled: Boolean, trackersEnabled: Boolean = shieldTrackersEnabled) {
+        shieldEnabled = enabled
+        shieldTrackersEnabled = trackersEnabled
+        val shouldEnable = enabled && trackersEnabled
         val ext = shieldExtension ?: return
         runCatching {
-            val action = if (enabled) {
+            val action = if (shouldEnable) {
                 runtime.webExtensionController.enable(ext, WebExtensionController.EnableSource.APP)
             } else {
                 runtime.webExtensionController.disable(ext, WebExtensionController.EnableSource.APP)
             }
-            action.accept({}, { error -> Log.w(TAG, "Unable to toggle shield", error) })
+            action.accept({
+                shieldExtension = it
+                it.setMessageDelegate(shieldMessageDelegate(), SHIELD_NATIVE_APP)
+            }, { error -> Log.w(TAG, "Unable to toggle shield", error) })
+        }
+    }
+
+    fun setShieldAllowlist(hosts: Set<String>) {
+        shieldAllowlist = hosts
+        shieldExtension?.let { extension ->
+            runCatching {
+                extension.setMessageDelegate(shieldMessageDelegate(), SHIELD_NATIVE_APP)
+            }.onFailure { Log.w(TAG, "Unable to set shield native messaging", it) }
+        }
+    }
+
+    private fun shieldMessageDelegate() = object : WebExtension.MessageDelegate {
+        override fun onMessage(
+            nativeApp: String,
+            message: Any,
+            sender: WebExtension.MessageSender
+        ): GeckoResult<Any>? {
+            val request = message as? JSONObject ?: return GeckoResult.fromValue(JSONObject())
+            return when (request.optString("type")) {
+                "getAllowlist" -> GeckoResult.fromValue(
+                    JSONObject().put("hosts", shieldAllowlist.toList())
+                )
+                "isShieldEnabled" -> GeckoResult.fromValue(
+                    JSONObject().put("enabled", shieldEnabled && shieldTrackersEnabled)
+                )
+                else -> GeckoResult.fromValue(JSONObject())
+            }
         }
     }
 
@@ -338,6 +386,7 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         private const val TAG = "BrowserEngine"
         private const val SHIELD_ASSET_URI = "resource://android/assets/extensions/apex_shield/"
         private const val SHIELD_ID = "shield@apex.browser"
+        private const val SHIELD_NATIVE_APP = "apex_shield"
 
         /**
          * Gecko preferences applied at runtime creation: rendering/performance
