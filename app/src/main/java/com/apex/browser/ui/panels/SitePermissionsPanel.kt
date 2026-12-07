@@ -129,10 +129,8 @@ fun SitePermissionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
 
 private fun permissionLabel(type: Int): String = when (type) {
     GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> "Location"
-    GeckoSession.PermissionDelegate.PERMISSION_NOTIFICATION -> "Notifications"
+    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> "Notifications"
     GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> "Offline storage"
-    GeckoSession.PermissionDelegate.PERMISSION_CAMERA -> "Camera"
-    GeckoSession.PermissionDelegate.PERMISSION_MICROPHONE -> "Microphone"
     GeckoSession.PermissionDelegate.PERMISSION_TRACKING -> "Tracking"
     GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS -> "Third-party storage"
     GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> "DRM media"
