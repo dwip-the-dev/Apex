@@ -163,7 +163,7 @@ fun AddressBar(
 ) {
     val backdrop = apexBackdrop()
 
-    Column(modifier = modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+    Column(modifier = modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()

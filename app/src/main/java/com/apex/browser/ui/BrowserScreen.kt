@@ -42,7 +42,7 @@ import com.apex.browser.ui.components.ApexWallpaper
 import com.apex.browser.ui.components.BrowserToolbar
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
-import com.apex.browser.ui.components.ImageViewer
+import com.apex.browser.ui.components.MediaViewer
 import com.apex.browser.ui.components.MenuSheet
 import com.apex.browser.ui.components.NewTabPage
 import com.apex.browser.ui.components.PromptDialogHost
@@ -138,7 +138,7 @@ private fun BrowserContent(
             showTabs -> showTabs = false
             viewModel.findBarVisible -> viewModel.hideFindBar()
             viewModel.isFullscreen -> viewModel.exitFullscreen()
-            active?.canGoBack == true -> viewModel.goBack()
+            viewModel.closeActiveTabOrGoBack() -> Unit
             showPage -> viewModel.goHome()
             else -> onExit()
         }
@@ -189,12 +189,16 @@ private fun BrowserContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .statusBarsPadding()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color(0x99000000), Color(0x00000000))
+                                        listOf(
+                                            Color(0xDD06060A),
+                                            Color(0xAA06060A),
+                                            Color(0x0006060A)
+                                        )
                                     )
                                 )
+                                .statusBarsPadding()
                         ) {
                             if (viewModel.findBarVisible) {
                                 FindInPageBar(
@@ -337,7 +341,7 @@ private fun BrowserContent(
         PromptDialogHost(viewModel = viewModel)
         ContextLinkDialog(viewModel = viewModel)
         viewModel.imageViewerUrl?.let { url ->
-            ImageViewer(url = url, onClose = { viewModel.closeImageViewer() })
+            MediaViewer(uri = url, onClose = { viewModel.closeImageViewer() })
         }
     }
 }

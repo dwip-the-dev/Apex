@@ -115,7 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt(3))
         private set
 
-    /** Remote image being viewed full-screen by the user. */
+    /** Remote image/video/audio being viewed full-screen by the user. */
     var imageViewerUrl by mutableStateOf<String?>(null)
         private set
 
@@ -338,6 +338,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistTabs()
     }
 
+    fun closeActiveTabOrGoBack(): Boolean {
+        val tab = activeTab ?: return false
+        if (tab.canGoBack) {
+            goBack()
+            return true
+        }
+        if (tabs.size > 1) {
+            closeTab(tab)
+            return true
+        }
+        return false
+    }
+
     fun closeTab(tab: BrowserTab) {
         val view = activeGeckoViewRef?.get()
         if (view != null && view.session === tab.session) {
@@ -383,15 +396,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Saves normal (non-private) tabs so they survive an app restart. */
     private fun persistTabs() {
-        runCatching {
-            val normal = tabs.filter { !it.isPrivate }
-            val active = activeTab
-            val index = if (active != null && !active.isPrivate) {
-                normal.indexOf(active).coerceAtLeast(0)
-            } else {
-                0
-            }
-            prefs.saveOpenTabs(normal.map { OpenTab(it.url, it.isPrivate) }, index)
+        val normal = tabs.filter { !it.isPrivate }
+        val active = activeTab
+        val index = if (active != null && !active.isPrivate) {
+            normal.indexOf(active).coerceAtLeast(0)
+        } else {
+            0
+        }
+        // Serialize the snapshot on the repository dispatcher; never block UI.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                prefs.saveOpenTabs(normal.map { OpenTab(it.url, it.isPrivate) }, index)
+            }.onFailure { Log.w(TAG, "Unable to persist tabs", it) }
         }
     }
 
@@ -637,6 +653,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Prompts ----
 
     fun openImageViewer(url: String) {
+        imageViewerUrl = url
+        contextLink = null
+    }
+
+    fun openMediaViewer(url: String) {
         imageViewerUrl = url
         contextLink = null
     }

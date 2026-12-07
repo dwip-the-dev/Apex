@@ -306,7 +306,7 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                 ) { Text("Copy link") }
                 if (link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
                     TextButton(
-                        onClick = { viewModel.openImageViewer(link.mediaUri) },
+                        onClick = { viewModel.openMediaViewer(link.mediaUri) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("View image") }
                 }
@@ -314,7 +314,7 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                     link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO
                 ) {
                     TextButton(
-                        onClick = { viewModel.openMediaInTab() },
+                        onClick = { viewModel.openMediaViewer(link.mediaUri) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Open media in tab") }
                 }
