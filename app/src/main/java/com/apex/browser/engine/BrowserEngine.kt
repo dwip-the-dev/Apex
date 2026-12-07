@@ -12,7 +12,6 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
-import org.json.JSONObject
 import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebResponse
 import java.io.File
@@ -54,9 +53,6 @@ class BrowserEngine(context: Context, initial: AppSettings) {
     val runtime: GeckoRuntime
 
     private var shieldExtension: WebExtension? = null
-    @Volatile private var shieldAllowlist: Set<String> = emptySet()
-    @Volatile private var shieldEnabled = true
-    @Volatile private var shieldTrackersEnabled = true
 
     init {
         val appContext = context.applicationContext
@@ -65,16 +61,29 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
         val contentBlocking = ContentBlocking.Settings.Builder()
             .antiTracking(
-                if (initial.shieldsEnabled && initial.blockTrackers) {
-                    ContentBlocking.AntiTracking.STRICT
-                } else {
-                    ContentBlocking.AntiTracking.NONE
+                when {
+                    !initial.shieldsEnabled || !initial.blockTrackers -> ContentBlocking.AntiTracking.NONE
+                    initial.blockFingerprinting -> ContentBlocking.AntiTracking.DEFAULT or
+                        ContentBlocking.AntiTracking.FINGERPRINTING
+                    else -> ContentBlocking.AntiTracking.DEFAULT
                 }
             )
             .cookieBehavior(
-                if (initial.blockCookies) ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
-                else ContentBlocking.CookieBehavior.ACCEPT_ALL
+                if (initial.blockCookies) {
+                    ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+                } else {
+                    ContentBlocking.CookieBehavior.ACCEPT_ALL
+                }
             )
+            .cookieBehaviorPrivateMode(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
+            .cookiePurging(initial.blockCookies)
+            .strictSocialTrackingProtection(initial.shieldsEnabled && initial.blockTrackers)
+            .emailTrackerBlockingPrivateMode(initial.shieldsEnabled && initial.blockTrackers)
+            .queryParameterStrippingEnabled(true)
+            .queryParameterStrippingPrivateBrowsingEnabled(true)
+            .allowListBaselineTrackingProtection(true)
+            .allowListConvenienceTrackingProtection(true)
+            .contentBlockingDatabase(true)
             .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
             .build()
 
@@ -82,7 +91,10 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             .aboutConfigEnabled(false)
             .consoleOutput(false)
             .debugLogging(false)
-            .extensionsProcessEnabled(false)
+            .webFontsEnabled(initial.webFontsEnabled)
+            .automaticFontSizeAdjustment(true)
+            .forceUserScalableEnabled(true)
+            .extensionsProcessEnabled(true)
             .globalPrivacyControlEnabled(true)
             .configFilePath(configFile.absolutePath)
             .contentBlocking(contentBlocking)
@@ -109,21 +121,11 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                 { ext ->
                     shieldExtension = ext
                     if (ext != null) {
-                        shieldEnabled = ext.isBuiltIn
-                        ext.setMessageDelegate(shieldMessageDelegate(), SHIELD_NATIVE_APP)
-                        setShieldAllowlist(shieldAllowlist)
                         runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
-                        if (shieldEnabled) {
-                            runtime.webExtensionController.enable(
-                                ext,
-                                WebExtensionController.EnableSource.APP
-                            )
-                        } else {
-                            runtime.webExtensionController.disable(
-                                ext,
-                                WebExtensionController.EnableSource.APP
-                            )
-                        }
+                        runtime.webExtensionController.enable(
+                            ext,
+                            WebExtensionController.EnableSource.APP
+                        )
                         Log.i(TAG, "Apex Shield installed")
                     }
                 },
@@ -132,50 +134,18 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         }.onFailure { Log.e(TAG, "Apex Shield installation error", it) }
     }
 
-    fun setShieldEnabled(enabled: Boolean, trackersEnabled: Boolean = shieldTrackersEnabled) {
-        shieldEnabled = enabled
-        shieldTrackersEnabled = trackersEnabled
-        val shouldEnable = enabled && trackersEnabled
-        val ext = shieldExtension ?: return
+    fun setShieldEnabled(enabled: Boolean) {
+        val extension = shieldExtension ?: return
         runCatching {
-            val action = if (shouldEnable) {
-                runtime.webExtensionController.enable(ext, WebExtensionController.EnableSource.APP)
+            val operation = if (enabled) {
+                runtime.webExtensionController.enable(extension, WebExtensionController.EnableSource.APP)
             } else {
-                runtime.webExtensionController.disable(ext, WebExtensionController.EnableSource.APP)
+                runtime.webExtensionController.disable(extension, WebExtensionController.EnableSource.APP)
             }
-            action.accept({
-                shieldExtension = it
-                it.setMessageDelegate(shieldMessageDelegate(), SHIELD_NATIVE_APP)
-            }, { error -> Log.w(TAG, "Unable to toggle shield", error) })
-        }
-    }
-
-    fun setShieldAllowlist(hosts: Set<String>) {
-        shieldAllowlist = hosts
-        shieldExtension?.let { extension ->
-            runCatching {
-                extension.setMessageDelegate(shieldMessageDelegate(), SHIELD_NATIVE_APP)
-            }.onFailure { Log.w(TAG, "Unable to set shield native messaging", it) }
-        }
-    }
-
-    private fun shieldMessageDelegate() = object : WebExtension.MessageDelegate {
-        override fun onMessage(
-            nativeApp: String,
-            message: Any,
-            sender: WebExtension.MessageSender
-        ): GeckoResult<Any>? {
-            val request = message as? JSONObject ?: return GeckoResult.fromValue(JSONObject())
-            return when (request.optString("type")) {
-                "getAllowlist" -> GeckoResult.fromValue(
-                    JSONObject().put("hosts", shieldAllowlist.toList())
-                )
-                "isShieldEnabled" -> GeckoResult.fromValue(
-                    JSONObject().put("enabled", shieldEnabled && shieldTrackersEnabled)
-                )
-                else -> GeckoResult.fromValue(JSONObject())
-            }
-        }
+            operation.accept({ updated -> shieldExtension = updated }, { error ->
+                Log.w(TAG, "Unable to toggle shield", error)
+            })
+        }.onFailure { Log.w(TAG, "Unable to toggle shield", it) }
     }
 
     fun createSession(
@@ -386,7 +356,6 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         private const val TAG = "BrowserEngine"
         private const val SHIELD_ASSET_URI = "resource://android/assets/extensions/apex_shield/"
         private const val SHIELD_ID = "shield@apex.browser"
-        private const val SHIELD_NATIVE_APP = "apex_shield"
 
         /**
          * Gecko preferences applied at runtime creation: rendering/performance
@@ -420,8 +389,8 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             append("  privacy.globalprivacycontrol.enabled: ${BrowserFeatureFlags.GLOBAL_PRIVACY_CONTROL}\n")
             append("  privacy.partition.network_state: ${BrowserFeatureFlags.NETWORK_STATE_PARTITIONING}\n")
             append("  privacy.trackingprotection.enabled: ${s.shieldsEnabled && s.blockTrackers}\n")
-            append("  privacy.fingerprintingProtection: ${s.blockFingerprinting}\n")
-            append("  network.cookie.cookieBehavior: ${if (s.blockCookies) 5 else 0}\n")
+            append("  privacy.fingerprintingProtection: ${s.shieldsEnabled && s.blockTrackers && s.blockFingerprinting}\n")
+            append("  network.cookie.cookieBehavior: ${cookieBehavior(s)}\n")
             append("  dom.security.https_only_mode: ${s.httpsOnly}\n")
             append("  network.http.referer.defaultPolicy: 2\n")
             append("  network.http.referer.XOriginTrimmingPolicy: 2\n")
@@ -429,9 +398,12 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             append("  security.pki.crlite_mode: 2\n")
             // Bundled unsigned Apex Shield extension
             append("  xpinstall.signatures.required: false\n")
-            // Anti-fingerprinting
-            append("  device.sensors.enabled: false\n")
-            append("  dom.battery.enabled: false\n")
+        }
+
+        private fun cookieBehavior(settings: AppSettings): Int = when {
+            !settings.blockCookies -> 0
+            settings.blockCookies -> 5
+            else -> 1
         }
     }
 }

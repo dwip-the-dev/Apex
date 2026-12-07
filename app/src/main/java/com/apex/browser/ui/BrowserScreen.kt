@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -165,7 +162,7 @@ private fun BrowserContent(
                 NewTabPage(
                     bookmarks = bookmarks,
                     history = history,
-                    shieldsEnabled = settings.shieldsEnabled,
+                    shieldsEnabled = settings.shieldsEnabled && settings.blockTrackers,
                     blockedCount = blocked.trackersBlocked + blocked.adsBlocked,
                     blockedSeries = blocked.series,
                     tabCount = viewModel.tabs.size,
@@ -186,20 +183,7 @@ private fun BrowserContent(
                 // bars, so our UI never overlaps the site's own controls.
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (!viewModel.isFullscreen) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color(0xDD06060A),
-                                            Color(0xAA06060A),
-                                            Color(0x0006060A)
-                                        )
-                                    )
-                                )
-                                .statusBarsPadding()
-                        ) {
+                        Box(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
                             if (viewModel.findBarVisible) {
                                 FindInPageBar(
                                     modifier = Modifier.fillMaxWidth(),
@@ -248,7 +232,6 @@ private fun BrowserContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .layerBackdrop(backdrop)
                     ) {
                         GeckoViewHost(viewModel = viewModel, tab = active)
                     }
@@ -353,8 +336,8 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         factory = { context ->
             val activity = context.findActivity() ?: context
             GeckoView(activity).apply {
-                // TextureView is capturable by the glass backdrop layer.
-                setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                // Keep Gecko's default backend: Compose backdrop capture over a TextureView
+                // can suppress or partially render web content on some GPU drivers.
                 if (activity is android.app.Activity) {
                     activityContextDelegate = GeckoView.ActivityContextDelegate { activity }
                 }

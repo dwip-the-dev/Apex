@@ -30,7 +30,6 @@ import com.apex.browser.ui.components.SectionTitle
 fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
     val stats by viewModel.shieldsStats
-    val activeHost = viewModel.activeTab?.url?.let { runCatching { android.net.Uri.parse(it).host }.getOrNull() }
 
     PanelScaffold(title = "Shields", onClose = onClose) {
         Column(
@@ -45,31 +44,19 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             ) {
                 StatCard("Trackers", stats.trackersBlocked.toString(), Modifier.weight(1f))
                 StatCard("Ads", stats.adsBlocked.toString(), Modifier.weight(1f))
-                StatCard("Filter rules", "97,799", Modifier.weight(1f))
+                StatCard("HTTPS upgrades", stats.httpsUpgrades.toString(), Modifier.weight(1f))
             }
 
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Network-level blocking by Apex Shield: 97,799 ad, tracker, " +
-                    "analytics, fingerprinting and OEM telemetry rules from EasyList, " +
-                    "EasyPrivacy and Apex's custom host list (Apple, Xiaomi, MIUI, " +
-                    "Huawei, Realme, Oppo, Samsung, TikTok and more). HTTP, HTTPS " +
-                    "and WebSocket requests are filtered. GeckoView's strict Enhanced " +
-                    "Tracking Protection, cookie partitioning, Global Privacy " +
-                    "Control and Do Not Track run alongside it.",
+                text = "Counts come from GeckoView content-blocking events and are stored " +
+                    "on this device. Tracking protection, cookie isolation, query stripping, " +
+                    "Global Privacy Control and Do Not Track are applied by the browser engine.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             SectionTitle("Protection")
-            if (!activeHost.isNullOrBlank()) {
-                SettingSwitchRow(
-                    title = "Allow protection exception",
-                    subtitle = "${activeHost}: allow ads and trackers on this site",
-                    checked = activeHost.lowercase().removePrefix("www.") in viewModel.siteAllowlist,
-                    onCheckedChange = viewModel::setCurrentSiteAllowed
-                )
-            }
             SettingSwitchRow(
                 title = "Shields",
                 subtitle = "Master switch for privacy protections",
@@ -111,9 +98,8 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Cookie, fingerprinting and HTTPS engine settings take " +
-                    "effect after restarting Apex. Tracker blocking and the " +
-                    "network filter list update immediately.",
+                text = "Cookie behavior, anti-tracking categories, query stripping and web fonts " +
+                    "are configured when Apex starts. Restart Apex after changing these settings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

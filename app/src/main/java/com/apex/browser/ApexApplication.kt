@@ -34,17 +34,16 @@ class ApexApplication : Application() {
     lateinit var downloads: ApexDownloadManager
         private set
 
-    val shields: ShieldsManager = ShieldsManager()
+    val shields: ShieldsManager by lazy { ShieldsManager(preferences) }
 
-    val siteAllowlist: Set<String>
-        get() = preferences.readSiteAllowlist()
-
-    val extensions: ExtensionManager by lazy {
-        ExtensionManager(engine?.runtime ?: error("GeckoView is unavailable"))
+    val extensions: ExtensionManager? by lazy {
+        val runtime = engine?.runtime
+        runtime?.let { ExtensionManager(it) }
     }
 
-    val sitePermissions: SitePermissionManager by lazy {
-        SitePermissionManager(engine?.runtime ?: error("GeckoView is unavailable"))
+    val sitePermissions: SitePermissionManager? by lazy {
+        val runtime = engine?.runtime
+        runtime?.let { SitePermissionManager(it) }
     }
 
     override fun onCreate() {

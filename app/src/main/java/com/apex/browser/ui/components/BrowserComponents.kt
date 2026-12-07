@@ -167,104 +167,101 @@ fun AddressBar(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .apexGlass(backdrop, RoundedCornerShape(27.dp), glassTint()),
-            shape = RoundedCornerShape(27.dp),
-            color = Color.Transparent
+                .height(52.dp)
+                .apexGlass(backdrop, RoundedCornerShape(24.dp), Color(0xF2F4F6FA)),
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xFFF4F6FA)
         ) {
             Row(
-                modifier = Modifier.padding(start = 4.dp, end = 6.dp),
+                modifier = Modifier.padding(horizontal = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onHome) {
-                    Icon(Icons.Default.Home, "Home", tint = Color.White)
-                }
-                IconButton(onClick = onBack, enabled = canGoBack) {
+                IconButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Default.ArrowBack,
                         "Back",
-                        tint = if (canGoBack) Color.White else Color.White.copy(alpha = 0.3f)
+                        tint = if (canGoBack) Color(0xFF202124) else Color(0xFF202124).copy(alpha = 0.35f),
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                IconButton(onClick = onForward, enabled = canGoForward) {
+                IconButton(onClick = onForward, enabled = canGoForward, modifier = Modifier.size(36.dp)) {
                     Icon(
                         Icons.Default.ArrowForward,
                         "Forward",
-                        tint = if (canGoForward) Color.White else Color.White.copy(alpha = 0.3f)
+                        tint = if (canGoForward) Color(0xFF202124) else Color(0xFF202124).copy(alpha = 0.35f),
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                Icon(
-                    imageVector = if (isSecure) Icons.Default.Lock else Icons.Default.Search,
-                    contentDescription = null,
-                    tint = if (isSecure) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.65f),
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(8.dp))
                 TextField(
                     value = text,
                     onValueChange = onTextChange,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isSecure) Icons.Default.Lock else Icons.Default.Search,
+                            contentDescription = if (isSecure) "Secure connection" else "Search or address",
+                            tint = if (isSecure) Color(0xFF188038) else Color(0xFF5F6368),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
                     placeholder = {
                         Text(
                             "Search or enter address",
-                            color = Color.White.copy(alpha = 0.5f),
+                            color = Color(0xFF5F6368),
                             fontSize = 13.sp
                         )
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { onSubmit(text) }),
                     colors = TextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
+                        focusedTextColor = Color(0xFF202124),
+                        unfocusedTextColor = Color(0xFF202124),
+                        focusedContainerColor = Color(0xFFE8EAED),
+                        unfocusedContainerColor = Color(0xFFE8EAED),
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
                     )
                 )
+                IconButton(onClick = onHome, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Home, "Home", tint = Color(0xFF3C4043), modifier = Modifier.size(19.dp))
+                }
                 if (text.isNotEmpty()) {
-                    IconButton(onClick = { onTextChange("") }) {
-                        Icon(Icons.Default.Clear, "Clear", tint = Color.White, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = { onTextChange("") }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Clear, "Clear", tint = Color(0xFF5F6368), modifier = Modifier.size(16.dp))
                     }
                 }
-                GlassIconButton(
-                    backdrop,
-                    if (isLoading) onStop else onReload,
-                    Modifier.size(38.dp),
-                    tint = Color.Transparent
-                ) {
+                IconButton(onClick = if (isLoading) onStop else onReload, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
                         contentDescription = if (isLoading) "Stop" else "Reload",
-                        tint = Color.White,
-                        modifier = Modifier.size(17.dp)
+                        tint = Color(0xFF3C4043),
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                GlassIconButton(backdrop, onShieldsClick, Modifier.size(38.dp), tint = Color.Transparent) {
+                IconButton(onClick = onShieldsClick, modifier = Modifier.size(36.dp)) {
                     Icon(
                         Icons.Default.Lock,
                         "Shields",
                         tint = ApexSemanticColors.shieldsUp,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (isPrivate) ApexSemanticColors.privateAccent
-                    else Color(0x44FFFFFF),
-                    modifier = Modifier.clickable(onClick = onTabs)
+                    color = Color.Transparent,
+                    modifier = Modifier.clickable(onClick = onTabs).padding(horizontal = 2.dp)
                 ) {
                     Text(
                         tabCount.toString(),
-                        Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        color = Color.White,
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        color = Color(0xFF202124),
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                IconButton(onClick = onMenu) {
-                    Icon(Icons.Default.MoreVert, "Menu", tint = Color.White)
+                IconButton(onClick = onMenu, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.MoreVert, "Menu", tint = Color(0xFF3C4043), modifier = Modifier.size(20.dp))
                 }
             }
         }

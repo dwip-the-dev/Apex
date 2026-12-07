@@ -1,6 +1,7 @@
 package com.apex.browser.data
 
 import android.content.Context
+import com.apex.browser.shields.ShieldStatsWindow
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,7 @@ class PreferencesRepository(context: Context) {
         const val BLOCK_COOKIES = "block_cookies"
         const val BLOCK_FINGERPRINTING = "block_fingerprinting"
         const val HTTPS_ONLY = "https_only"
+        const val WEB_FONTS_ENABLED = "web_fonts_enabled"
 
         const val BOOKMARKS = "bookmarks_json"
         const val HISTORY = "history_json"
@@ -45,7 +47,7 @@ class PreferencesRepository(context: Context) {
         const val SEARCH_ENGINES = "search_engines_json"
         const val OPEN_TABS = "open_tabs_json"
         const val ACTIVE_TAB_INDEX = "active_tab_index"
-        const val SITE_ALLOWLIST = "site_allowlist_json"
+        const val SHIELDS_STATS = "shields_stats_json"
     }
 
     // ---- Settings ----
@@ -89,36 +91,33 @@ class PreferencesRepository(context: Context) {
         prefs.edit().putInt(Keys.ACTIVE_TAB_INDEX, activeIndex).apply()
     }
 
-    fun readSiteAllowlist(): Set<String> =
-        readList(Keys.SITE_ALLOWLIST, String.serializer()).mapNotNull(::normalizeHost).toSet()
+    fun readShieldsStats(): ShieldsStats =
+        prefs.getString(Keys.SHIELDS_STATS, null)?.let { raw ->
+            runCatching { json.decodeFromString(ShieldsStats.serializer(), raw) }.getOrNull()
+        } ?: ShieldsStats()
 
-    fun saveSiteAllowlist(hosts: Set<String>) {
-        writeList(
-            Keys.SITE_ALLOWLIST,
-            hosts.mapNotNull(::normalizeHost).distinct().sorted(),
-            String.serializer()
+    fun saveShieldsStats(stats: ShieldsStats) {
+        val bounded = stats.copy(
+            trackersBlocked = stats.trackersBlocked.coerceAtLeast(0),
+            adsBlocked = stats.adsBlocked.coerceAtLeast(0),
+            httpsUpgrades = stats.httpsUpgrades.coerceAtLeast(0),
+            bucketStartedAt = stats.bucketStartedAt.coerceAtLeast(0L),
+            updatedAt = stats.updatedAt.coerceAtLeast(0L),
+            series = ShieldStatsWindow.normalize(stats.series)
         )
+        prefs.edit()
+            .putString(Keys.SHIELDS_STATS, json.encodeToString(ShieldsStats.serializer(), bounded))
+            .apply()
     }
 
-    fun setSiteAllowed(host: String, allowed: Boolean) {
-        val cleanHost = normalizeHost(host) ?: return
-        val hosts = readSiteAllowlist().toMutableSet()
-        if (allowed) hosts.add(cleanHost) else hosts.remove(cleanHost)
-        saveSiteAllowlist(hosts)
+    fun clearShieldsStats() {
+        prefs.edit().remove(Keys.SHIELDS_STATS).apply()
     }
 
-    private fun normalizeHost(host: String): String? {
-        val value = host.trim().lowercase().removeSuffix(".").removePrefix("www.")
-        if (value.isBlank() || value.length > 253 || value.any { it.isWhitespace() || it == '/' || it == ':' }) {
-            return null
-        }
-        val labels = value.split('.')
-        if (labels.any { label ->
-                label.isEmpty() || label.length > 63 || label.startsWith('-') || label.endsWith('-') ||
-                    label.any { !it.isLetterOrDigit() && it != '-' }
-            }
-        ) return null
-        return value
+    fun recordHttpsUpgrade() {
+        val current = readShieldsStats()
+        val count = ShieldStatsWindow.increment(current.httpsUpgrades)
+        saveShieldsStats(current.copy(httpsUpgrades = count, updatedAt = System.currentTimeMillis()))
     }
 
     suspend fun ensureSeeded() {
@@ -154,6 +153,7 @@ class PreferencesRepository(context: Context) {
         updateSettings { it.copy(blockFingerprinting = value) }
 
     suspend fun setHttpsOnly(value: Boolean) = updateSettings { it.copy(httpsOnly = value) }
+    suspend fun setWebFontsEnabled(value: Boolean) = updateSettings { it.copy(webFontsEnabled = value) }
 
     // ---- Bookmarks ----
 
@@ -249,7 +249,8 @@ class PreferencesRepository(context: Context) {
             blockTrackers = prefs.getBoolean(Keys.BLOCK_TRACKERS, true),
             blockCookies = prefs.getBoolean(Keys.BLOCK_COOKIES, true),
             blockFingerprinting = prefs.getBoolean(Keys.BLOCK_FINGERPRINTING, true),
-            httpsOnly = prefs.getBoolean(Keys.HTTPS_ONLY, false)
+            httpsOnly = prefs.getBoolean(Keys.HTTPS_ONLY, false),
+            webFontsEnabled = prefs.getBoolean(Keys.WEB_FONTS_ENABLED, true)
         )
     }
 
@@ -266,6 +267,7 @@ class PreferencesRepository(context: Context) {
             .putBoolean(Keys.BLOCK_COOKIES, updated.blockCookies)
             .putBoolean(Keys.BLOCK_FINGERPRINTING, updated.blockFingerprinting)
             .putBoolean(Keys.HTTPS_ONLY, updated.httpsOnly)
+            .putBoolean(Keys.WEB_FONTS_ENABLED, updated.webFontsEnabled)
             .apply()
     }
 

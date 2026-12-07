@@ -2,6 +2,7 @@ package com.apex.browser.shields
 
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import com.apex.browser.data.PreferencesRepository
 import com.apex.browser.data.ShieldsStats
 import java.net.URI
 
@@ -11,41 +12,58 @@ import java.net.URI
  * GeckoView performs the actual network filtering (Enhanced Tracking
  * Protection); this class only aggregates the results for the Shields UI.
  */
-class ShieldsManager {
+class ShieldsManager(private val preferences: PreferencesRepository) {
 
-    private val _stats = mutableStateOf(ShieldsStats())
-    private val buckets = MutableList(24) { 0 }
-    private var bucketStart = System.currentTimeMillis()
+    private val initial = ShieldStatsWindow.age(preferences.readShieldsStats(), System.currentTimeMillis())
+    private val _stats = mutableStateOf(initial)
+    private val buckets = initial.series.toMutableList()
+    private var bucketStart = initial.bucketStartedAt
+    private var lastPersistedAt = 0L
     val stats: State<ShieldsStats> get() = _stats
 
     fun onBlocked(uri: String) {
         val host = runCatching { URI(uri).host }.getOrNull().orEmpty()
         val now = System.currentTimeMillis()
-        if (now - bucketStart >= 15_000L) {
-            buckets.removeAt(0)
-            buckets.add(0)
-            bucketStart = now
-        }
+        advanceBuckets(now)
         buckets[buckets.lastIndex] = buckets[buckets.lastIndex] + 1
 
         val current = _stats.value
-        _stats.value = if (isAdHost(host)) {
+        _stats.value = (if (isAdHost(host)) {
             current.copy(
-                adsBlocked = current.adsBlocked + 1,
-                series = buckets.toList()
+                adsBlocked = ShieldStatsWindow.increment(current.adsBlocked),
+                series = buckets.toList(),
+                bucketStartedAt = bucketStart
             )
         } else {
             current.copy(
-                trackersBlocked = current.trackersBlocked + 1,
-                series = buckets.toList()
+                trackersBlocked = ShieldStatsWindow.increment(current.trackersBlocked),
+                series = buckets.toList(),
+                bucketStartedAt = bucketStart
             )
+        }).copy(updatedAt = now)
+        if (now - lastPersistedAt >= PERSIST_INTERVAL_MS) {
+            preferences.saveShieldsStats(_stats.value)
+            lastPersistedAt = now
         }
     }
 
     fun reset() {
         buckets.fill(0)
         bucketStart = System.currentTimeMillis()
-        _stats.value = ShieldsStats()
+        _stats.value = ShieldsStats(bucketStartedAt = bucketStart, updatedAt = bucketStart)
+        preferences.clearShieldsStats()
+        lastPersistedAt = bucketStart
+    }
+
+    private fun advanceBuckets(now: Long) {
+        val elapsedBuckets = ((now - bucketStart) / BUCKET_DURATION_MS).toInt()
+        if (elapsedBuckets <= 0) return
+        if (elapsedBuckets >= BUCKET_COUNT) buckets.fill(0)
+        else repeat(elapsedBuckets) {
+            buckets.removeAt(0)
+            buckets.add(0)
+        }
+        bucketStart += elapsedBuckets * BUCKET_DURATION_MS
     }
 
     private fun isAdHost(host: String): Boolean {
@@ -58,5 +76,11 @@ class ShieldsManager {
             value.contains("criteo") ||
             value.contains("taboola") ||
             value.contains("outbrain")
+    }
+
+    private companion object {
+        const val BUCKET_COUNT = ShieldStatsWindow.BUCKET_COUNT
+        const val BUCKET_DURATION_MS = ShieldStatsWindow.BUCKET_MS
+        const val PERSIST_INTERVAL_MS = 30_000L
     }
 }

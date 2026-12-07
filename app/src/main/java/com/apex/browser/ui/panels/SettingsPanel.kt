@@ -176,6 +176,13 @@ fun SettingsPanel(
                 SettingToggleRow("Fingerprinting protection", null, settings.blockFingerprinting) {
                     viewModel.setBlockFingerprinting(it)
                 }
+                SettingToggleRow(
+                    "Load web fonts",
+                    "Turning off reduces third-party font requests and data use",
+                    settings.webFontsEnabled
+                ) {
+                    viewModel.setWebFontsEnabled(it)
+                }
                 SettingToggleRow("HTTPS-only mode", "Upgrade pages to HTTPS", settings.httpsOnly) {
                     viewModel.setHttpsOnly(it)
                 }

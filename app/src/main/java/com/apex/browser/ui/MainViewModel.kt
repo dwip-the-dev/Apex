@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
@@ -100,9 +101,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val shieldsStats = shields.stats
-    val siteAllowlist: Set<String>
-        get() = prefs.readSiteAllowlist()
-
     /** GeckoView prompt waiting for user input (JS dialogs, uploads, popups…). */
     var prompt by mutableStateOf<PromptRequest?>(null)
         private set
@@ -159,14 +157,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Keep the network-level blocker in sync with the Shields master switch.
         viewModelScope.launch {
             settings.collect {
-                engine?.setShieldEnabled(it.shieldsEnabled, it.blockTrackers)
+                engine?.setShieldEnabled(it.shieldsEnabled && it.blockTrackers)
             }
         }
         viewModelScope.launch {
             kotlinx.coroutines.delay(500)
-            engine?.setShieldEnabled(settings.value.shieldsEnabled, settings.value.blockTrackers)
+            engine?.setShieldEnabled(settings.value.shieldsEnabled && settings.value.blockTrackers)
         }
-        engine?.setShieldAllowlist(app.siteAllowlist)
     }
 
     // ---- GeckoView host wiring ----
@@ -434,8 +431,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadUrl(tab: BrowserTab, url: String) {
         // A popup session belongs to Gecko until it opens it.
         if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
-        val target = if (settings.value.httpsOnly && url.startsWith("http://")) {
-            "https://" + url.removePrefix("http://")
+        val target = if (settings.value.httpsOnly && url.startsWith("http://", ignoreCase = true)) {
+            prefs.recordHttpsUpgrade()
+            "https://" + url.substring(7)
         } else {
             url
         }
@@ -715,6 +713,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearBrowsingData() {
         viewModelScope.launch { prefs.clearHistory() }
         engine?.clearSiteData()
+        shields.reset()
         toast("Browsing data cleared")
     }
 
@@ -743,15 +742,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setShieldsEnabled(value: Boolean) = updatePrivacy { prefs.setShieldsEnabled(value) }
     fun setBlockTrackers(value: Boolean) = updatePrivacy { prefs.setBlockTrackers(value) }
 
-    fun setCurrentSiteAllowed(allowed: Boolean) {
-        val host = activeTab?.url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
-            ?: return
-        if (host == "localhost" || host == "127.0.0.1" || !host.contains('.')) return
-        prefs.setSiteAllowed(host, allowed)
-        engine?.setShieldAllowlist(prefs.readSiteAllowlist())
-        toast(if (allowed) "Protection exception saved for $host" else "Protection restored for $host")
-    }
-
     fun setBlockCookies(value: Boolean) {
         updatePrivacy { prefs.setBlockCookies(value) }
         toast("Cookie behavior applies after restarting Apex")
@@ -759,7 +749,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBlockFingerprinting(value: Boolean) {
         updatePrivacy { prefs.setBlockFingerprinting(value) }
-        toast("Fingerprinting protection applies after restarting Apex")
+        toast("Fingerprinting list protection applies after restarting Apex")
     }
 
     fun setHttpsOnly(value: Boolean) {
@@ -767,15 +757,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("HTTPS-only mode applies to new loads; restart for full coverage")
     }
 
+    fun setWebFontsEnabled(value: Boolean) {
+        updatePrivacy { prefs.setWebFontsEnabled(value) }
+        toast("Web font setting applies after restarting Apex")
+    }
+
     fun resetShieldsStatistics() = shields.reset()
 
     // ---- Extensions ----
 
     fun refreshExtensions() {
-        val manager = extensionManager ?: run {
-            extensionList.clear()
-            return
-        }
+        if (engine == null) return
+        val manager = extensionManager ?: return
         manager.list { list ->
             extensionList.clear()
             extensionList.addAll(list)
@@ -805,10 +798,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Site permissions ----
 
     fun refreshSitePermissions() {
-        val manager = sitePermissionManager ?: run {
-            sitePermissionList.clear()
-            return
-        }
+        if (engine == null) return
+        val manager = sitePermissionManager ?: return
         manager.list { list ->
             sitePermissionList.clear()
             sitePermissionList.addAll(list)

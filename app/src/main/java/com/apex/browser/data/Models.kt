@@ -44,7 +44,8 @@ data class AppSettings(
     val blockTrackers: Boolean = true,
     val blockCookies: Boolean = true,
     val blockFingerprinting: Boolean = true,
-    val httpsOnly: Boolean = false
+    val httpsOnly: Boolean = false,
+    val webFontsEnabled: Boolean = true
 )
 
 @Serializable
@@ -58,7 +59,9 @@ data class ShieldsStats(
     val adsBlocked: Int = 0,
     val httpsUpgrades: Int = 0,
     /** Blocked requests per time bucket, oldest first (real dashboard data). */
-    val series: List<Int> = List(24) { 0 }
+    val series: List<Int> = List(24) { 0 },
+    val bucketStartedAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 val DEFAULT_SEARCH_ENGINES = listOf(
