@@ -821,7 +821,8 @@ private fun GeckoView.rebindSession(tab: BrowserTab) {
     runCatching {
         // Detach + re-attach the same session so GeckoView recreates its
         // surface after backgrounding destroyed it (blank/black page fix).
-        setSession(null)
+        // GeckoView 161 requires releaseSession() before setSession().
+        releaseSession()
         if (!tab.session.isOpen) {
             val runtime = ApexApplication.instance.engine?.runtime
             if (runtime != null) tab.session.open(runtime)
