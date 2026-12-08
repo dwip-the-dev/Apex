@@ -49,14 +49,31 @@
   // Shared with torproxy.js (per-site Tor circuit isolation) — same
   // background page, separate script file.
   try { window.__apexTabMainUrls = tabMainUrls; } catch (e) { /* no window */ }
+  // Eviction: cap the map (oldest entry first) so long sessions cannot
+  // grow it unboundedly; tabs.onRemoved below drops closed-tab entries.
+  const TAB_MAIN_URLS_MAX = 500;
+  function rememberTabMainUrl(tabId, url) {
+    if (tabId < 0 || !url) return;
+    if (!tabMainUrls.has(tabId) && tabMainUrls.size >= TAB_MAIN_URLS_MAX) {
+      const oldest = tabMainUrls.keys().next().value;
+      if (oldest !== undefined) tabMainUrls.delete(oldest);
+    }
+    tabMainUrls.set(tabId, url);
+  }
 
   const REDIRECT_FILES = {
     'noop.js': 'noop.js',
     'noopjs': 'noop.js',
     'noop.txt': 'noop.txt',
+    'nooptext': 'noop.txt',
+    'noopjson': 'noop.txt',
+    'noopmp3': 'noop.txt',
+    'noopmp3-0.1s': 'noop.txt',
     'noop.css': 'noop.css',
     'blank-mp4': 'blank.mp4',
-    '1x1.gif': '1x1.gif'
+    '1x1.gif': '1x1.gif',
+    '2x2.png': '1x1.gif',
+    '32x32.png': '1x1.gif'
   };
 
   const TYPE_MAP = {
@@ -240,8 +257,17 @@
     return out;
   }
 
-  function actionFor(rule) {
-    const file = rule && rule.redir ? REDIRECT_FILES[rule.redir] : null;
+  function actionFor(rule, requestType) {
+    let file = rule && rule.redir ? REDIRECT_FILES[rule.redir] : null;
+    if (!file && rule && rule.redir) {
+      // Unmapped redirect alias: serve a type-appropriate noop resource
+      // instead of cancelling (which breaks media/players outright).
+      file = requestType === 'image' ? '1x1.gif'
+        : requestType === 'stylesheet' ? 'noop.css'
+        : requestType === 'script' ? 'noop.js'
+        : requestType === 'media' ? 'blank.mp4'
+        : 'noop.txt';
+    }
     if (file && typeof browser !== 'undefined' && browser.runtime) {
       return { redirectUrl: browser.runtime.getURL('resources/' + file) };
     }
@@ -284,7 +310,7 @@
   function shouldBlockRequest(details) {
     try {
       if (details.type === 'main_frame') {
-        if (details.tabId >= 0) tabMainUrls.set(details.tabId, details.url);
+        rememberTabMainUrl(details.tabId, details.url);
         try {
           const debounced = debounceRedirect(new URL(details.url));
           if (debounced) return { redirectUrl: debounced };
@@ -327,10 +353,10 @@
         }
       }
 
-      if (importantBlock && !importantException) return actionFor(importantBlock);
+      if (importantBlock && !importantException) return actionFor(importantBlock, details.type);
       if (importantException || hasException) return {};
-      if (redirectRule) return actionFor(redirectRule);
-      if (blockRule) return actionFor(blockRule);
+      if (redirectRule) return actionFor(redirectRule, details.type);
+      if (blockRule) return actionFor(blockRule, details.type);
       return {};
     } catch (e) {
       return {};
@@ -385,7 +411,7 @@
 
   function sendCosmetic(details) {
     if (!details || !details.url || details.tabId < 0) return;
-    if (details.frameId === 0) tabMainUrls.set(details.tabId, details.url);
+    if (details.frameId === 0) rememberTabMainUrl(details.tabId, details.url);
     const css = getCosmeticCss(details.url);
     if (!css || typeof browser === 'undefined' || !browser.tabs) return;
     browser.tabs.sendMessage(
@@ -408,5 +434,10 @@
     const filter = { url: [{ schemes: ['http', 'https'] }] };
     browser.webNavigation.onCommitted.addListener(sendCosmetic, filter);
     browser.webNavigation.onDOMContentLoaded.addListener(sendCosmetic, filter);
+  }
+  if (typeof browser !== 'undefined' && browser.tabs && browser.tabs.onRemoved) {
+    try {
+      browser.tabs.onRemoved.addListener((tabId) => { tabMainUrls.delete(tabId); });
+    } catch (e) { /* tab cleanup unavailable: the size cap still bounds the map */ }
   }
 })();

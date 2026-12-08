@@ -28,15 +28,31 @@ KNOWN_OPTIONS = {
     "rewrite", "removeparam", "csp", "webrtc", "generichide", "popup",
     "specifichide", "all", "3p", "1p", "xhr", "ghide", "shide",
     "badfilter", "denyallow", "strict3p", "strict1p",
+    # EasyList aliases / newer options (audit fix: without these the whole
+    # $-suffix stayed in the pattern and the rule could never match):
+    # "doc" is the document-type alias, "to" restricts target domains
+    # like "domain", "elemhide" is a cosmetic rule, "match-case" is a
+    # case flag we approximate as case-insensitive.
+    "doc", "to", "elemhide", "match-case",
+    # uBO options/aliases seen in the wild:
+    "frame", "css", "from", "urlskip", "ipaddress", "reason",
+    "method", "replace", "cname", "uritransform", "popunder",
 }
-SKIP_OPTIONS = {"rewrite", "removeparam", "csp"}
+SKIP_OPTIONS = {"rewrite", "removeparam", "csp", "urlskip", "replace", "uritransform"}
 REDIRECT_ALIASES = {
     "noopjs": "noop.js",
     "noop.txt": "noop.txt",
+    "nooptext": "noop.txt",
+    "noopjson": "noop.txt",
+    "noopmp3": "noop.txt",
+    "noopmp3-0.1s": "noop.txt",
     "blank-mp4": "blank.mp4",
     "1x1.gif": "1x1.gif",
+    "2x2.png": "1x1.gif",
+    "32x32.png": "1x1.gif",
 }
-OPTION_RE = re.compile(r"^~?[a-z][a-z0-9-]*(=.*)?$")
+# ABP option tokens may start with a digit ("1p", "3p").
+OPTION_RE = re.compile(r"^~?[a-z0-9][a-z0-9-]*(=.*)?$")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
@@ -72,6 +88,14 @@ def parse_options(tokens):
         negated = token.startswith("~")
         body = token[1:] if negated else token
         name, _, value = body.partition("=")
+        if name == "doc":
+            name = "document"
+        elif name == "main_frame":
+            name = "document"
+        elif name == "frame":
+            name = "subdocument"
+        elif name == "css":
+            name = "stylesheet"
         if name in SKIP_OPTIONS:
             skip = True
         elif name == "third-party":
@@ -90,7 +114,7 @@ def parse_options(tokens):
             pass
         elif name in ("specifichide", "shide"):
             specific_hide = True
-        elif name in ("domain", "denyallow"):
+        elif name in ("domain", "denyallow", "to", "from"):
             for part in value.split("|"):
                 part = part.strip().lower().rstrip(".")
                 if not part:
@@ -103,8 +127,16 @@ def parse_options(tokens):
             important = 1
         elif name in ("redirect", "redirect-rule"):
             redirect = REDIRECT_ALIASES.get(value.strip(), value.strip())
-        elif name in ("generichide", "ghide"):
+        elif name in ("generichide", "ghide", "elemhide"):
             generic_hide = True
+        elif name == "match-case":
+            # Unsupported precisely (matching is case-insensitive); parsed
+            # so the rule still applies instead of staying a dead pattern.
+            pass
+        elif name in ("method", "ipaddress", "reason", "cname", "popunder"):
+            # uBO restrictions we cannot express via webRequest; parsed
+            # and ignored so the underlying rule still applies.
+            pass
         elif name == "badfilter":
             skip = True
         elif name == "popup":
