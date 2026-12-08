@@ -294,6 +294,11 @@ object TorConfig {
             // Extensions (the Shield torproxy) must be allowed to set the
             // per-site proxy; false here would kill extension proxying.
             append("  network.proxy.allow_extensions: true\n")
+            append("  network.proxy.socks5_remote_dns: true\n")
+            // Fail closed: GeckoView's default (network.proxy.failover_direct:
+            // true) silently falls back to DIRECT when the SOCKS endpoint
+            // is unreachable — verified on-device with tor stopped.
+            append("  network.proxy.failover_direct: false\n")
             // WebRTC must not leak the real IP around the proxy.
             append("  media.peerconnection.ice.proxy_only: true\n")
             append("  media.peerconnection.ice.default_address_only: true\n")

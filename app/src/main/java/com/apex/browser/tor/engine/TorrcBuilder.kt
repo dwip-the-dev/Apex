@@ -60,8 +60,9 @@ object TorrcBuilder {
             append("UseBridges 1\n")
             bridges.forEach { append("Bridge ").append(it).append("\n") }
         }
-        // Phones suspend aggressively; don't let tor give up on wake.
-        append("DetectSuspend 0\n")
+        // NOTE: no DetectSuspend here — Guardian's Android tor build in
+        // the APK rejects it as an unknown option (fatal config error,
+        // verified on device).
         append("DisableNetwork 0\n")
     }
 

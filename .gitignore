@@ -26,6 +26,10 @@ Thumbs.db
 *.jks
 *.keystore
 keystore.properties
+# Committed PUBLIC debug-only keystore (password "android"): keeps CI
+# debug builds consistently signed so update installs keep working.
+# Never use for release; release signing comes from CI secrets.
+!app/debug.keystore
 
 # Build outputs
 *.apk

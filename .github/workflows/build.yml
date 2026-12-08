@@ -58,7 +58,7 @@ jobs:
       - name: Set up Go (Snowflake client)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
 
       - name: Build Snowflake client (Tor pluggable transport)
         continue-on-error: true
@@ -83,6 +83,10 @@ jobs:
           build_client "$LIBS/arm64-v8a/libsnowflake.so" arm64
           build_client "$LIBS/x86_64/libsnowflake.so" amd64
           ls -laR "$LIBS" || true
+          {
+            echo "### Snowflake client"
+            ls -la "$LIBS/arm64-v8a/libsnowflake.so" "$LIBS/x86_64/libsnowflake.so" 2>/dev/null || echo "MISSING"
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ ! -s "$LIBS/arm64-v8a/libsnowflake.so" ] || [ ! -s "$LIBS/x86_64/libsnowflake.so" ]; then
             echo "::warning::Snowflake client binary missing for one or more ABIs; continuing without it (obfs4 ships via the fetch step below)"
           fi

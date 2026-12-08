@@ -465,8 +465,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.selectionPerformer = null
                         it.selectionHide = null
                     }
-                    it.url = if (location == "about:blank") "" else location
-                    it.isSecure = location.startsWith("https://")
+                    // about:blank is a transient history entry (e.g. the
+                    // session's initial page when navigating back): never
+                    // erase a real web URL for it, or the tab corrupts
+                    // into a blank-url "new tab" with a stale title.
+                    it.url = if (location.equals("about:blank", ignoreCase = true)) {
+                        it.url
+                    } else {
+                        location
+                    }
+                    it.isSecure = location.startsWith("https://", ignoreCase = true)
                     // H5/H1: Gecko has opened this session (popup or
                     // deferred restore), and the JS-block host must be
                     // re-derived from the now-current URL.

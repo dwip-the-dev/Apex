@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -94,12 +95,25 @@ class TorController(
             confirmed = false
             exitIp = null
             statusMessage = null
+            // Auto-pack: with the built-in daemon selected, enabling Tor
+            // installs (extracted-fallback path; jniLibs is instant) and
+            // starts tor right away — no manual Install/Start taps, the
+            // same flow as Tor Browser. Gecko routing still needs the
+            // restart, but the daemon + Test button work immediately.
+            if (value &&
+                currentSettings().torEngineSource == TorEngineSource.BUILTIN
+            ) {
+                if (TorBinaryInstaller.resolveBinary(context) == null) {
+                    TorBinaryInstaller.install(context)
+                }
+                builtinSupervisor?.start(context, currentSettings())
+            }
         }
         refreshOrbot(context)
         toast(
             if (value) {
                 if (currentSettings().torEngineSource == TorEngineSource.BUILTIN) {
-                    "Tor engine on — start built-in tor, then restart Apex to apply routing"
+                    "Tor engine on — built-in tor starting; restart Apex to apply routing"
                 } else {
                     "Tor engine on — start Orbot, then restart Apex to apply routing"
                 }
@@ -346,7 +360,32 @@ class TorController(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        alarm?.set(AlarmManager.RTC, System.currentTimeMillis() + 300, pending)
+        val triggerAt = System.currentTimeMillis() + 300
+        // Relaunch via a detached shell first: inexact alarms proved
+        // unreliable on-device (did not fire within 35s+). The shell
+        // outlives this process and starts the new instance after exit.
+        runCatching {
+            val component = launch.component?.flattenToString()
+            if (component != null) {
+                ProcessBuilder("sh", "-c", "sleep 1; am start -n $component")
+                    .redirectErrorStream(true)
+                    .start()
+            }
+        }
+        try {
+            // set() is inexact/batched and may not fire for minutes on
+            // this device (verified); prefer exact-and-allow-while-idle
+            // when permitted, else allow-while-idle inexact.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                alarm?.canScheduleExactAlarms() == true
+            ) {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
+            } else {
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
+            }
+        } catch (e: SecurityException) {
+            alarm?.set(AlarmManager.RTC, triggerAt, pending)
+        }
         exitProcess(0)
     }
 

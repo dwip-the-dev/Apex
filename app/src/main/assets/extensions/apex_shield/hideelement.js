@@ -10,7 +10,7 @@
   const chipCss = 'position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));' +
     'z-index:2147483647;background:rgba(17,19,24,.88);color:#fff;border:1px solid rgba(255,255,255,.3);' +
     'border-radius:999px;padding:8px 14px;font:500 13px system-ui,sans-serif;' +
-    'box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer';
+    'box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer;touch-action:manipulation';
 
   let hiddenByHost = {};
   let picking = false;
@@ -78,13 +78,23 @@
     chip = document.createElement('button');
     chip.style.cssText = chipCss;
     chip.textContent = label;
-    chip.addEventListener('click', () => {
-      if (picking) {
-        setPicking(false);
-      } else {
-        setPicking(true);
+    // Pointerdown fires reliably for touch in GeckoView content scripts
+    // (verified on-device: plain click missed taps); click kept for
+    // keyboard/mouse, debounced so one tap toggles exactly once.
+    let lastToggle = 0;
+    const togglePicking = (event) => {
+      const now = Date.now();
+      if (now - lastToggle < 600) return;
+      lastToggle = now;
+      if (event) {
+        event.preventDefault();
+        event.stopPropagation();
       }
-    });
+      try { console.log('[apex-hideelement] chip toggle -> picking=' + !picking); } catch (e) {}
+      setPicking(!picking);
+    };
+    chip.addEventListener('pointerdown', togglePicking);
+    chip.addEventListener('click', togglePicking);
     (document.body || document.documentElement).appendChild(chip);
     if (!sticky) {
       setTimeout(hideChip, 4000);

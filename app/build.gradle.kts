@@ -73,6 +73,15 @@ android {
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
         }
+        // Stable COMMITTED debug key (see .gitignore note): CI runners are
+        // ephemeral, so the default per-machine debug key changes every
+        // build and update installs fail with signature mismatch.
+        create("debugKey") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -80,8 +89,8 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
-            // Debug builds must NOT use the release key: leave signingConfig
-            // unset so AGP applies the default debug signing key.
+            // Public committed debug key — never the release key.
+            signingConfig = signingConfigs.getByName("debugKey")
         }
         release {
             isMinifyEnabled = false

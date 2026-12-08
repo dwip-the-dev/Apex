@@ -97,7 +97,31 @@
     if (config.isolate) {
       info.username = isolationUsername(topLevelUrlFor(details));
     }
-    return info;
+    // Fail closed: repeat the SOCKS endpoint so proxy failover stays on
+    // SOCKS instead of reaching a direct connection when the daemon is
+    // unreachable (verified on-device). The browser-defined fallback is
+    // also SOCKS (global prefs with failover_direct=false, plus
+    // applyGlobalProxy below).
+    return [info, info, info];
+  }
+
+  function applyGlobalProxy() {
+    if (!browser.proxy || !browser.proxy.settings) return;
+    const settings = browser.proxy.settings;
+    try {
+      if (config && config.enabled) {
+        const pending = settings.set({
+          proxyType: 'socks5',
+          host: config.host || '127.0.0.1',
+          port: config.port || 9050,
+          proxyDNS: true
+        });
+        if (pending && pending.catch) pending.catch(() => {});
+      } else if (settings.clear) {
+        const pending = settings.clear({});
+        if (pending && pending.catch) pending.catch(() => {});
+      }
+    } catch (e) { /* settings API unavailable: onRequest still applies */ }
   }
 
   function applyListener() {
@@ -112,6 +136,7 @@
         if (pending && pending.catch) pending.catch(() => {});
       } catch (e) { /* proxy API present but unusable: global route stands */ }
     }
+    applyGlobalProxy();
   }
 
   try {
