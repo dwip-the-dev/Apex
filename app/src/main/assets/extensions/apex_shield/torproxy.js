@@ -11,9 +11,10 @@
 (function () {
   'use strict';
 
-  if (typeof browser === 'undefined' || !browser.runtime || !browser.proxy) {
+  if (typeof browser === 'undefined' || !browser.runtime) {
     return;
   }
+  const hasProxyApi = !!browser.proxy;
 
   const MULTI_LABEL_SUFFIXES = new Set([
     'co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'org.au',
@@ -106,7 +107,7 @@
   }
 
   function applyGlobalProxy() {
-    if (!browser.proxy || !browser.proxy.settings) return;
+    if (!hasProxyApi || !browser.proxy.settings) return;
     const settings = browser.proxy.settings;
     try {
       if (config && config.enabled) {
@@ -125,6 +126,10 @@
   }
 
   function applyListener() {
+    if (!hasProxyApi) {
+      applyGlobalProxy();
+      return;
+    }
     try {
       browser.proxy.onRequest.removeListener(handleProxyRequest);
     } catch (e) { /* not registered yet */ }
@@ -145,13 +150,17 @@
       if (!message || typeof message !== 'object') return;
       if (message.type === 'apex-hide-element') {
         // Forward to the active tab's hideelement.js content script.
+        console.log('[apex-hideelement] background received request; hasProxyApi=' + hasProxyApi);
         try {
-          const done = (tabs) => (tabs || []).forEach((tab) => {
+          const done = (tabs) => {
+            console.log('[apex-hideelement] active tabs=' + JSON.stringify((tabs || []).map((tab) => tab.id)));
+            (tabs || []).forEach((tab) => {
             try {
               const pending = browser.tabs.sendMessage(tab.id, { type: 'apex-hide-element' });
-              if (pending && pending.catch) pending.catch(() => {});
-            } catch (e) { /* content script not present on this tab */ }
-          });
+              if (pending && pending.catch) pending.catch((error) => console.log('[apex-hideelement] send failed tab=' + tab.id + ' error=' + error));
+            } catch (e) { console.log('[apex-hideelement] send threw tab=' + tab.id + ' error=' + e); }
+            });
+          };
           const queried = browser.tabs.query({ active: true, currentWindow: true });
           if (queried && queried.then) queried.then(done).catch(() => {});
           else if (Array.isArray(queried)) done(queried);

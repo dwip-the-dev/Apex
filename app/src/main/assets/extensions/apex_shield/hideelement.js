@@ -143,12 +143,14 @@
 
   // Activated from the browser 3-dot menu via the Shield background page.
   try {
+    console.log('[apex-hideelement] content listener registered');
     browser.runtime.onMessage.addListener((message) => {
+      console.log('[apex-hideelement] content received ' + JSON.stringify(message));
       if (message && message.type === 'apex-hide-element') {
         setMode('picking');
       }
     });
-  } catch (e) { /* messaging unavailable: picker simply never opens */ }
+  } catch (e) { console.log('[apex-hideelement] listener failed ' + e); }
 
   document.addEventListener('click', (event) => {
     if (mode !== 'picking') return;
