@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        preferSmoothestDisplay()
 
         setContent {
             // Hide the system bars for fullscreen video, restore them on exit.
@@ -67,6 +68,22 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    /**
+     * Asks the window for the panel's highest refresh-rate mode (120 Hz on
+     * capable devices) so Compose animations render at full frame rate.
+     * Devices without a faster mode are unaffected.
+     */
+    private fun preferSmoothestDisplay() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val modes = windowManager.defaultDisplay.supportedModes
+            val best = modes.maxByOrNull { it.refreshRate } ?: return
+            val attrs = window.attributes
+            attrs.preferredDisplayModeId = best.modeId
+            window.attributes = attrs
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

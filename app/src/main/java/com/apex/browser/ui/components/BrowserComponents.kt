@@ -1,5 +1,21 @@
 package com.apex.browser.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -80,6 +99,37 @@ import com.apex.browser.data.HistoryEntry
 import com.apex.browser.ui.theme.ApexSemanticColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Staggered fade/rise entrance. Animates only alpha + translation (draw-phase
+ * transforms), so it stays on the 120 Hz path without layout relabeling.
+ */
+@Composable
+fun EnterAnimation(
+    delayMs: Int = 0,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 420,
+                delayMillis = delayMs,
+                easing = FastOutSlowInEasing
+            )
+        )
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            alpha = progress.value
+            translationY = (1f - progress.value) * 28.dp.toPx()
+        }
+    ) {
+        content()
+    }
+}
 
 @Composable
 fun SiteIcon(
@@ -143,6 +193,16 @@ fun AddressBar(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var addressHasFocus by remember { mutableStateOf(false) }
+    val lockTint by animateColorAsState(
+        targetValue = if (shieldsEnabled) ApexSemanticColors.shieldsUp else ApexSemanticColors.shieldsDown,
+        animationSpec = tween(320),
+        label = "lockTint"
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = if (isLoading) progress.coerceIn(2, 100) / 100f else 0f,
+        animationSpec = tween(260),
+        label = "loadProgress"
+    )
 
     Column(modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         Surface(
@@ -181,11 +241,7 @@ fun AddressBar(
                                 Icon(
                                     Icons.Default.Lock,
                                     if (shieldsEnabled) "Privacy and security" else "Privacy and security. Protection is off",
-                                    tint = if (shieldsEnabled) {
-                                        ApexSemanticColors.shieldsUp
-                                    } else {
-                                        ApexSemanticColors.shieldsDown
-                                    },
+                                    tint = lockTint,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -220,15 +276,36 @@ fun AddressBar(
                         unfocusedIndicatorColor = Color.Transparent
                     )
                 )
-                when {
-                    addressHasFocus && text.isNotEmpty() -> IconButton(onClick = onClear, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Clear, "Clear address", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                    isLoading -> IconButton(onClick = onStop, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Close, "Stop loading", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-                    }
-                    else -> IconButton(onClick = onReload, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Refresh, "Reload page", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                AnimatedContent(
+                    targetState = when {
+                        addressHasFocus && text.isNotEmpty() -> "clear"
+                        isLoading -> "stop"
+                        else -> "reload"
+                    },
+                    transitionSpec = {
+                        (fadeIn(tween(160)) +
+                            scaleIn(
+                                initialScale = 0.65f,
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f)
+                            )) togetherWith
+                            (fadeOut(tween(110)) +
+                                scaleOut(
+                                    targetScale = 0.65f,
+                                    animationSpec = tween(110)
+                                ))
+                    },
+                    label = "addressAction"
+                ) { action ->
+                    when (action) {
+                        "clear" -> IconButton(onClick = onClear, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.Clear, "Clear address", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                        "stop" -> IconButton(onClick = onStop, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.Close, "Stop loading", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                        }
+                        else -> IconButton(onClick = onReload, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.Refresh, "Reload page", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
                 Surface(
@@ -237,13 +314,26 @@ fun AddressBar(
                     modifier = Modifier.clickable(onClick = onTabs).defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            tabCount.toString(),
-                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        AnimatedContent(
+                            targetState = tabCount,
+                            transitionSpec = {
+                                (fadeIn(tween(140)) +
+                                    scaleIn(
+                                        initialScale = 0.55f,
+                                        animationSpec = spring(dampingRatio = 0.5f, stiffness = 560f)
+                                    )) togetherWith
+                                    (fadeOut(tween(100)) + scaleOut(targetScale = 0.55f))
+                            },
+                            label = "tabCount"
+                        ) { count ->
+                            Text(
+                                count.toString(),
+                                Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onMenu, modifier = Modifier.size(48.dp)) {
@@ -263,7 +353,7 @@ fun AddressBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(2, 100) / 100f)
+                        .fillMaxWidth(animatedProgress.coerceIn(0.02f, 1f))
                         .height(3.dp)
                         .background(
                             Brush.horizontalGradient(
@@ -293,6 +383,11 @@ private fun BlockedBarChart(
     }
     val maxValue = (totals.maxOrNull() ?: 0).coerceAtLeast(1)
     val hasData = totals.any { it > 0 }
+    val grow = remember { Animatable(0f) }
+    LaunchedEffect(totalSeries, adSeries) {
+        grow.snapTo(0f)
+        grow.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+    }
 
     Column {
         Canvas(
@@ -307,11 +402,12 @@ private fun BlockedBarChart(
                 topLeft = Offset(0f, size.height - 1.dp.toPx()),
                 size = Size(size.width, 1.dp.toPx())
             )
+            val growth = grow.value
             totals.forEachIndexed { index, total ->
                 if (total <= 0) return@forEachIndexed
                 val x = index * slot + (slot - barWidth) / 2f
-                val trackerHeight = size.height * ((total - ads[index]).toFloat() / maxValue.toFloat())
-                val adHeight = size.height * (ads[index].toFloat() / maxValue.toFloat())
+                val trackerHeight = size.height * growth * ((total - ads[index]).toFloat() / maxValue.toFloat())
+                val adHeight = size.height * growth * (ads[index].toFloat() / maxValue.toFloat())
                 var bottom = size.height
                 if (trackerHeight > 0f) {
                     val top = bottom - trackerHeight
@@ -417,21 +513,46 @@ fun NewTabPage(
         R.drawable.wallpaper_stars
     )[wallpaperVariant.mod(3)]
 
+    val driftTransition = rememberInfiniteTransition(label = "wallpaperDrift")
+    val drift by driftTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(24000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "drift"
+    )
+
     Box(modifier = modifier.fillMaxSize().background(pageBackground)) {
-        if (wallpaperBitmap != null) {
-            Image(
-                bitmap = wallpaperBitmap,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            Image(
-                painter = painterResource(wallpaperRes),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
+        AnimatedContent(
+            targetState = wallpaperVariant to (wallpaperBitmap != null),
+            transitionSpec = { fadeIn(tween(550)) togetherWith fadeOut(tween(400)) },
+            label = "wallpaper",
+            modifier = Modifier.fillMaxSize()
+        ) { target ->
+            val kenBurns = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val scale = 1.04f + 0.05f * drift
+                    scaleX = scale
+                    scaleY = scale
+                }
+            if (wallpaperBitmap != null) {
+                Image(
+                    bitmap = wallpaperBitmap,
+                    contentDescription = null,
+                    modifier = kenBurns,
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Image(
+                    painter = painterResource(wallpaperRes),
+                    contentDescription = null,
+                    modifier = kenBurns,
+                    contentScale = ContentScale.Crop
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -468,6 +589,7 @@ fun NewTabPage(
             )
         ) {
             item {
+                EnterAnimation(delayMs = 0) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         onClick = onShields,
@@ -507,22 +629,37 @@ fun NewTabPage(
                         modifier = Modifier.clickable(onClick = onTabs).defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                tabCount.toString(),
-                                Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                color = textColor,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            AnimatedContent(
+                                targetState = tabCount,
+                                transitionSpec = {
+                                    (fadeIn(tween(140)) +
+                                        scaleIn(
+                                            initialScale = 0.55f,
+                                            animationSpec = spring(dampingRatio = 0.5f, stiffness = 560f)
+                                        )) togetherWith
+                                        (fadeOut(tween(100)) + scaleOut(targetScale = 0.55f))
+                                },
+                                label = "homeTabCount"
+                            ) { count ->
+                                Text(
+                                    count.toString(),
+                                    Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    color = textColor,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onMenu, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.MoreVert, "Menu", tint = textColor, modifier = Modifier.size(22.dp))
                     }
                 }
+                }
             }
 
             item {
+                EnterAnimation(delayMs = 70) {
                 TextField(
                     value = query,
                     onValueChange = { query = it },
@@ -548,17 +685,21 @@ fun NewTabPage(
                     )
                 )
                 Spacer(Modifier.height(24.dp))
+                }
             }
 
             item {
+                EnterAnimation(delayMs = 140) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Saved places", style = MaterialTheme.typography.titleMedium, color = textColor, modifier = Modifier.weight(1f))
                     TextButton(onClick = onAddShortcut) { Text("Add", color = accentOnPhoto) }
+                }
                 }
             }
 
             if (destinations.isEmpty()) {
                 item {
+                    EnterAnimation(delayMs = 210) {
                     Surface(
                         onClick = onAddShortcut,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -571,9 +712,14 @@ fun NewTabPage(
                             Text("Bookmarks you save will appear here", color = secondaryText, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
+                    }
                 }
             } else {
-                items(destinations.chunked(2)) { rowBookmarks ->
+                itemsIndexed(destinations.chunked(2)) { rowIndex, rowBookmarks ->
+                    EnterAnimation(
+                        delayMs = 210 + rowIndex * 70,
+                        modifier = Modifier.animateItem()
+                    ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         rowBookmarks.forEach { bookmark ->
                             Surface(
@@ -599,10 +745,12 @@ fun NewTabPage(
                         }
                         if (rowBookmarks.size == 1) Spacer(Modifier.weight(1f))
                     }
+                    }
                 }
             }
 
             item {
+                EnterAnimation(delayMs = 300) {
                 Surface(
                     onClick = onShields,
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp),
@@ -641,16 +789,23 @@ fun NewTabPage(
                         )
                     }
                 }
+                }
             }
 
             if (recentHistory.isNotEmpty()) {
                 item {
+                    EnterAnimation(delayMs = 380) {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Recent", style = MaterialTheme.typography.titleMedium, color = textColor, modifier = Modifier.weight(1f))
                         TextButton(onClick = onHistory) { Text("See all", color = accentOnPhoto) }
                     }
+                    }
                 }
-                items(recentHistory) { entry ->
+                itemsIndexed(recentHistory) { entryIndex, entry ->
+                    EnterAnimation(
+                        delayMs = 450 + entryIndex * 60,
+                        modifier = Modifier.animateItem()
+                    ) {
                     Row(
                         Modifier.fillMaxWidth().clickable { onOpenHistory(entry.url) }.padding(horizontal = 20.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -666,6 +821,7 @@ fun NewTabPage(
                             Text(entry.title.ifBlank { entry.url }, color = textColor, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(android.net.Uri.parse(entry.url).host.orEmpty(), color = secondaryText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
                     }
                 }
             }

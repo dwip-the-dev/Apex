@@ -1,9 +1,15 @@
 package com.apex.browser.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -314,20 +320,31 @@ private fun BrowserContent(
 
         // Status messages
         val message = viewModel.toastMessage
-        if (message != null) {
-            LaunchedEffect(message) {
-                delay(3200)
-                viewModel.clearToast()
-            }
-            Snackbar(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 96.dp),
-                shape = RoundedCornerShape(18.dp),
-                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-            ) {
-                Text(message)
+        AnimatedVisibility(
+            visible = message != null,
+            enter = slideInVertically(
+                initialOffsetY = { it / 2 },
+                animationSpec = androidx.compose.animation.core.tween(260)
+            ) + fadeIn(androidx.compose.animation.core.tween(200)),
+            exit = slideOutVertically(
+                targetOffsetY = { it / 2 },
+                animationSpec = androidx.compose.animation.core.tween(200)
+            ) + fadeOut(androidx.compose.animation.core.tween(160)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            if (message != null) {
+                LaunchedEffect(message) {
+                    delay(3200)
+                    viewModel.clearToast()
+                }
+                Snackbar(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 96.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                ) {
+                    Text(message)
+                }
             }
         }
 
@@ -347,7 +364,21 @@ private fun BrowserContent(
             TabsSheet(viewModel = viewModel, onDismiss = { showTabs = false })
         }
 
-        panel?.let { current ->
+        AnimatedContent(
+            targetState = panel,
+            transitionSpec = {
+                (slideInHorizontally(
+                    initialOffsetX = { it / 3 },
+                    animationSpec = androidx.compose.animation.core.tween(260)
+                ) + fadeIn(androidx.compose.animation.core.tween(220))) togetherWith
+                    (slideOutHorizontally(
+                        targetOffsetX = { -it / 3 },
+                        animationSpec = androidx.compose.animation.core.tween(220)
+                    ) + fadeOut(androidx.compose.animation.core.tween(180)))
+            },
+            label = "panel"
+        ) { current ->
+            if (current != null) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 when (current) {
                     BrowserPanel.TABS, BrowserPanel.MENU -> Unit
@@ -390,6 +421,7 @@ private fun BrowserContent(
                         onOpenPermissions = { panel = BrowserPanel.SITE_PERMISSIONS }
                     )
                 }
+            }
             }
         }
 
