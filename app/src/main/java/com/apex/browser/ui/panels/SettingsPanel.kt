@@ -72,7 +72,7 @@ fun SettingsPanel(
                 Text("Theme", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf("System" to 0, "Light" to 1, "Dark" to 2).forEach { (label, value) ->
+                    listOf("System" to 0, "Light" to 1, "Dark" to 2, "OLED" to 3).forEach { (label, value) ->
                         val selected = settings.themeMode == value
                         Surface(
                             onClick = { viewModel.setThemeMode(value) },
@@ -168,6 +168,13 @@ fun SettingsPanel(
                 }
                 SettingToggleRow("HTTPS-only mode", "Upgrade pages to HTTPS", settings.httpsOnly) {
                     viewModel.setHttpsOnly(it)
+                }
+                SettingToggleRow(
+                    "Encrypted DNS (DoH)",
+                    "Cloudflare secure DNS; applies after restarting Apex",
+                    settings.dohEnabled
+                ) {
+                    viewModel.setDohEnabled(it)
                 }
             }
 

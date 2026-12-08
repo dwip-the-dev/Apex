@@ -40,6 +40,7 @@ class PreferencesRepository(context: Context) {
         const val BLOCK_FINGERPRINTING = "block_fingerprinting"
         const val HTTPS_ONLY = "https_only"
         const val WEB_FONTS_ENABLED = "web_fonts_enabled"
+        const val DOH_ENABLED = "doh_enabled"
 
         const val BOOKMARKS = "bookmarks_json"
         const val HISTORY = "history_json"
@@ -154,6 +155,7 @@ class PreferencesRepository(context: Context) {
         updateSettings { it.copy(blockFingerprinting = value) }
 
     suspend fun setHttpsOnly(value: Boolean) = updateSettings { it.copy(httpsOnly = value) }
+    suspend fun setDohEnabled(value: Boolean) = updateSettings { it.copy(dohEnabled = value) }
     suspend fun setWebFontsEnabled(value: Boolean) = updateSettings { it.copy(webFontsEnabled = value) }
 
     // ---- Bookmarks ----
@@ -261,7 +263,8 @@ class PreferencesRepository(context: Context) {
             blockCookies = prefs.getBoolean(Keys.BLOCK_COOKIES, true),
             blockFingerprinting = prefs.getBoolean(Keys.BLOCK_FINGERPRINTING, true),
             httpsOnly = prefs.getBoolean(Keys.HTTPS_ONLY, false),
-            webFontsEnabled = prefs.getBoolean(Keys.WEB_FONTS_ENABLED, true)
+            webFontsEnabled = prefs.getBoolean(Keys.WEB_FONTS_ENABLED, true),
+            dohEnabled = prefs.getBoolean(Keys.DOH_ENABLED, false)
         )
     }
 
@@ -279,6 +282,7 @@ class PreferencesRepository(context: Context) {
             .putBoolean(Keys.BLOCK_FINGERPRINTING, updated.blockFingerprinting)
             .putBoolean(Keys.HTTPS_ONLY, updated.httpsOnly)
             .putBoolean(Keys.WEB_FONTS_ENABLED, updated.webFontsEnabled)
+            .putBoolean(Keys.DOH_ENABLED, updated.dohEnabled)
             .apply()
     }
 

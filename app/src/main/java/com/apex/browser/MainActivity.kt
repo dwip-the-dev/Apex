@@ -70,6 +70,15 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Under memory pressure, sleep background tabs instead of risking
+        // Android killing the whole browser process.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            viewModel.discardBackgroundTabs()
+        }
+    }
+
     /**
      * Asks the window for the panel's highest refresh-rate mode (120 Hz on
      * capable devices) so Compose animations render at full frame rate.

@@ -55,6 +55,14 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
+                if (viewModel.closedTabs.isNotEmpty()) {
+                    TextButton(onClick = {
+                        viewModel.reopenClosedTab()
+                        onDismiss()
+                    }) {
+                        Text("Reopen closed")
+                    }
+                }
                 TextButton(onClick = {
                     viewModel.closeAllTabs()
                     onDismiss()
@@ -104,6 +112,7 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                         url = tab.url,
                         isActive = tab == viewModel.activeTab,
                         isPrivate = tab.isPrivate,
+                        isDiscarded = tab.discarded,
                         onSelect = {
                             viewModel.selectTab(tab)
                             onDismiss()

@@ -431,6 +431,10 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             append("  network.http.referer.XOriginTrimmingPolicy: 2\n")
             append("  dom.security.https_first: ${BrowserFeatureFlags.HTTPS_FIRST}\n")
             append("  security.pki.crlite_mode: 2\n")
+            // DNS over HTTPS (Cloudflare) when enabled; system DNS otherwise.
+            append("  network.trr.mode: ${if (s.dohEnabled) 2 else 0}\n")
+            append("  network.trr.uri: https://cloudflare-dns.com/dns-query\n")
+            append("  network.trr.bootstrapAddress: 1.1.1.1\n")
             // Bundled unsigned Apex Shield extension
             append("  xpinstall.signatures.required: false\n")
         }

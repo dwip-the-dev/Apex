@@ -44,6 +44,31 @@ private val DarkColors = darkColorScheme(
     onError = Color.White
 )
 
+private val OledColors = darkColorScheme(
+    primary = ApexMint,
+    onPrimary = Color(0xFF10251C),
+    primaryContainer = Color(0xFF173D30),
+    onPrimaryContainer = Color(0xFFC8F1DB),
+    secondary = Color(0xFFB8C9C0),
+    onSecondary = Color(0xFF202822),
+    background = Color.Black,
+    onBackground = Color(0xFFF3F4F6),
+    surface = Color.Black,
+    onSurface = Color(0xFFF3F4F6),
+    surfaceVariant = Color(0xFF14181F),
+    onSurfaceVariant = Color(0xFFB6BBC4),
+    outline = Color(0xFF2A2F38),
+    outlineVariant = Color(0xFF1E232B),
+    surfaceContainer = Color(0xFF0A0C10),
+    surfaceContainerLow = Color(0xFF05070A),
+    surfaceContainerHigh = Color(0xFF101319),
+    surfaceContainerHighest = Color(0xFF161B23),
+    inverseSurface = Color(0xFFE8E8F0),
+    inverseOnSurface = Color(0xFF1A1A20),
+    error = ApexError,
+    onError = Color.White
+)
+
 private val LightColors = lightColorScheme(
     primary = ApexMintDark,
     onPrimary = Color.White,
@@ -68,10 +93,15 @@ private val LightColors = lightColorScheme(
 @Composable
 fun ApexTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    oled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = when {
+            oled -> OledColors
+            darkTheme -> DarkColors
+            else -> LightColors
+        },
         content = content
     )
 }

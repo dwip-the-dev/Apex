@@ -1049,6 +1049,7 @@ fun TabCard(
     url: String,
     isActive: Boolean,
     isPrivate: Boolean,
+    isDiscarded: Boolean = false,
     onSelect: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1097,7 +1098,7 @@ fun TabCard(
             }
             Spacer(Modifier.height(5.dp))
             Text(
-                url.ifBlank { "New tab page" },
+                if (isDiscarded) "Sleeping · tap to wake" else url.ifBlank { "New tab page" },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,

@@ -69,7 +69,19 @@ class BrowserTab(
 
     /** False until the session has loaded a page (used for lazy tab restore). */
     var loadedOnce: Boolean = false
+    /** True when the session was discarded to free memory (sleeping tab). */
+    var discarded by mutableStateOf(false)
+    var lastUsedAt: Long = System.currentTimeMillis()
+    var crashCount: Int = 0
+    var lastCrashAt: Long = 0L
 }
+
+/** A recently closed tab that can be reopened. */
+data class ClosedTab(
+    val url: String,
+    val title: String,
+    val isPrivate: Boolean
+)
 
 /** Long-pressed page element (link/image) for the context menu. */
 data class ContextLink(
@@ -96,6 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (engine == null) "GeckoView could not start on this device." else null
 
     val tabs = mutableStateListOf<BrowserTab>()
+    val closedTabs = mutableStateListOf<ClosedTab>()
     var activeTab by mutableStateOf<BrowserTab?>(null)
         private set
 
@@ -177,9 +190,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 newTab()
             } else {
                 saved.forEachIndexed { index, savedTab ->
-                    newTab(select = index == activeIndex, loadHome = false)
+                    // Background restored tabs stay unopened (near-zero cost)
+                    // until first selected, like Ark/Vanadium tab restore.
+                    newTab(
+                        select = index == activeIndex,
+                        loadHome = false,
+                        deferOpen = index != activeIndex
+                    )
                     val created = tabs.lastOrNull() ?: return@forEachIndexed
                     created.url = savedTab.url
+                    created.title = savedTab.url.substringAfter("://").substringBefore('/').ifBlank { "New Tab" }
                     if (index == activeIndex && savedTab.url.isNotBlank()) {
                         loadUrl(created, savedTab.url)
                     }
@@ -197,6 +217,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             kotlinx.coroutines.delay(500)
             engine?.setShieldEnabled(settings.value.shieldsEnabled && settings.value.blockTrackers)
+        }
+
+        // Sleeping tabs: discard background sessions idle for 30 minutes so
+        // dozens of open tabs cannot exhaust memory and get the app killed.
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(60_000L)
+                val cutoff = System.currentTimeMillis() - IDLE_DISCARD_MS
+                tabs.filter { tab ->
+                    tab !== activeTab &&
+                        !tab.isPrivate &&
+                        !tab.discarded &&
+                        !tab.isLoading &&
+                        tab.lastUsedAt < cutoff
+                }.forEach { discardTab(it) }
+            }
         }
     }
 
@@ -238,7 +274,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         url: String? = null,
         select: Boolean = true,
         loadHome: Boolean = true,
-        awaitGeckoOpen: Boolean = false
+        awaitGeckoOpen: Boolean = false,
+        deferOpen: Boolean = false
     ) {
         val eng = engine ?: return
         val id = ++nextTabId
@@ -284,6 +321,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.isPullRefreshing = false
                     it.pullRefreshProgress = 0f
                     it.progress = 100
+                    it.lastUsedAt = System.currentTimeMillis()
+                    if (success) it.crashCount = 0
                     if (success && !it.isPrivate) {
                         viewModelScope.launch { prefs.addHistory(it.title, it.url) }
                     }
@@ -370,8 +409,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onCrash() {
-                toast("This tab crashed. Reload to continue.")
-                tab?.let { reload(it) }
+                val crashed = tab ?: return
+                val now = System.currentTimeMillis()
+                if (now - crashed.lastCrashAt > CRASH_WINDOW_MS) crashed.crashCount = 0
+                crashed.lastCrashAt = now
+                crashed.crashCount++
+                crashed.isLoading = false
+                crashed.isPullRefreshing = false
+                if (crashed.crashCount <= MAX_AUTO_CRASH_RELOADS) {
+                    toast("This tab crashed. Reloading…")
+                    reload(crashed)
+                } else {
+                    // Stop the crash/reload loop; a manual reload resets it.
+                    toast("This page keeps crashing. Tap reload to try again.")
+                }
             }
 
             override fun onNewSession(uri: String): GeckoSession? {
@@ -425,10 +476,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         },
-            openSession = !awaitGeckoOpen
+            openSession = !awaitGeckoOpen && !deferOpen
         )
 
         val created = BrowserTab(id, isPrivate, session, awaitGeckoOpen)
+        created.discarded = deferOpen
+        created.lastUsedAt = System.currentTimeMillis()
         tab = created
         tabs.add(created)
         if (select) activeTab = created
@@ -464,10 +517,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mediaPermissionPromptUri = null
         runCatching { activeTab?.session?.setActive(false) }
         activeTab = tab
+        tab.lastUsedAt = System.currentTimeMillis()
         runCatching { tab.session.setActive(true) }
-        // Restored background tabs only load when they are first selected.
-        if (!tab.loadedOnce && tab.url.isNotBlank()) loadUrl(tab, tab.url)
+        // Restored/discarded tabs only (re)load when first selected.
+        if ((tab.discarded || !tab.loadedOnce) && tab.url.isNotBlank()) {
+            tab.discarded = false
+            loadUrl(tab, tab.url)
+        } else {
+            tab.discarded = false
+        }
         persistTabs()
+    }
+
+    /** Frees a background tab's session while keeping its place and URL. */
+    fun discardTab(tab: BrowserTab) {
+        if (tab === activeTab || tab.isPrivate || tab.discarded || tab.isLoading) return
+        runCatching { tab.session.setActive(false) }
+        runCatching { tab.session.close() }
+        tab.loadedOnce = false
+        tab.discarded = true
+        persistTabs()
+    }
+
+    /** Discards every background tab session (memory-pressure relief). */
+    fun discardBackgroundTabs() {
+        tabs.filter { it !== activeTab && !it.isPrivate && !it.discarded }
+            .forEach { discardTab(it) }
+    }
+
+    fun reopenClosedTab() {
+        val closed = closedTabs.removeLastOrNull() ?: return
+        newTab(isPrivate = closed.isPrivate, url = closed.url.takeIf { it.isNotBlank() })
+        val created = tabs.lastOrNull() ?: return
+        if (closed.title.isNotBlank()) created.title = closed.title
+    }
+
+    fun duplicateTab(tab: BrowserTab) {
+        newTab(isPrivate = tab.isPrivate, url = tab.url.takeIf { it.isNotBlank() })
     }
 
     fun closeActiveTabOrGoBack(): Boolean {
@@ -484,15 +570,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeTab(tab: BrowserTab) {
+        if (tab.url.isNotBlank()) {
+            closedTabs.add(0, ClosedTab(tab.url, tab.title, tab.isPrivate))
+            while (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeLast()
+        }
         val view = activeGeckoViewRef?.get()
         if (view != null && view.session === tab.session) {
             runCatching { view.releaseSession() }
         }
+        runCatching { tab.session.setActive(false) }
         runCatching { tab.session.close() }
         tabs.remove(tab)
         if (activeTab == tab) {
-            activeTab = tabs.lastOrNull()
-            if (activeTab == null) newTab()
+            val next = tabs.lastOrNull()
+            activeTab = next
+            if (next == null) {
+                newTab()
+            } else {
+                next.lastUsedAt = System.currentTimeMillis()
+                runCatching { next.session.setActive(true) }
+                if ((next.discarded || !next.loadedOnce) && next.url.isNotBlank()) {
+                    next.discarded = false
+                    loadUrl(next, next.url)
+                } else {
+                    next.discarded = false
+                }
+            }
         }
         persistTabs()
     }
@@ -504,7 +607,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         tabs.removeAll { it !== tab }
         activeTab = tab
+        tab.lastUsedAt = System.currentTimeMillis()
         runCatching { tab.session.setActive(true) }
+        if ((tab.discarded || !tab.loadedOnce) && tab.url.isNotBlank()) {
+            tab.discarded = false
+            loadUrl(tab, tab.url)
+        } else {
+            tab.discarded = false
+        }
         persistTabs()
     }
 
@@ -579,7 +689,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun goBack() = runCatching { activeTab?.session?.goBack() }
     fun goForward() = runCatching { activeTab?.session?.goForward() }
-    fun reload() = runCatching { activeTab?.session?.reload() }
+    fun reload() {
+        activeTab?.crashCount = 0
+        runCatching { activeTab?.session?.reload() }
+    }
 
     private fun reload(tab: BrowserTab) = runCatching { tab.session.reload() }
 
@@ -1105,6 +1218,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Web font setting applies after restarting Apex")
     }
 
+    fun setDohEnabled(value: Boolean) {
+        updatePrivacy { prefs.setDohEnabled(value) }
+        toast("Encrypted DNS applies after restarting Apex")
+    }
+
     fun resetShieldsStatistics() = shields.reset()
 
     // ---- Extensions ----
@@ -1170,5 +1288,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "MainViewModel"
+        private const val IDLE_DISCARD_MS = 30 * 60 * 1000L
+        private const val CRASH_WINDOW_MS = 60_000L
+        private const val MAX_AUTO_CRASH_RELOADS = 2
+        private const val MAX_CLOSED_TABS = 10
     }
 }

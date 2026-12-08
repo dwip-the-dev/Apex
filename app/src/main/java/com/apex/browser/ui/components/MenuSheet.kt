@@ -103,6 +103,10 @@ fun MenuSheet(
             viewModel.showFindBar()
             onDismiss()
         },
+        RowAction("Duplicate tab", Icons.Default.Add) {
+            viewModel.activeTab?.let { viewModel.duplicateTab(it) }
+            onDismiss()
+        },
         RowAction("Add bookmark", Icons.Default.Star) {
             onOpenPanel(BrowserPanel.BOOKMARKS)
         },

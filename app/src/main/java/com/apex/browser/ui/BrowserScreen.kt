@@ -66,7 +66,9 @@ import com.apex.browser.ui.panels.SettingsPanel
 import com.apex.browser.ui.panels.ShieldsPanel
 import com.apex.browser.ui.panels.SitePermissionsPanel
 import com.apex.browser.ui.theme.ApexTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.GeckoView
 
 @Composable
@@ -74,11 +76,11 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
     val darkTheme = when (settings.themeMode) {
         1 -> false
-        2 -> true
+        2, 3 -> true
         else -> isSystemInDarkTheme()
     }
 
-    ApexTheme(darkTheme = darkTheme) {
+    ApexTheme(darkTheme = darkTheme, oled = settings.themeMode == 3) {
         Surface(modifier = Modifier.fillMaxSize()) {
             BrowserContent(viewModel = viewModel, onExit = onExit)
         }
@@ -93,6 +95,7 @@ private fun BrowserContent(
     val bookmarks by viewModel.bookmarks.collectAsState()
     val history by viewModel.history.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val searchEngines by viewModel.searchEngines.collectAsState()
     val focusManager = LocalFocusManager.current
     val active = viewModel.activeTab
     val showPage = active != null && active.url.isNotBlank()
@@ -118,6 +121,28 @@ private fun BrowserContent(
             panel = BrowserPanel.DOWNLOADS
             viewModel.consumeDownloadsPanelRequest()
         }
+    }
+
+    // Warm the search-engine connection as soon as the field is focused.
+    LaunchedEffect(addressFocused, active?.isPrivate, settings.defaultSearchEngineId, searchEngines) {
+        if (addressFocused && active?.isPrivate != true) {
+            val template = searchEngines
+                .firstOrNull { it.id == settings.defaultSearchEngineId }?.searchUrl
+            val host = template?.let {
+                runCatching { android.net.Uri.parse(it).host }.getOrNull()
+            }
+            if (!host.isNullOrBlank()) {
+                withContext(Dispatchers.IO) { preconnectToHost(host) }
+            }
+        }
+    }
+
+    // Warm a typed destination's DNS/TLS while the user is still typing.
+    LaunchedEffect(addressText, addressFocused, active?.isPrivate) {
+        if (!addressFocused || active?.isPrivate == true) return@LaunchedEffect
+        delay(450)
+        val host = typedHost(addressText) ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) { preconnectToHost(host) }
     }
 
     val suggestions = remember(
@@ -540,6 +565,30 @@ private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
         }
         false
     }
+}
+
+/** Opens DNS + TLS to [host] ahead of navigation. Best-effort only. */
+private fun preconnectToHost(host: String) {
+    var connection: java.net.HttpURLConnection? = null
+    try {
+        connection = java.net.URL("https://$host/").openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = 3000
+        connection.readTimeout = 3000
+        connection.instanceFollowRedirects = false
+        connection.connect()
+    } catch (_: Exception) {
+        // Preconnect is an optimization; failures are expected offline.
+    } finally {
+        runCatching { connection?.disconnect() }
+    }
+}
+
+private fun typedHost(text: String): String? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty() || trimmed.contains(' ')) return null
+    val candidate = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    val host = runCatching { android.net.Uri.parse(candidate).host }.getOrNull() ?: return null
+    return host.takeIf { it.contains('.') || it.equals("localhost", ignoreCase = true) }
 }
 
 private fun GeckoView.bindSession(tab: BrowserTab) {

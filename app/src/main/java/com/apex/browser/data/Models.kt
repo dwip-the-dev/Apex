@@ -56,7 +56,8 @@ data class AppSettings(
     val blockCookies: Boolean = true,
     val blockFingerprinting: Boolean = true,
     val httpsOnly: Boolean = false,
-    val webFontsEnabled: Boolean = true
+    val webFontsEnabled: Boolean = true,
+    val dohEnabled: Boolean = false
 )
 
 @Serializable
