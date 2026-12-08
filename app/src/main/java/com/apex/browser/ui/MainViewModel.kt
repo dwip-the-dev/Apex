@@ -173,7 +173,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 socksPort = engine?.torSocksPortApplied ?: TorConfig.DEFAULT_PORT
             )
         },
-        toast = { message -> toast(message) }
+        toast = { message -> toast(message) },
+        pushTorConfig = { engine?.sendTorConfig(prefs.currentSettings()) }
     )
     val bookmarks = prefs.bookmarks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val history = prefs.history.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -286,6 +287,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settings.collect {
                 engine?.setShieldEnabled(it.shieldsEnabled && it.blockTrackers)
             }
+        }
+
+        // Tor: sync config to the Shield extension proxy (per-site
+        // isolation) and ask Orbot to start when this process runs on Tor.
+        engine?.let { eng ->
+            eng.sendTorConfig(prefs.currentSettings())
+            if (eng.torApplied) tor.autoStartOrbot(app)
         }
         viewModelScope.launch {
             kotlinx.coroutines.delay(500)

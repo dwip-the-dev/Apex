@@ -46,6 +46,9 @@
   const HOST_RULES = wrapRules(APEX_HOST_RULES, true);
   const TOKEN_RULES = wrapRules(APEX_TOKEN_RULES, false);
   const tabMainUrls = new Map();
+  // Shared with torproxy.js (per-site Tor circuit isolation) — same
+  // background page, separate script file.
+  try { window.__apexTabMainUrls = tabMainUrls; } catch (e) { /* no window */ }
 
   const REDIRECT_FILES = {
     'noop.js': 'noop.js',

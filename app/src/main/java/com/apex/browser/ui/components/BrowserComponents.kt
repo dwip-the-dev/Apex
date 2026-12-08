@@ -561,6 +561,7 @@ fun NewTabPage(
     favicons: FaviconStore?,
     openTabs: List<com.apex.browser.ui.BrowserTab>,
     searchSuggestionsEnabled: Boolean,
+    torActive: Boolean = false,
     onSearch: (String) -> Unit,
     onOpenBookmark: (String) -> Unit,
     onOpenHistory: (String) -> Unit,
@@ -904,6 +905,13 @@ fun NewTabPage(
                                     color = secondaryText,
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                                if (torActive) {
+                                    Text(
+                                        "Tor routing active",
+                                        color = accentOnPhoto,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
                             }
                             Text("$blockedCount blocked", color = secondaryText, style = MaterialTheme.typography.bodySmall)
                         }

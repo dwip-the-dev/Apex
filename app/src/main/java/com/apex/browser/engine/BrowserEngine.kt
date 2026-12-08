@@ -16,6 +16,7 @@ import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.TranslationsController
 import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebResponse
+import org.json.JSONObject
 import java.io.File
 
 /** Callbacks from a [GeckoSession]. All methods have safe defaults. */
@@ -85,7 +86,15 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
     private var shieldExtension: WebExtension? = null
 
+    /** Native-messaging port to the Shield extension's torproxy.js. */
+    @Volatile
+    private var torPort: WebExtension.Port? = null
+
+    @Volatile
+    private var lastTorSettings: AppSettings? = null
+
     init {
+        lastTorSettings = initial
         val appContext = context.applicationContext
         val configFile = File(appContext.filesDir, "geckoview-config.yaml")
         runCatching { configFile.writeText(buildConfigYaml(initial)) }
@@ -182,6 +191,26 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                     shieldExtension = ext
                     if (ext != null) {
                         runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
+                        // Bridge to torproxy.js so Tor config (endpoint +
+                        // per-site isolation) reaches the extension proxy.
+                        runCatching {
+                            ext.setMessageDelegate(
+                                object : WebExtension.MessageDelegate {
+                                    override fun onConnect(port: WebExtension.Port) {
+                                        torPort = port
+                                        port.setDelegate(
+                                            object : WebExtension.PortDelegate {
+                                                override fun onDisconnect(p: WebExtension.Port) {
+                                                    if (torPort === p) torPort = null
+                                                }
+                                            }
+                                        )
+                                        lastTorSettings?.let { sendTorConfig(it) }
+                                    }
+                                },
+                                TOR_PORT_NAME
+                            )
+                        }
                         runtime.webExtensionController.enable(
                             ext,
                             WebExtensionController.EnableSource.APP
@@ -192,6 +221,25 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                 { error -> Log.e(TAG, "Apex Shield installation failed", error) }
             )
         }.onFailure { Log.e(TAG, "Apex Shield installation error", it) }
+    }
+
+    /**
+     * Sends the current Tor configuration to torproxy.js in the Shield
+     * extension over the native-messaging port. Best-effort: when the
+     * port is not connected yet, the config is replayed on connect.
+     */
+    fun sendTorConfig(settings: AppSettings) {
+        lastTorSettings = settings
+        val port = torPort ?: return
+        runCatching {
+            port.postMessage(
+                JSONObject()
+                    .put("enabled", settings.torEnabled)
+                    .put("host", settings.torSocksHost)
+                    .put("port", settings.torSocksPort)
+                    .put("isolate", settings.torIsolatePerSite)
+            )
+        }.onFailure { Log.w(TAG, "Unable to send Tor config to extension", it) }
     }
 
     fun setShieldEnabled(enabled: Boolean) {
@@ -484,6 +532,7 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         private const val TAG = "BrowserEngine"
         private const val SHIELD_ASSET_URI = "resource://android/assets/extensions/apex_shield/"
         private const val SHIELD_ID = "shield@apex.browser"
+        private const val TOR_PORT_NAME = "apex-tor"
 
         /**
          * Gecko preferences applied at runtime creation: rendering/performance

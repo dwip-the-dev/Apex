@@ -244,6 +244,7 @@ private fun BrowserContent(
                     favicons = viewModel.favicons,
                     openTabs = viewModel.tabs.filter { !it.isPrivate },
                     searchSuggestionsEnabled = settings.searchSuggestions && active?.isPrivate != true,
+                    torActive = settings.torEnabled && viewModel.tor.routingApplied(),
                     onSearch = { viewModel.loadAddress(it) },
                     onOpenBookmark = { viewModel.loadAddress(it) },
                     onOpenHistory = { viewModel.loadAddress(it) },

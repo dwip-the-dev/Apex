@@ -88,6 +88,34 @@ Configure bridges in Orbot first, get Tor "Connected" there, then use
 Apex's Test button to confirm end-to-end (it re-runs automatically
 when you open the Tor settings card while routing is live).
 
+## Per-site circuit isolation (experimental)
+
+Tor Browser builds a separate circuit for each site so sites can't be
+linked by sharing a Tor exit. Apex does this with **per-site SOCKS
+identities**: every site (registrable domain) gets a stable username
+(`apex-<hash>`) sent in the SOCKS5 handshake. A Tor daemon with
+`IsolateSOCKSAuth` then keeps circuits separate per identity.
+
+How it is wired:
+
+1. `BrowserEngine` opens a native-messaging port (`apex-tor`) to the
+   Shield extension and pushes `{enabled, host, port, isolate}`.
+2. `torproxy.js` (Shield extension background) registers
+   `browser.proxy.onRequest` and returns the SOCKS endpoint with
+   `proxyDNS: true` plus the per-site `username` when isolation is on,
+   derived from the tab's top-level URL.
+3. Toggle: Settings → Network engine → **Per-site circuit isolation**
+   (applies immediately; no restart).
+
+Honest limits: this needs the extension `proxy` API, which some
+GeckoView builds don't expose to extensions — when it's missing,
+`torproxy.js` does nothing and traffic uses the global SOCKS route
+(still Tor, just not isolated per site). Full isolation also needs
+`IsolateSOCKSAuth` on the Tor side: recent Orbot builds isolate by
+SOCKS auth; for your own daemon the generated torrc snippet adds it
+to the `SocksPort` line. Bundling a tor daemon in the APK is deferred
+as a separate project.
+
 ## Implementation progress
 
 | Capability | Status |
@@ -100,13 +128,14 @@ when you open the Tor settings card while routing is live).
 | Circuit rotation (NEWNYM) | ✅ done |
 | Bridges: paste/validate/store in Apex, copy to Orbot, torrc snippet | ✅ done (Orbot/custom daemon applies them) |
 | Status surfaces: address-bar chip, tab badges, `apex://tools` diagnostics | ✅ done |
-| Per-site/per-tab circuit isolation (SOCKS auth per first-party) | ❌ not done — needs Orbot/Gecko auth-proxy support research |
-| Bundled tor daemon inside the APK (no Orbot dependency) | ❌ not done — separate native-build project (tor + transports) |
+| Per-site/per-tab circuit isolation (SOCKS identity per site) | ✅ done (experimental — needs extension proxy API + IsolateSOCKSAuth) |
+| Auto-start Orbot when Apex launches on Tor | ✅ done |
+| Bundled tor daemon inside the APK (no Orbot dependency) | ❌ deferred — separate native-build project (tor + transports) |
 | Onion *service* hosting | n/a — browsers don't host services |
 
-Roughly **80%** of a complete browser Tor integration: everything a
-user touches day-to-day works; the remaining ~20% is per-tab circuit
-isolation and the optional bundled-daemon build.
+Roughly **85–90%** of a complete browser Tor integration: everything
+user-facing is done except the optional bundled-daemon build and
+on-device verification of the experimental isolation path.
 
 ## Code map (`app/src/main/java/com/apex/browser/tor/`)
 
@@ -117,6 +146,7 @@ isolation and the optional bundled-daemon build.
 | `TorSocksClient.kt` | SOCKS5 handshake + CONNECT (remote DNS) + Tor-check exit-IP probe. |
 | `OrbotController.kt` | Orbot detection, launch, START/NEWNYM broadcasts, store page. |
 | `TorController.kt` | UI-facing state + actions (engine toggle, SOCKS save, test, restart). Owned by `MainViewModel.tor`. |
+| `assets/extensions/apex_shield/torproxy.js` | Extension proxy bridge: per-site SOCKS identities for circuit isolation. |
 
 UI: `ui/panels/TorSettingsSection.kt` (Settings card).
 

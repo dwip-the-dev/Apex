@@ -66,7 +66,9 @@ data class AppSettings(
     val torSocksHost: String = "127.0.0.1",
     val torSocksPort: Int = 9050,
     /** User-pasted bridge lines, handed to Orbot/custom tor via clipboard+torrc. */
-    val torBridgeLines: String = ""
+    val torBridgeLines: String = "",
+    /** Separate Tor circuit per site via per-site SOCKS identity (experimental). */
+    val torIsolatePerSite: Boolean = false
 )
 
 @Serializable

@@ -26,7 +26,9 @@ class TorController(
     private val scope: CoroutineScope,
     private val currentSettings: () -> AppSettings,
     private val appliedSnapshot: () -> TorApplied,
-    private val toast: (String) -> Unit
+    private val toast: (String) -> Unit,
+    /** Pushes the latest Tor config to the Shield extension (proxy/isolation). */
+    private val pushTorConfig: () -> Unit = {}
 ) {
     var orbotInstalled by mutableStateOf(false)
         private set
@@ -57,6 +59,7 @@ class TorController(
     fun setEnabled(value: Boolean, context: Context) {
         scope.launch {
             prefs.setTorEnabled(value)
+            pushTorConfig()
             confirmed = false
             exitIp = null
             statusMessage = null
@@ -78,7 +81,10 @@ class TorController(
             toast("Enter a valid SOCKS host and a port between 1 and 65535")
             return
         }
-        scope.launch { prefs.setTorSocks(host, port) }
+        scope.launch {
+            prefs.setTorSocks(host, port)
+            pushTorConfig()
+        }
         confirmed = false
         exitIp = null
         statusMessage = null
@@ -112,6 +118,35 @@ class TorController(
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText("tor bridges", lines))
         toast("Bridge lines copied — paste them in Orbot → Settings → Bridges")
+    }
+
+    /**
+     * Per-site circuit isolation: the Shield extension tags each site's
+     * requests with its own SOCKS identity so Tor builds separate
+     * circuits per site. Applies immediately (no restart) when the
+     * extension proxy API is available; otherwise it is a no-op and
+     * traffic stays on the global SOCKS route.
+     */
+    fun setIsolatePerSite(value: Boolean) {
+        scope.launch {
+            prefs.setTorIsolatePerSite(value)
+            pushTorConfig()
+        }
+        toast(
+            if (value) {
+                "Per-site circuit isolation on (experimental)"
+            } else {
+                "Per-site circuit isolation off"
+            }
+        )
+    }
+
+    /** Silently asks Orbot to start Tor (used when Apex launches on Tor). */
+    fun autoStartOrbot(context: Context) {
+        refreshOrbot(context)
+        if (orbotInstalled) {
+            OrbotController.requestTorStart(context)
+        }
     }
 
     fun startOrbot(context: Context) {

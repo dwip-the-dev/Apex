@@ -1,0 +1,116 @@
+/* Apex Tor proxy bridge: receives the Tor configuration from the app over
+ * a native-messaging port ("apex-tor") and, when the proxy API exists in
+ * this GeckoView, routes requests through the SOCKS endpoint with a
+ * per-site username so Tor builds a separate circuit per site
+ * (IsolateSOCKSAuth semantics, mirroring tor/TorConfig.kt).
+ *
+ * Everything is defensive: if browser.proxy is unavailable in this
+ * engine, this script does nothing and the app's global GeckoView SOCKS
+ * preferences keep routing traffic (without per-site isolation).
+ */
+(function () {
+  'use strict';
+
+  if (typeof browser === 'undefined' || !browser.runtime || !browser.proxy) {
+    return;
+  }
+
+  const MULTI_LABEL_SUFFIXES = new Set([
+    'co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'org.au',
+    'co.jp', 'com.br', 'co.nz', 'com.cn', 'co.kr', 'com.tw',
+    'co.in', 'com.mx', 'com.sg', 'com.hk', 'co.za', 'com.pl', 'com.tr'
+  ]);
+
+  let config = null;
+
+  function hostOf(url) {
+    try {
+      return new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function registrableDomain(url) {
+    const host = hostOf(url);
+    if (!host) return '';
+    if (host.endsWith('.onion')) return host;
+    if (/^[0-9.]+$/.test(host)) return host;
+    const labels = host.split('.').filter(Boolean);
+    if (labels.length <= 2) return host;
+    const lastTwo = labels.slice(-2).join('.');
+    if (MULTI_LABEL_SUFFIXES.has(lastTwo)) {
+      return labels.slice(-3).join('.');
+    }
+    return lastTwo;
+  }
+
+  function isolationUsername(url) {
+    const root = registrableDomain(url) || 'unknown';
+    let hash = 2166136261;
+    for (let i = 0; i < root.length; i++) {
+      hash ^= root.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    // Unsigned base36, matching TorConfig.isolationUsername.
+    return 'apex-' + (hash >>> 0).toString(36);
+  }
+
+  function topLevelUrlFor(details) {
+    try {
+      // background.js exposes its per-tab main-URL map on window.
+      const tabMainUrls = (typeof window !== 'undefined' && window.__apexTabMainUrls) || null;
+      if (details.tabId >= 0 && tabMainUrls) {
+        const main = tabMainUrls.get(details.tabId);
+        if (main) return main;
+      }
+    } catch (e) { /* fall back to the request URL */ }
+    return details.url || '';
+  }
+
+  function handleProxyRequest(details) {
+    if (!config || !config.enabled) {
+      return { type: 'direct' };
+    }
+    const info = {
+      type: 'socks',
+      host: config.host || '127.0.0.1',
+      port: config.port || 9050,
+      proxyDNS: true
+    };
+    if (config.isolate) {
+      info.username = isolationUsername(topLevelUrlFor(details));
+    }
+    return info;
+  }
+
+  function applyListener() {
+    try {
+      browser.proxy.onRequest.removeListener(handleProxyRequest);
+    } catch (e) { /* not registered yet */ }
+    if (config && config.enabled) {
+      try {
+        const pending = browser.proxy.onRequest.addListener(handleProxyRequest, {
+          urls: ['<all_urls>']
+        });
+        if (pending && pending.catch) pending.catch(() => {});
+      } catch (e) { /* proxy API present but unusable: global route stands */ }
+    }
+  }
+
+  try {
+    const port = browser.runtime.connectNative('apex-tor');
+    port.onMessage.addListener((message) => {
+      if (message && typeof message === 'object') {
+        config = message;
+        applyListener();
+      }
+    });
+    port.onDisconnect.addListener(() => {
+      config = null;
+      applyListener();
+    });
+  } catch (e) {
+    /* Native bridge unavailable: nothing to do. */
+  }
+})();

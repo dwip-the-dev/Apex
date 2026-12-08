@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -236,6 +237,29 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                     modifier = Modifier.weight(1f)
                 ) { Text("New Tor circuit") }
             }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Per-site circuit isolation",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        "Separate Tor circuit per site (experimental; applies " +
+                            "immediately, needs IsolateSOCKSAuth on the Tor side)",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = settings.torIsolatePerSite,
+                    onCheckedChange = { tor.setIsolatePerSite(it) }
+                )
+            }
             if (tor.restartPending()) {
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -326,7 +350,8 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         Text(
                             TorConfig.torrcSnippet(
                                 bridgeText,
-                                TorConfig.normalizePort(torPort) ?: TorConfig.DEFAULT_PORT
+                                TorConfig.normalizePort(torPort) ?: TorConfig.DEFAULT_PORT,
+                                settings.torIsolatePerSite
                             ),
                             Modifier.padding(12.dp),
                             fontSize = 11.sp

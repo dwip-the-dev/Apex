@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Apex Shield",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Blocks ads, trackers and annoyances with EasyList + EasyPrivacy network, exception and cosmetic rules.",
   "permissions": [
     "webRequest",
@@ -9,11 +9,12 @@
     "webNavigation",
     "tabs",
     "storage",
+    "proxy",
     "geckoViewAddons",
     "<all_urls>"
   ],
   "background": {
-    "scripts": ["rules.js", "background.js"],
+    "scripts": ["rules.js", "background.js", "torproxy.js"],
     "persistent": true
   },
   "content_scripts": [

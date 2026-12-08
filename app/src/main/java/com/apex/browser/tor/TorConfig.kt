@@ -119,16 +119,62 @@ object TorConfig {
     }
 
     /** Ready-to-paste torrc for a custom Tor daemon using these bridges. */
-    fun torrcSnippet(bridgeLines: String, socksPort: Int): String = buildString {
-        append("SocksPort ").append(socksPort).append("\n")
-        val lines = bridgeLines.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.isNotEmpty()) {
-            append("UseBridges 1\n")
-            lines.forEach { append("Bridge ").append(it).append("\n") }
-        } else {
-            append("# No bridges saved yet: paste bridge lines in Apex\n")
-            append("# Settings > Network engine, or run without bridges.\n")
+    fun torrcSnippet(bridgeLines: String, socksPort: Int, isolatePerSite: Boolean = false): String =
+        buildString {
+            append("SocksPort ").append(socksPort)
+            if (isolatePerSite) append(" IsolateSOCKSAuth")
+            append("\n")
+            val lines = bridgeLines.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isNotEmpty()) {
+                append("UseBridges 1\n")
+                lines.forEach { append("Bridge ").append(it).append("\n") }
+            } else {
+                append("# No bridges saved yet: paste bridge lines in Apex\n")
+                append("# Settings > Network engine, or run without bridges.\n")
+            }
         }
+
+    // ---- Per-site circuit isolation ----
+
+    private val MULTI_LABEL_SUFFIXES = setOf(
+        "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au",
+        "co.jp", "com.br", "co.nz", "com.cn", "co.kr", "com.tw",
+        "co.in", "com.mx", "com.sg", "com.hk", "co.za", "com.pl", "com.tr"
+    )
+
+    /**
+     * Registrable domain (eTLD+1, approximated): the identity a site's
+     * requests are isolated under. Onion hosts keep their full name, IPs
+     * and single labels pass through unchanged.
+     */
+    fun registrableDomain(urlOrHost: String): String {
+        val host = hostOf(urlOrHost)
+        if (host.isEmpty()) return host
+        if (host.endsWith(".onion")) return host
+        if (host.all { it in '0'..'9' || it == '.' }) return host // IPv4 literal
+        val labels = host.split('.').filter { it.isNotEmpty() }
+        if (labels.size <= 2) return host
+        val lastTwo = labels.takeLast(2).joinToString(".")
+        return if (lastTwo in MULTI_LABEL_SUFFIXES && labels.size >= 3) {
+            labels.takeLast(3).joinToString(".")
+        } else {
+            lastTwo
+        }
+    }
+
+    /**
+     * Stable per-site SOCKS username for circuit isolation
+     * (Tor `IsolateSOCKSAuth` separates circuits by auth identity).
+     * The Shield extension's torproxy.js mirrors this algorithm.
+     */
+    fun isolationUsername(urlOrHost: String): String {
+        val root = registrableDomain(urlOrHost).ifBlank { "unknown" }
+        var hash = 2166136261L
+        for (c in root) {
+            hash = hash xor (c.code.toLong() and 0xFF)
+            hash = (hash * 16777619L) and 0xFFFFFFFFL
+        }
+        return "apex-" + hash.toString(36)
     }
 
     private const val MAX_BRIDGE_LINES_CHARS = 20_000

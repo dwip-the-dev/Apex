@@ -113,4 +113,31 @@ class TorConfigTest {
         assertTrue(plain.contains("SocksPort 9150"))
         assertFalse(plain.contains("UseBridges 1"))
     }
+
+    @Test
+    fun registrableDomainGroupsSubdomainsAndMultiLabelSuffixes() {
+        assertEquals("example.com", TorConfig.registrableDomain("https://www.example.com/a"))
+        assertEquals("example.com", TorConfig.registrableDomain("cdn.images.example.com"))
+        assertEquals("example.co.uk", TorConfig.registrableDomain("https://shop.example.co.uk/"))
+        assertEquals("example.com", TorConfig.registrableDomain("example.com"))
+        assertEquals("localhost", TorConfig.registrableDomain("localhost:8080"))
+        assertEquals("127.0.0.1", TorConfig.registrableDomain("http://127.0.0.1:9050"))
+        assertEquals(
+            "xyz.abc.onion",
+            TorConfig.registrableDomain("http://xyz.abc.onion/path")
+        )
+    }
+
+    @Test
+    fun isolationUsernameIsStablePerSiteAndDistinctAcrossSites() {
+        val a = TorConfig.isolationUsername("https://www.example.com/a")
+        assertEquals(a, TorConfig.isolationUsername("https://cdn.example.com/b"))
+        assertEquals(a, TorConfig.isolationUsername("example.com"))
+        assertTrue(a.startsWith("apex-"))
+        assertTrue(a != TorConfig.isolationUsername("https://other.org/"))
+        assertTrue(
+            TorConfig.isolationUsername("http://a.onion") !=
+                TorConfig.isolationUsername("http://b.onion")
+        )
+    }
 }
