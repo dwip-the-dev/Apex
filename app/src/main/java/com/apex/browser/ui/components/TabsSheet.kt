@@ -148,6 +148,7 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                         isActive = tab == viewModel.activeTab,
                         isPrivate = tab.isPrivate,
                         isDiscarded = tab.discarded,
+                        torActive = viewModel.tor.routingApplied(),
                         onSelect = {
                             viewModel.selectTab(tab)
                             onDismiss()

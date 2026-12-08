@@ -38,7 +38,8 @@ import java.util.UUID
 @Composable
 fun ApexToolsPage(
     onOpenPdfUrl: (String) -> Unit,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    torCard: @Composable () -> Unit = {}
 ) {
     var pdfUrl by remember { mutableStateOf("") }
     var jsonInput by remember { mutableStateOf("") }
@@ -53,6 +54,7 @@ fun ApexToolsPage(
             .verticalScroll(rememberScrollState())
     ) {
         InternalHeader("Tools", "apex://tools · small utilities that run entirely on your device")
+        torCard()
         ToolCard("PDF editor") {
             Text(
                 "Open a PDF from a URL to draw, add text and signatures. Saved copies go to Downloads.",

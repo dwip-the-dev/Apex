@@ -64,7 +64,9 @@ data class AppSettings(
     val torEnabled: Boolean = false,
     /** SOCKS5 endpoint of the Tor daemon (Orbot by default). */
     val torSocksHost: String = "127.0.0.1",
-    val torSocksPort: Int = 9050
+    val torSocksPort: Int = 9050,
+    /** User-pasted bridge lines, handed to Orbot/custom tor via clipboard+torrc. */
+    val torBridgeLines: String = ""
 )
 
 @Serializable

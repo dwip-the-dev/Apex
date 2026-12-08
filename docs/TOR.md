@@ -70,17 +70,43 @@ test afterwards to see the new exit.
 
 ## Bridges (when Tor is blocked on your network)
 
-Apex deliberately does not configure bridges itself; the daemon that
-builds circuits does:
+Apex stores your bridge lines and hands them to the daemon that
+builds circuits:
 
-- In **Orbot**: Settings → Bridges — enable **obfs4** or **Snowflake**,
-  or paste custom bridge lines obtained from
-  [bridges.torproject.org](https://bridges.torproject.org).
-- Or run your own Tor with `Bridge` lines in `torrc` / a Snowflake
-  client, then point Apex's SOCKS host/port fields at it.
+1. Get bridge lines from
+   [bridges.torproject.org](https://bridges.torproject.org)
+   (email/captcha flow there), `obfs4` or `snowflake`.
+2. Settings → Network engine → **Tor bridges**: paste the lines,
+   **Save bridges** (validated as `transport host:port fingerprint…`).
+3. **Copy for Orbot** puts them on the clipboard — paste into
+   **Orbot → Settings → Bridges**, then start Tor in Orbot.
+4. Custom daemon instead? **Show torrc snippet** generates a ready
+   `torrc` (`SocksPort`, `UseBridges 1`, `Bridge …` lines) for your
+   own `tor`.
 
 Configure bridges in Orbot first, get Tor "Connected" there, then use
-Apex's Test button to confirm end-to-end.
+Apex's Test button to confirm end-to-end (it re-runs automatically
+when you open the Tor settings card while routing is live).
+
+## Implementation progress
+
+| Capability | Status |
+|---|---|
+| Engine selector (Direct/Tor) + persisted SOCKS endpoint | ✅ done |
+| Gecko SOCKS5 routing with remote DNS, DoH disabled under Tor | ✅ done |
+| `.onion` browsing (fail-closed guard, http scheme, private tab shortcut) | ✅ done |
+| Orbot detect / start / open / store fallback | ✅ done |
+| Live Tor test (SOCKS handshake + Tor Project exit check) | ✅ done |
+| Circuit rotation (NEWNYM) | ✅ done |
+| Bridges: paste/validate/store in Apex, copy to Orbot, torrc snippet | ✅ done (Orbot/custom daemon applies them) |
+| Status surfaces: address-bar chip, tab badges, `apex://tools` diagnostics | ✅ done |
+| Per-site/per-tab circuit isolation (SOCKS auth per first-party) | ❌ not done — needs Orbot/Gecko auth-proxy support research |
+| Bundled tor daemon inside the APK (no Orbot dependency) | ❌ not done — separate native-build project (tor + transports) |
+| Onion *service* hosting | n/a — browsers don't host services |
+
+Roughly **80%** of a complete browser Tor integration: everything a
+user touches day-to-day works; the remaining ~20% is per-tab circuit
+isolation and the optional bundled-daemon build.
 
 ## Code map (`app/src/main/java/com/apex/browser/tor/`)
 

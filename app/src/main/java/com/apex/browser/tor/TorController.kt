@@ -2,6 +2,8 @@ package com.apex.browser.tor
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.getValue
@@ -81,6 +83,35 @@ class TorController(
         exitIp = null
         statusMessage = null
         toast("Tor proxy set to $host:$port — restart Apex to apply")
+    }
+
+    fun saveBridgeLines(raw: String) {
+        val normalized = TorConfig.normalizeBridgeLines(raw)
+        if (normalized == null) {
+            toast("Those don't look like bridge lines — expected e.g. “obfs4 1.2.3.4:443 <fingerprint> cert=…”")
+            return
+        }
+        scope.launch { prefs.setTorBridgeLines(normalized) }
+        val count = normalized.lines().count { it.isNotBlank() }
+        toast(
+            if (normalized.isEmpty()) {
+                "Bridge lines cleared"
+            } else {
+                "Saved $count bridge line(s) — copy them into Orbot, or use the torrc snippet"
+            }
+        )
+    }
+
+    /** Copies the saved bridge lines so they can be pasted into Orbot. */
+    fun copyBridgeLines(context: Context) {
+        val lines = currentSettings().torBridgeLines.trim()
+        if (lines.isEmpty()) {
+            toast("No bridge lines saved yet — paste some first")
+            return
+        }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("tor bridges", lines))
+        toast("Bridge lines copied — paste them in Orbot → Settings → Bridges")
     }
 
     fun startOrbot(context: Context) {

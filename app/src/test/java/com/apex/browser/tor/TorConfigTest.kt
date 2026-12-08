@@ -82,4 +82,35 @@ class TorConfigTest {
         assertEquals(0, TorConfig.trrMode(dohEnabled = true, torEnabled = true))
         assertEquals(0, TorConfig.trrMode(dohEnabled = false, torEnabled = false))
     }
+
+    @Test
+    fun bridgeLinesAreValidatedAndNormalized() {
+        val obfs4 = "obfs4 192.0.2.10:443 ABCDEF0123456789 cert=xyz iat-mode=0"
+        val snowflake = "snowflake 192.0.2.20:443 fingerprint0123456789"
+        assertTrue(TorConfig.isPlausibleBridgeLine(obfs4))
+        assertTrue(TorConfig.isPlausibleBridgeLine(snowflake))
+        assertFalse(TorConfig.isPlausibleBridgeLine("hello world"))
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 noporthere abc"))
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 192.0.2.10:notaport abc"))
+
+        assertEquals(
+            "$obfs4\n$snowflake",
+            TorConfig.normalizeBridgeLines("# comment\n\n$obfs4\n  $snowflake  \n")
+        )
+        assertEquals("", TorConfig.normalizeBridgeLines("  \n# only a comment\n"))
+        assertNull(TorConfig.normalizeBridgeLines("not a bridge line"))
+        assertNull(TorConfig.normalizeBridgeLines("$obfs4\nbogus"))
+    }
+
+    @Test
+    fun torrcSnippetIncludesBridgesWhenPresent() {
+        val snippet = TorConfig.torrcSnippet("obfs4 192.0.2.10:443 ABC cert=xyz", 9050)
+        assertTrue(snippet.contains("SocksPort 9050"))
+        assertTrue(snippet.contains("UseBridges 1"))
+        assertTrue(snippet.contains("Bridge obfs4 192.0.2.10:443 ABC cert=xyz"))
+
+        val plain = TorConfig.torrcSnippet("", 9150)
+        assertTrue(plain.contains("SocksPort 9150"))
+        assertFalse(plain.contains("UseBridges 1"))
+    }
 }

@@ -47,6 +47,7 @@ class PreferencesRepository(context: Context) {
         const val TOR_ENABLED = "tor_enabled"
         const val TOR_SOCKS_HOST = "tor_socks_host"
         const val TOR_SOCKS_PORT = "tor_socks_port"
+        const val TOR_BRIDGE_LINES = "tor_bridge_lines"
 
         const val BOOKMARKS = "bookmarks_json"
         const val HISTORY = "history_json"
@@ -171,6 +172,9 @@ class PreferencesRepository(context: Context) {
     suspend fun setTorSocks(host: String, port: Int) =
         updateSettings { it.copy(torSocksHost = host, torSocksPort = port) }
 
+    suspend fun setTorBridgeLines(value: String) =
+        updateSettings { it.copy(torBridgeLines = value) }
+
     fun jsBlockedHosts(): Set<String> =
         prefs.getStringSet(Keys.JS_BLOCKED_HOSTS, emptySet())?.toSet() ?: emptySet()
 
@@ -294,7 +298,8 @@ class PreferencesRepository(context: Context) {
             torSocksHost = prefs.getString(Keys.TOR_SOCKS_HOST, TorConfig.DEFAULT_HOST)
                 ?: TorConfig.DEFAULT_HOST,
             torSocksPort = prefs.getInt(Keys.TOR_SOCKS_PORT, TorConfig.DEFAULT_PORT)
-                .let { TorConfig.normalizePort(it) ?: TorConfig.DEFAULT_PORT }
+                .let { TorConfig.normalizePort(it) ?: TorConfig.DEFAULT_PORT },
+            torBridgeLines = prefs.getString(Keys.TOR_BRIDGE_LINES, "") ?: ""
         )
     }
 
@@ -317,6 +322,7 @@ class PreferencesRepository(context: Context) {
             .putBoolean(Keys.TOR_ENABLED, updated.torEnabled)
             .putString(Keys.TOR_SOCKS_HOST, updated.torSocksHost)
             .putInt(Keys.TOR_SOCKS_PORT, updated.torSocksPort)
+            .putString(Keys.TOR_BRIDGE_LINES, updated.torBridgeLines)
             .apply()
     }
 

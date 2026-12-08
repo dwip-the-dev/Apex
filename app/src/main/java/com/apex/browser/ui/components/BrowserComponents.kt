@@ -1259,6 +1259,7 @@ fun TabCard(
     isActive: Boolean,
     isPrivate: Boolean,
     isDiscarded: Boolean = false,
+    torActive: Boolean = false,
     onSelect: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1294,6 +1295,16 @@ fun TabCard(
                         Icons.Default.Lock, "Private",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                if (torActive) {
+                    Text(
+                        "Tor",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(end = 4.dp)
                     )
                 }
                 IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {

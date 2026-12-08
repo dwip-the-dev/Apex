@@ -92,6 +92,48 @@ object TorConfig {
     }
 
     /**
+     * Validates and normalizes pasted bridge lines. Returns the cleaned
+     * multi-line text ("" when cleared), or null when any line is not a
+     * plausible `transport host:port fingerprint [options...]` bridge.
+     */
+    fun normalizeBridgeLines(raw: String): String? {
+        val lines = raw.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+        if (lines.isEmpty()) return ""
+        if (lines.any { !isPlausibleBridgeLine(it) }) return null
+        return lines.joinToString("\n").take(MAX_BRIDGE_LINES_CHARS)
+    }
+
+    fun isPlausibleBridgeLine(line: String): Boolean {
+        val parts = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (parts.size < 3) return false
+        val transport = parts[0].lowercase()
+        if (!transport.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) return false
+        // Second field is the bridge endpoint host:port.
+        val endpoint = parts[1]
+        val colon = endpoint.lastIndexOf(':')
+        val host = endpoint.substring(0, colon.coerceAtLeast(0))
+        val port = endpoint.substring(colon + 1).toIntOrNull()
+        return colon > 0 && host.isNotBlank() && port != null && port in 1..65535
+    }
+
+    /** Ready-to-paste torrc for a custom Tor daemon using these bridges. */
+    fun torrcSnippet(bridgeLines: String, socksPort: Int): String = buildString {
+        append("SocksPort ").append(socksPort).append("\n")
+        val lines = bridgeLines.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isNotEmpty()) {
+            append("UseBridges 1\n")
+            lines.forEach { append("Bridge ").append(it).append("\n") }
+        } else {
+            append("# No bridges saved yet: paste bridge lines in Apex\n")
+            append("# Settings > Network engine, or run without bridges.\n")
+        }
+    }
+
+    private const val MAX_BRIDGE_LINES_CHARS = 20_000
+
+    /**
      * Gecko TRR (DNS-over-HTTPS) mode: 2 = DoH only, 0 = off. Tor always
      * wins over DoH — DNS must stay inside the proxy, never leak out.
      */

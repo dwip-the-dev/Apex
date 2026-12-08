@@ -78,6 +78,7 @@ import com.apex.browser.ui.panels.SearchEnginesPanel
 import com.apex.browser.ui.panels.SettingsPanel
 import com.apex.browser.ui.panels.ShieldsPanel
 import com.apex.browser.ui.panels.SitePermissionsPanel
+import com.apex.browser.ui.panels.TorDiagnosticsCard
 import com.apex.browser.ui.theme.ApexTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -219,7 +220,8 @@ private fun BrowserContent(
                 when (apexPageFor(active?.url)) {
                     ApexPage.TOOLS -> ApexToolsPage(
                         onOpenPdfUrl = { viewModel.openPdfEditorForUrl(it) },
-                        onNavigate = { viewModel.loadAddress(it) }
+                        onNavigate = { viewModel.loadAddress(it) },
+                        torCard = { TorDiagnosticsCard(viewModel) }
                     )
                     ApexPage.GAMES -> ApexGamesPage()
                     else -> {

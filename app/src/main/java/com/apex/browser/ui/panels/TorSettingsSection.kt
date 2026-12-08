@@ -1,16 +1,19 @@
 package com.apex.browser.ui.panels
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,8 +53,16 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
     val context = LocalContext.current
     var torHost by remember(settings.torSocksHost) { mutableStateOf(settings.torSocksHost) }
     var torPort by remember(settings.torSocksPort) { mutableStateOf(settings.torSocksPort.toString()) }
+    var bridgeText by remember(settings.torBridgeLines) { mutableStateOf(settings.torBridgeLines) }
+    var showTorrc by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { tor.refreshOrbot(context) }
+    LaunchedEffect(Unit) {
+        tor.refreshOrbot(context)
+        // Re-check the exit automatically when Tor routing is live.
+        if (settings.torEnabled && tor.routingApplied() && tor.statusMessage == null) {
+            tor.testConnection()
+        }
+    }
 
     SectionTitle("Network engine")
     SettingsCard {
@@ -141,6 +153,46 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                 onClick = { tor.setSocks(torHost, torPort) },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save Tor proxy") }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Tor bridges (optional)",
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Only needed when Tor is blocked on your network. Get lines from " +
+                    "bridges.torproject.org, paste them here, then copy them into " +
+                    "Orbot → Settings → Bridges (or use the torrc snippet below).",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = bridgeText,
+                onValueChange = { bridgeText = it },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2,
+                maxLines = 5,
+                label = { Text("Bridge lines") },
+                placeholder = { Text("obfs4 1.2.3.4:443 <fingerprint> cert=…") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { tor.saveBridgeLines(bridgeText) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Save bridges") }
+                OutlinedButton(
+                    onClick = { tor.copyBridgeLines(context) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Copy for Orbot") }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { showTorrc = true },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Show torrc snippet") }
             Spacer(Modifier.height(14.dp))
             Text(
                 if (tor.orbotInstalled) "Orbot: installed" else "Orbot: not installed",
@@ -220,6 +272,16 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = {
+                    viewModel.addBookmark(
+                        "DuckDuckGo Onion",
+                        "http://${TorConfig.DUCKDUCKGO_ONION}"
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Bookmark DuckDuckGo onion") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
                     viewModel.loadAddress(TorConfig.TOR_CHECK_URL)
                     onClosePanel()
                 },
@@ -241,6 +303,129 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
             )
+        }
+    }
+
+    if (showTorrc) {
+        AlertDialog(
+            onDismissRequest = { showTorrc = false },
+            title = { Text("torrc for a custom Tor daemon") },
+            text = {
+                Column {
+                    Text(
+                        "Paste into torrc (or hand to your own tor with these bridges):",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            TorConfig.torrcSnippet(
+                                bridgeText,
+                                TorConfig.normalizePort(torPort) ?: TorConfig.DEFAULT_PORT
+                            ),
+                            Modifier.padding(12.dp),
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "With Orbot you don't need this file — use “Copy for Orbot” " +
+                            "and paste the bridge lines in Orbot → Settings → Bridges.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTorrc = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+/**
+ * Compact Tor status card reused on apex://tools: routing state, Orbot
+ * presence, last test result/exit IP, and the main Tor actions.
+ */
+@Composable
+fun TorDiagnosticsCard(viewModel: MainViewModel) {
+    val tor = viewModel.tor
+    val settings by viewModel.settings.collectAsState()
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) { tor.refreshOrbot(context) }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "Tor diagnostics",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                when {
+                    tor.restartPending() -> "Engine change pending — restart Apex to apply."
+                    settings.torEnabled && tor.routingApplied() ->
+                        "Tor routing active via ${settings.torSocksHost}:${settings.torSocksPort}."
+                    settings.torEnabled -> "Tor selected, not active yet (restart required)."
+                    else -> "Tor is off — enable it in Settings → Network engine."
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (tor.orbotInstalled) "Orbot: installed" else "Orbot: not installed",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
+            tor.statusMessage?.let { message ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    message,
+                    color = if (tor.confirmed) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { tor.testConnection() },
+                    enabled = !tor.testing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (tor.testing) "Testing…" else "Test Tor")
+                }
+                OutlinedButton(
+                    onClick = { tor.newCircuit(context) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("New circuit") }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { tor.startOrbot(context) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Start Orbot") }
+                OutlinedButton(
+                    onClick = { tor.openOrbot(context) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Open Orbot") }
+            }
         }
     }
 }
