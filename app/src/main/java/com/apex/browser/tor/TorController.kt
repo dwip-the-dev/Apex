@@ -11,6 +11,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.apex.browser.data.AppSettings
 import com.apex.browser.data.PreferencesRepository
+import com.apex.browser.tor.engine.TorBinaryInstaller
+import com.apex.browser.tor.engine.TorEngineState
+import com.apex.browser.tor.engine.TorInstallResult
+import com.apex.browser.tor.engine.TorProcessSupervisor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.system.exitProcess
@@ -28,7 +32,9 @@ class TorController(
     private val appliedSnapshot: () -> TorApplied,
     private val toast: (String) -> Unit,
     /** Pushes the latest Tor config to the Shield extension (proxy/isolation). */
-    private val pushTorConfig: () -> Unit = {}
+    private val pushTorConfig: () -> Unit = {},
+    /** Built-in tor daemon host (Part 1); null when unavailable. */
+    private val builtinSupervisor: TorProcessSupervisor? = null
 ) {
     var orbotInstalled by mutableStateOf(false)
         private set
@@ -147,6 +153,50 @@ class TorController(
         if (orbotInstalled) {
             OrbotController.requestTorStart(context)
         }
+    }
+
+    fun setEngineSource(value: String, context: Context) {
+        scope.launch { prefs.setTorEngineSource(value) }
+        if (value == "builtin") {
+            builtinSupervisor?.refreshInstalled(context)
+            toast("Built-in tor selected — install/start it below (Orbot stays available)")
+        } else {
+            toast("Orbot selected as the Tor daemon")
+        }
+    }
+
+    /** Live state of the built-in daemon, when a supervisor exists. */
+    fun builtinState(): TorEngineState? = builtinSupervisor?.state
+
+    fun installBuiltinTor(context: Context) {
+        scope.launch {
+            when (val result = TorBinaryInstaller.install(context)) {
+                is TorInstallResult.Installed ->
+                    toast("Built-in tor installed (${result.abi}, ${result.bytes / 1024} KB)")
+                TorInstallResult.AssetMissing ->
+                    toast("Built-in tor binary is not included in this build yet (Part 2)")
+                is TorInstallResult.Failed ->
+                    toast("Built-in tor install failed: ${result.message}")
+            }
+            builtinSupervisor?.refreshInstalled(context)
+        }
+    }
+
+    fun startBuiltinTor(context: Context) {
+        val supervisor = builtinSupervisor ?: run {
+            toast("Built-in tor engine unavailable")
+            return
+        }
+        supervisor.start(context, currentSettings())
+        toast("Starting built-in tor…")
+    }
+
+    fun stopBuiltinTor() {
+        builtinSupervisor?.stop()
+    }
+
+    fun refreshBuiltin(context: Context) {
+        builtinSupervisor?.refreshInstalled(context)
     }
 
     fun startOrbot(context: Context) {

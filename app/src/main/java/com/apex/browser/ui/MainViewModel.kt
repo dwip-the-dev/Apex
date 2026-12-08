@@ -38,6 +38,7 @@ import com.apex.browser.tor.TorConfig
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.tor.TorApplied
 import com.apex.browser.tor.TorController
+import com.apex.browser.tor.engine.TorProcessSupervisor
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
 import kotlinx.coroutines.flow.SharingStarted
@@ -174,7 +175,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         },
         toast = { message -> toast(message) },
-        pushTorConfig = { engine?.sendTorConfig(prefs.currentSettings()) }
+        pushTorConfig = { engine?.sendTorConfig(prefs.currentSettings()) },
+        builtinSupervisor = TorProcessSupervisor(viewModelScope)
     )
     val bookmarks = prefs.bookmarks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val history = prefs.history.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())

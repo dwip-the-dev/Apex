@@ -49,6 +49,7 @@ class PreferencesRepository(context: Context) {
         const val TOR_SOCKS_PORT = "tor_socks_port"
         const val TOR_BRIDGE_LINES = "tor_bridge_lines"
         const val TOR_ISOLATE_PER_SITE = "tor_isolate_per_site"
+        const val TOR_ENGINE_SOURCE = "tor_engine_source"
 
         const val BOOKMARKS = "bookmarks_json"
         const val HISTORY = "history_json"
@@ -179,6 +180,9 @@ class PreferencesRepository(context: Context) {
     suspend fun setTorIsolatePerSite(value: Boolean) =
         updateSettings { it.copy(torIsolatePerSite = value) }
 
+    suspend fun setTorEngineSource(value: String) =
+        updateSettings { it.copy(torEngineSource = value) }
+
     fun jsBlockedHosts(): Set<String> =
         prefs.getStringSet(Keys.JS_BLOCKED_HOSTS, emptySet())?.toSet() ?: emptySet()
 
@@ -304,7 +308,8 @@ class PreferencesRepository(context: Context) {
             torSocksPort = prefs.getInt(Keys.TOR_SOCKS_PORT, TorConfig.DEFAULT_PORT)
                 .let { TorConfig.normalizePort(it) ?: TorConfig.DEFAULT_PORT },
             torBridgeLines = prefs.getString(Keys.TOR_BRIDGE_LINES, "") ?: "",
-            torIsolatePerSite = prefs.getBoolean(Keys.TOR_ISOLATE_PER_SITE, false)
+            torIsolatePerSite = prefs.getBoolean(Keys.TOR_ISOLATE_PER_SITE, false),
+            torEngineSource = prefs.getString(Keys.TOR_ENGINE_SOURCE, "orbot") ?: "orbot"
         )
     }
 
@@ -329,6 +334,7 @@ class PreferencesRepository(context: Context) {
             .putInt(Keys.TOR_SOCKS_PORT, updated.torSocksPort)
             .putString(Keys.TOR_BRIDGE_LINES, updated.torBridgeLines)
             .putBoolean(Keys.TOR_ISOLATE_PER_SITE, updated.torIsolatePerSite)
+            .putString(Keys.TOR_ENGINE_SOURCE, updated.torEngineSource)
             .apply()
     }
 

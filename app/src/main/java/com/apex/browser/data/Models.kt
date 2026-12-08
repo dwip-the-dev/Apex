@@ -68,7 +68,9 @@ data class AppSettings(
     /** User-pasted bridge lines, handed to Orbot/custom tor via clipboard+torrc. */
     val torBridgeLines: String = "",
     /** Separate Tor circuit per site via per-site SOCKS identity (experimental). */
-    val torIsolatePerSite: Boolean = false
+    val torIsolatePerSite: Boolean = false,
+    /** "orbot" (external Tor app) or "builtin" (in-app daemon, Part 1 host). */
+    val torEngineSource: String = "orbot"
 )
 
 @Serializable

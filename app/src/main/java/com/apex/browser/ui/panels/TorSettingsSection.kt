@@ -38,6 +38,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apex.browser.tor.TorConfig
+import com.apex.browser.tor.engine.TorEnginePhase
+import com.apex.browser.tor.engine.TorEngineSource
 import com.apex.browser.ui.MainViewModel
 import com.apex.browser.ui.components.SectionTitle
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +61,9 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
 
     LaunchedEffect(Unit) {
         tor.refreshOrbot(context)
+        if (settings.torEngineSource == TorEngineSource.BUILTIN) {
+            tor.refreshBuiltin(context)
+        }
         // Re-check the exit automatically when Tor routing is live.
         if (settings.torEnabled && tor.routingApplied() && tor.statusMessage == null) {
             tor.testConnection()
@@ -117,6 +122,86 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
         )
 
         if (settings.torEnabled) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Tor daemon",
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("Orbot" to TorEngineSource.ORBOT, "Built-in" to TorEngineSource.BUILTIN)
+                    .forEach { (label, source) ->
+                        val selected = settings.torEngineSource == source
+                        Surface(
+                            onClick = { tor.setEngineSource(source, context) },
+                            modifier = Modifier.weight(1f).height(44.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        Icons.Default.Check,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                }
+                                Text(
+                                    label,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+            }
+            if (settings.torEngineSource == TorEngineSource.BUILTIN) {
+                val builtin = tor.builtinState()
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when {
+                        builtin == null -> "Built-in engine unavailable in this build."
+                        builtin.phase == TorEnginePhase.BOOTSTRAPPING ->
+                            "Built-in tor bootstrapping… ${builtin.bootstrapPercent}%"
+                        builtin.message.isNotBlank() -> builtin.message
+                        else -> "Built-in tor: ${builtin.phase.name.lowercase()}"
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { tor.installBuiltinTor(context) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Install built-in tor") }
+                    OutlinedButton(
+                        onClick = { tor.startBuiltinTor(context) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Start built-in") }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { tor.stopBuiltinTor() },
+                    enabled = builtin?.phase == TorEnginePhase.RUNNING ||
+                        builtin?.phase == TorEnginePhase.BOOTSTRAPPING,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Stop built-in tor") }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Part 1 of the built-in engine (installer + supervisor) is in; " +
+                        "the tor binary itself ships in Part 2. Until then use Orbot. " +
+                        "Built-in tor and Orbot both use port 9050 — run one at a time.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
             Spacer(Modifier.height(16.dp))
             Text(
                 "Tor proxy (SOCKS5)",
