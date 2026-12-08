@@ -73,14 +73,16 @@ android {
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
         }
-        // Stable COMMITTED debug key (see .gitignore note): CI runners are
-        // ephemeral, so the default per-machine debug key changes every
-        // build and update installs fail with signature mismatch.
-        create("debugKey") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // Owner keystore (committed app/signing.p12, PKCS12, alias "dwip").
+        // Passwords come ONLY from CI env secrets (KEYSTORE_PASSWORD /
+        // KEY_PASSWORD) — never commit them. Until those secrets are set,
+        // builds fall back to AGP's ephemeral debug signing.
+        create("appKey") {
+            storeFile = file("signing.p12")
+            storeType = "PKCS12"
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS") ?: "dwip"
+            keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
 
@@ -89,8 +91,9 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
-            // Public committed debug key — never the release key.
-            signingConfig = signingConfigs.getByName("debugKey")
+            if (!System.getenv("KEYSTORE_PASSWORD").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("appKey")
+            }
         }
         release {
             isMinifyEnabled = false
@@ -101,6 +104,8 @@ android {
             )
             if (!signingFile.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("releaseKey")
+            } else if (!System.getenv("KEYSTORE_PASSWORD").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("appKey")
             }
         }
     }
