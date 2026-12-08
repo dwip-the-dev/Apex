@@ -61,11 +61,24 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
             return
         }
         scope.launch {
+            var missingNote = ""
             runCatching {
                 withContext(Dispatchers.IO) {
                     val dataDir = TorrcBuilder.dataDir(filesDir).apply { mkdirs() }
                     val log = TorrcBuilder.logFile(filesDir)
                     log.parentFile?.mkdirs()
+                    // Part 3: install pluggable transports tor will spawn
+                    // for the configured bridges (obfs4/snowflake).
+                    val neededTransports = com.apex.browser.tor.TorConfig
+                        .bridgeTransports(settings.torBridgeLines)
+                    val installedTransports = TorPluggableTransports.installAll(context)
+                    val missing = neededTransports - installedTransports.keys
+                    if (missing.isNotEmpty()) {
+                        missingNote = " (missing transport binary: ${missing.joinToString()})"
+                    }
+                    val clientTransports = installedTransports
+                        .filterKeys { it in neededTransports }
+                        .mapValues { it.value.absolutePath }
                     val torrc = TorrcBuilder.torrcFile(filesDir)
                     torrc.writeText(
                         TorrcBuilder.build(
@@ -75,7 +88,8 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
                                 socksPort = settings.torSocksPort,
                                 bridgeLines = settings.torBridgeLines,
                                 isolatePerSite = settings.torIsolatePerSite,
-                                logFile = log
+                                logFile = log,
+                                clientTransports = clientTransports
                             )
                         )
                     )
@@ -94,10 +108,10 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
                 state = TorEngineState(
                     phase = TorEnginePhase.BOOTSTRAPPING,
                     bootstrapPercent = 0,
-                    message = "Waiting for tor bootstrap…",
+                    message = "Waiting for tor bootstrap…$missingNote",
                     socksEndpoint = "${settings.torSocksHost}:${settings.torSocksPort}"
                 )
-                awaitBootstrap(filesDir)
+                awaitBootstrap(filesDir, missingNote)
             }.onFailure { error ->
                 state = TorEngineState(
                     phase = TorEnginePhase.FAILED,
@@ -107,7 +121,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
         }
     }
 
-    private suspend fun awaitBootstrap(filesDir: File) {
+    private suspend fun awaitBootstrap(filesDir: File, missingNote: String = "") {
         val client = controlClient ?: return
         val deadline = System.nanoTime() + BOOTSTRAP_TIMEOUT_MS * 1_000_000L
         var lastPercent = -1
@@ -141,7 +155,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
                 state = state.copy(
                     phase = TorEnginePhase.BOOTSTRAPPING,
                     bootstrapPercent = progress,
-                    message = "Bootstrapping Tor… $progress%"
+                    message = "Bootstrapping Tor… $progress%$missingNote"
                 )
             }
             delay(BOOTSTRAP_POLL_MS)

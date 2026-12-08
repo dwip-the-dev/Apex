@@ -118,6 +118,16 @@ object TorConfig {
         return colon > 0 && host.isNotBlank() && port != null && port in 1..65535
     }
 
+    /** Transport names used by the given bridge lines (first token each). */
+    fun bridgeTransports(bridgeLines: String): Set<String> =
+        bridgeLines.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                line.split(Regex("\\s+")).firstOrNull()?.lowercase()?.takeIf { it.isNotEmpty() }
+            }
+            .toSet()
+
     /** Ready-to-paste torrc for a custom Tor daemon using these bridges. */
     fun torrcSnippet(bridgeLines: String, socksPort: Int, isolatePerSite: Boolean = false): String =
         buildString {

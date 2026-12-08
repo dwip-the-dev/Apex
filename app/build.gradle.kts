@@ -87,6 +87,8 @@ android {
             // tor-android ships 4 ABIs; Apex runs arm64-v8a + x86_64 only.
             excludes += "x86/libtor.so"
             excludes += "armeabi-v7a/libtor.so"
+            excludes += "x86/libobfs4proxy.so"
+            excludes += "armeabi-v7a/libobfs4proxy.so"
         }
         jniLibs {
             useLegacyPackaging = true
@@ -129,6 +131,9 @@ dependencies {
 
     // Built-in tor daemon binary for the bundled Tor engine (Part 2).
     implementation(libs.tor.android)
+
+    // obfs4 pluggable transport for the built-in engine (Part 3).
+    implementation(libs.obfs4proxy.android)
 
     implementation(libs.liquid.glass)
     implementation(libs.kyant.shapes)

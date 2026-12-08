@@ -103,6 +103,18 @@ class TorConfigTest {
     }
 
     @Test
+    fun bridgeTransportsExtractedFromLines() {
+        assertEquals(
+            setOf("obfs4", "snowflake"),
+            TorConfig.bridgeTransports(
+                "obfs4 192.0.2.10:443 ABC cert=xyz\n# comment\nsnowflake 192.0.2.20:443 FP\nOBFS4 192.0.2.30:443 DEF"
+            )
+        )
+        assertEquals(emptySet<String>(), TorConfig.bridgeTransports(""))
+        assertEquals(emptySet<String>(), TorConfig.bridgeTransports("# only comments\n\n"))
+    }
+
+    @Test
     fun torrcSnippetIncludesBridgesWhenPresent() {
         val snippet = TorConfig.torrcSnippet("obfs4 192.0.2.10:443 ABC cert=xyz", 9050)
         assertTrue(snippet.contains("SocksPort 9050"))

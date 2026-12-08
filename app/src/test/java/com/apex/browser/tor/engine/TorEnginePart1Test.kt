@@ -82,6 +82,28 @@ class TorEnginePart1Test {
     }
 
     @Test
+    fun torrcAddsBridgePluginLinesForInstalledTransports() {
+        val torrc = TorrcBuilder.build(
+            TorrcBuilder.Request(
+                dataDirectory = File("/x"),
+                socksHost = "127.0.0.1",
+                socksPort = 9050,
+                bridgeLines = "obfs4 192.0.2.10:443 ABC cert=xyz",
+                clientTransports = mapOf(
+                    "snowflake" to "/data/tor/snowflake-client",
+                    "obfs4" to "/data/tor/obfs4proxy"
+                )
+            )
+        )
+        // Sorted by transport name for deterministic torrc output.
+        val obfs4At = torrc.indexOf("ClientTransportPlugin obfs4 exec /data/tor/obfs4proxy")
+        val snowAt = torrc.indexOf("ClientTransportPlugin snowflake exec /data/tor/snowflake-client")
+        assertTrue(obfs4At >= 0)
+        assertTrue(snowAt > obfs4At)
+        assertTrue(torrc.contains("Bridge obfs4 192.0.2.10:443 ABC cert=xyz"))
+    }
+
+    @Test
     fun enginePathsLiveUnderFilesDir() {
         val files = File("/data/data/com.apex.browser/files")
         assertEquals(File(files, "tor/tor"), TorrcBuilder.binaryFile(files))

@@ -13,6 +13,7 @@ androidxJunit = "1.2.1"
 espresso = "3.6.1"
 geckoview = "161.0.20261130185826"
 torAndroid = "0.4.8.14"
+obfs4Version = "0.0.14-tor2"
 liquidGlass = "2.0.2"
 kyantShapes = "1.2.1"
 
@@ -47,6 +48,9 @@ geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref =
 # Built-in tor daemon binary (Guardian Project/Briar build: per-ABI
 # libtor.so PIE executables, BSD-3). Extracted by TorBinaryInstaller.
 tor-android = { group = "org.briarproject", name = "tor-android", version.ref = "torAndroid" }
+
+# obfs4 pluggable transport binary (Part 3), same per-ABI PIE layout.
+obfs4proxy-android = { group = "org.briarproject", name = "obfs4proxy-android", version.ref = "obfs4Version" }
 
 # Liquid glass
 liquid-glass = { group = "io.github.kyant0", name = "backdrop", version.ref = "liquidGlass" }

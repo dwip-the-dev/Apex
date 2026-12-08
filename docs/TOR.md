@@ -137,8 +137,16 @@ separate Orbot app. Parts:
   the jar (assets `tor/<abi>/tor` still take precedence for custom
   builds), and the supervisor from Part 1 launches it unchanged.
   Unused ABIs (x86, armeabi-v7a) are excluded from the APK.
-- **Part 3 — pluggable transports:** bundle `obfs4proxy` /
-  Snowflake so bridges configured in Apex work without Orbot.
+- **Part 3 — pluggable transports (this build):** obfs4 ships via
+  `org.briarproject:obfs4proxy-android` (same per-ABI PIE layout);
+  the Snowflake client is built in CI from the Tor Project snowflake
+  repo into `assets/tor-pt/<abi>/snowflake-client` (best-effort step,
+  no Maven artifact exists). `TorPluggableTransports` installs
+  whichever binaries are present, torrc gains
+  `ClientTransportPlugin <name> exec <path>` lines for the transports
+  your bridge lines use, and the supervisor warns when a needed
+  transport binary is missing. Bridges configured in Apex now work
+  with the built-in daemon — no Orbot round-trip.
 - **Part 4 — make built-in the default** once Parts 2–3 verify on
   device; Orbot stays selectable.
 
@@ -161,13 +169,13 @@ run one daemon at a time.
 | Auto-start Orbot when Apex launches on Tor | ✅ done |
 | Built-in engine Part 1: installer + torrc + control client + supervisor | ✅ done (daemon host complete) |
 | Built-in engine Part 2: tor binary ships in APK (0.4.8, arm64/x86_64) | ✅ done |
-| Built-in engine Part 3: obfs4/Snowflake transports | ❌ next part |
+| Built-in engine Part 3: obfs4 + Snowflake transports | ✅ done (obfs4 via Maven; Snowflake built in CI, best-effort) |
 | Onion *service* hosting | n/a — browsers don't host services |
 
-Roughly **90%** of a complete browser Tor integration: the built-in
-daemon now ships and runs without Orbot; remaining work is pluggable
-transports inside the built-in engine (Part 3), making built-in the
-default (Part 4), and on-device verification passes.
+Roughly **92%** of a complete browser Tor integration: the built-in
+daemon + transports now work without Orbot; remaining work is
+making built-in the default (Part 4) and on-device verification
+passes (bootstrap, bridges, isolation).
 
 ## Code map (`app/src/main/java/com/apex/browser/tor/`)
 

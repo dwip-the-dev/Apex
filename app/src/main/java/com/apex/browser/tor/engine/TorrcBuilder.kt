@@ -17,7 +17,9 @@ object TorrcBuilder {
         val socksPort: Int,
         val bridgeLines: String = "",
         val isolatePerSite: Boolean = false,
-        val logFile: File? = null
+        val logFile: File? = null,
+        /** Pluggable transports available to tor: name -> exec path. */
+        val clientTransports: Map<String, String> = emptyMap()
     )
 
     fun build(request: Request): String = buildString {
@@ -31,6 +33,10 @@ object TorrcBuilder {
         // make it explicit so .onion names never hit the system resolver.
         append("SocksDNSPort 127.0.0.1:9053\n")
         append("DNSPort 127.0.0.1:9053\n")
+        request.clientTransports.entries.sortedBy { it.key }.forEach { (name, execPath) ->
+            append("ClientTransportPlugin ").append(name)
+                .append(" exec ").append(execPath).append("\n")
+        }
         val bridges = request.bridgeLines.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (bridges.isNotEmpty()) {
             append("UseBridges 1\n")

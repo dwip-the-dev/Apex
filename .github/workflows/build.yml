@@ -54,6 +54,30 @@ jobs:
           restore-keys: |
             geckoview-
 
+      - name: Set up Go (Snowflake client)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Build Snowflake client (Tor pluggable transport)
+        continue-on-error: true
+        run: |
+          set -x
+          git clone --depth 1 https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/snowflake.git "$RUNNER_TEMP/snowflake" || exit 0
+          cd "$RUNNER_TEMP/snowflake"
+          ASSETS="$GITHUB_WORKSPACE/app/src/main/assets/tor-pt"
+          mkdir -p "$ASSETS/arm64-v8a" "$ASSETS/x86_64"
+          build_client() {
+            # $1 = output path, $2 = GOARCH
+            if CGO_ENABLED=0 GOOS=android GOARCH="$2" go build -trimpath -o "$1" ./client 2>/dev/null; then
+              return 0
+            fi
+            CGO_ENABLED=0 GOOS=android GOARCH="$2" go build -trimpath -o "$1" . || true
+          }
+          build_client "$ASSETS/arm64-v8a/snowflake-client" arm64
+          build_client "$ASSETS/x86_64/snowflake-client" amd64
+          ls -laR "$ASSETS" || echo "::warning::Snowflake client not built; continuing without it (obfs4 still ships via Maven)"
+
       - name: Build Debug APK
         id: build_apk
         continue-on-error: true

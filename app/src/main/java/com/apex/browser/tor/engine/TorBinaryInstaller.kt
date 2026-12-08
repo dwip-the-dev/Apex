@@ -5,6 +5,7 @@ import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 
 /**
  * Installs the bundled tor binary into internal storage and marks it
@@ -33,23 +34,13 @@ object TorBinaryInstaller {
 
             val dir = TorrcBuilder.binaryDir(context.filesDir).apply { mkdirs() }
             val target = TorrcBuilder.binaryFile(context.filesDir)
-            val temp = File(dir, "tor.tmp")
             val input = if (abi in assetAbis) {
                 context.assets.open("$ASSET_ROOT/$abi/tor")
             } else {
                 openJarBinary(abi)
             } ?: return@runCatching TorInstallResult.AssetMissing
-            input.use { stream ->
-                temp.outputStream().use { output -> stream.copyTo(output) }
-            }
-            if (!temp.setExecutable(true, false)) {
-                temp.delete()
-                return@runCatching TorInstallResult.Failed("Could not make tor executable")
-            }
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
+            if (!extractExecutable(input, target)) {
+                return@runCatching TorInstallResult.Failed("Could not install tor executable")
             }
             val bytes = target.length()
             File(dir, MARKER_NAME).writeText("$abi\n$bytes\n${System.currentTimeMillis()}\n")
@@ -66,4 +57,33 @@ object TorBinaryInstaller {
 
     private fun openJarBinary(abi: String) =
         TorBinaryInstaller::class.java.getResourceAsStream("/$abi/libtor.so")
+
+    /**
+     * Streams an executable into place atomically (temp file + rename)
+     * and marks it executable. Shared with TorPluggableTransports.
+     * Caller owns closing [input] via this function (it is consumed).
+     */
+    internal fun extractExecutable(input: InputStream, target: File): Boolean {
+        val dir = target.parentFile?.apply { mkdirs() } ?: return false
+        val temp = File(dir, target.name + ".tmp")
+        runCatching {
+            input.use { stream ->
+                temp.outputStream().use { output -> stream.copyTo(output) }
+            }
+        }.onFailure {
+            temp.delete()
+            return false
+        }
+        if (!temp.setExecutable(true, false)) {
+            temp.delete()
+            return false
+        }
+        if (target.exists()) target.delete()
+        if (!temp.renameTo(target)) {
+            runCatching { temp.copyTo(target, overwrite = true) }
+                .onFailure { temp.delete(); return false }
+            temp.delete()
+        }
+        return target.isFile && target.length() > 0 && target.canExecute()
+    }
 }
