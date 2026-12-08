@@ -195,11 +195,6 @@ private fun Modifier.addressBarGestures(
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val change = event.changes.firstOrNull() ?: continue
-            if (change.isCanceled) {
-                isDown = false
-                downId = null
-                continue
-            }
             if (change.pressed && !isDown) {
                 isDown = true
                 downId = change.id
