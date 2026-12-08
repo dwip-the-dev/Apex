@@ -283,7 +283,7 @@ private fun BrowserContent(
                                     isSecure = active.isSecure,
                                     progress = active.progress,
                                     tabCount = viewModel.tabs.size,
-                                    onBack = { viewModel.goBack() },
+                                    onBack = { viewModel.goBackOrHome() },
                                     onTabs = { showTabs = true },
                                     onMenu = { showMenu = true }
                                 )

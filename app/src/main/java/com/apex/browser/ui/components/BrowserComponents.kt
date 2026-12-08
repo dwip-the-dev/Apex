@@ -83,6 +83,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -373,9 +374,16 @@ private fun BlockedBarChart(
     trackersBlocked: Int,
     adsBlocked: Int
 ) {
-    val trackerColor = ApexSemanticColors.privateAccent
+    val isLightChart = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val trackerColor = if (isLightChart) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        ApexSemanticColors.privateAccent
+    }
     val adColor = ApexSemanticColors.warning
-    val baselineColor = Color.White.copy(alpha = 0.18f)
+    val baselineColor = if (isLightChart) Color.Black.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.18f)
+    val legendColor = if (isLightChart) Color(0xFF17171C).copy(alpha = 0.82f) else Color.White.copy(alpha = 0.82f)
+    val mutedColor = if (isLightChart) Color(0xFF17171C).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.62f)
     val count = maxOf(totalSeries.size, adSeries.size, 24).coerceAtLeast(1)
     val totals = List(count) { index -> totalSeries.getOrElse(index) { 0 }.coerceAtLeast(0) }
     val ads = List(count) { index ->
@@ -439,7 +447,7 @@ private fun BlockedBarChart(
             Spacer(Modifier.width(6.dp))
             Text(
                 "Trackers · $trackersBlocked",
-                color = Color.White.copy(alpha = 0.82f),
+                color = legendColor,
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.width(16.dp))
@@ -452,7 +460,7 @@ private fun BlockedBarChart(
             Spacer(Modifier.width(6.dp))
             Text(
                 "Ads · $adsBlocked",
-                color = Color.White.copy(alpha = 0.82f),
+                color = legendColor,
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -460,7 +468,7 @@ private fun BlockedBarChart(
             Spacer(Modifier.height(6.dp))
             Text(
                 "No requests blocked in the last 6 hours yet",
-                color = Color.White.copy(alpha = 0.62f),
+                color = mutedColor,
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -496,11 +504,20 @@ fun NewTabPage(
     modifier: Modifier = Modifier
 ) {
     val pageBackground = MaterialTheme.colorScheme.background
-    val textColor = Color.White
-    val secondaryText = Color.White.copy(alpha = 0.74f)
-    val surfaceColor = Color(0xD9111318)
-    val fieldColor = Color(0xE61B1E24)
-    val accentOnPhoto = ApexSemanticColors.privateAccent
+    val isLightHome = pageBackground.luminance() > 0.5f
+    val textColor = if (isLightHome) Color(0xFF17171C) else Color.White
+    val secondaryText = if (isLightHome) {
+        Color(0xFF4A4A57)
+    } else {
+        Color.White.copy(alpha = 0.74f)
+    }
+    val surfaceColor = if (isLightHome) Color(0xE6FFFFFF) else Color(0xD9111318)
+    val fieldColor = if (isLightHome) Color(0xF2FFFFFF) else Color(0xE61B1E24)
+    val accentOnPhoto = if (isLightHome) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        ApexSemanticColors.privateAccent
+    }
     var query by remember { mutableStateOf("") }
     var refreshing by remember { mutableStateOf(false) }
     val refreshScope = rememberCoroutineScope()
@@ -559,11 +576,19 @@ fun NewTabPage(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            Color(0x99000000),
-                            Color(0x66000000),
-                            Color(0xD9000000)
-                        )
+                        if (isLightHome) {
+                            listOf(
+                                Color(0x59FFFFFF),
+                                Color(0xB3FFFFFF),
+                                Color(0xE6FFFFFF)
+                            )
+                        } else {
+                            listOf(
+                                Color(0x99000000),
+                                Color(0x66000000),
+                                Color(0xD9000000)
+                            )
+                        }
                     )
                 )
         )
@@ -625,7 +650,7 @@ fun NewTabPage(
                     Spacer(Modifier.weight(1f))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color.White.copy(alpha = 0.16f),
+                        color = if (isLightHome) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f),
                         modifier = Modifier.clickable(onClick = onTabs).defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -835,7 +860,7 @@ fun NewTabPage(
                         Spacer(Modifier.weight(1f))
                         Text(
                             "Photo by $wallpaperCredit · Pexels",
-                            color = Color.White.copy(alpha = 0.62f),
+                            color = secondaryText,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

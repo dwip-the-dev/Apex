@@ -688,6 +688,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun goBack() = runCatching { activeTab?.session?.goBack() }
+
+    /** Toolbar back: page history if available, otherwise the home page
+     * (mirrors the system-back fallback chain in BrowserScreen). */
+    fun goBackOrHome() {
+        val tab = activeTab ?: return
+        if (tab.canGoBack) goBack() else goHome()
+    }
     fun goForward() = runCatching { activeTab?.session?.goForward() }
     fun reload() {
         activeTab?.crashCount = 0

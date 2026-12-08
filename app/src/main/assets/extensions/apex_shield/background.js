@@ -185,7 +185,10 @@
   function compileRule(rule) {
     if (rule.re !== undefined) return rule.re;
     try {
-      if (rule.pat.length > 1 && rule.pat.startsWith('/') && rule.pat.endsWith('/')) {
+      // Only full filter patterns may be regexes (/.../). Host-rule
+      // remainders are path patterns: "/t/" must match the literal path,
+      // never compile to the regex /t/ (which matches any URL with a "t").
+      if (!rule.hostRule && rule.pat.length > 1 && rule.pat.startsWith('/') && rule.pat.endsWith('/')) {
         rule.re = new RegExp(rule.pat.slice(1, -1));
       } else {
         rule.re = new RegExp(patternToRegExpSource(rule.pat, rule.hostRule), 'i');
