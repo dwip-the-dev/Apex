@@ -59,10 +59,10 @@ object TorBinaryInstaller {
         }
     }
 
-    private fun hasJarBinary(abi: String): Boolean =
-        runCatching {
-            openJarBinary(abi)?.use { it.read() >= 0 }
-        }.getOrDefault(false)
+    private fun hasJarBinary(abi: String): Boolean {
+        val stream = openJarBinary(abi) ?: return false
+        return stream.use { it.read() >= 0 }
+    }
 
     private fun openJarBinary(abi: String) =
         TorBinaryInstaller::class.java.getResourceAsStream("/$abi/libtor.so")
