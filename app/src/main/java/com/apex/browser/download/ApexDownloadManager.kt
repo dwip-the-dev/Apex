@@ -1,21 +1,40 @@
 package com.apex.browser.download
 
 import android.app.DownloadManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import com.apex.browser.MainActivity
+import com.apex.browser.R
 import com.apex.browser.data.DownloadEntry
 import com.apex.browser.data.PreferencesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Thin wrapper around Android's DownloadManager. GeckoView hands downloads to
- * the platform, which keeps them working even if the app is backgrounded.
+ * Downloads through Android's DownloadManager, but shows Apex's own
+ * notification with live progress, speed and remaining time.
+ *
+ * DownloadManager still does the transfer (so it keeps working in the
+ * background), while this class polls its query API once a second for active
+ * downloads, publishes [liveDownloads] for the in-app downloads screen, and
+ * updates one ongoing notification per download.
  */
 class ApexDownloadManager(
     private val context: Context,
@@ -24,16 +43,38 @@ class ApexDownloadManager(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    private val notifications = NotificationManagerCompat.from(context)
+    private val nextEntryId = AtomicLong(System.currentTimeMillis())
 
-    fun enqueue(url: String, suggestedName: String?, mimeType: String?) {
-        if (!url.startsWith("http", ignoreCase = true)) return
+    private val activeLock = Any()
+    private val activeDownloads = mutableMapOf<Long, DownloadEntry>()
+    private val lastPollById = mutableMapOf<Long, Pair<Long, Long>>()
+    private val missingPollsById = mutableMapOf<Long, Int>()
+
+    private val _liveDownloads = MutableStateFlow<List<DownloadEntry>>(emptyList())
+    val liveDownloads: StateFlow<List<DownloadEntry>> = _liveDownloads.asStateFlow()
+
+    init {
+        createNotificationChannel()
+        scope.launch {
+            while (isActive) {
+                pollActiveDownloads()
+                val hasActive = synchronized(activeLock) { activeDownloads.isNotEmpty() }
+                delay(if (hasActive) POLL_INTERVAL_MS else IDLE_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun enqueue(url: String, suggestedName: String?, mimeType: String?): DownloadEntry? {
+        if (!url.startsWith("http", ignoreCase = true)) return null
         val fileName = sanitizeName(
             suggestedName?.takeIf { it.isNotBlank() } ?: guessFileName(url)
         )
-        try {
+        return try {
             val request = DownloadManager.Request(Uri.parse(url))
                 .setTitle(fileName)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                // Apex posts its own progress notification; hide the system's.
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
 
             if (!mimeType.isNullOrBlank()) {
@@ -42,14 +83,21 @@ class ApexDownloadManager(
 
             val systemId = manager.enqueue(request)
             val entry = DownloadEntry(
-                id = System.currentTimeMillis(),
+                id = nextEntryId.incrementAndGet(),
                 systemId = systemId,
                 fileName = fileName,
-                url = url
+                url = url,
+                status = STATUS_QUEUED,
+                mimeType = mimeType
             )
+            synchronized(activeLock) { activeDownloads[entry.id] = entry }
+            publishLiveDownloads()
             scope.launch { prefs.addDownload(entry) }
+            notifyProgress(entry)
+            entry
         } catch (t: Throwable) {
             Log.e(TAG, "Unable to enqueue download", t)
+            null
         }
     }
 
@@ -62,7 +110,7 @@ class ApexDownloadManager(
             }
             val mime = runCatching {
                 manager.getMimeTypeForDownloadedFile(entry.systemId)
-            }.getOrNull() ?: "*/*"
+            }.getOrNull() ?: entry.mimeType ?: "*/*"
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -72,10 +120,309 @@ class ApexDownloadManager(
         }.onFailure { Log.w(TAG, "Unable to open download", it) }
     }
 
+    fun cancel(entry: DownloadEntry) {
+        runCatching { manager.remove(entry.systemId) }
+        notifications.cancel(notificationId(entry))
+        synchronized(activeLock) {
+            activeDownloads.remove(entry.id)
+            lastPollById.remove(entry.id)
+            missingPollsById.remove(entry.id)
+        }
+        publishLiveDownloads()
+        val cancelled = entry.copy(
+            status = STATUS_CANCELLED,
+            speedBytesPerSec = 0L,
+            etaSeconds = -1L,
+            error = null
+        )
+        scope.launch { prefs.updateDownload(cancelled) }
+    }
+
+    fun cancelById(entryId: Long) {
+        val entry = synchronized(activeLock) { activeDownloads[entryId] } ?: return
+        cancel(entry)
+    }
+
     fun remove(entry: DownloadEntry) {
         runCatching { manager.remove(entry.systemId) }
+        notifications.cancel(notificationId(entry))
+        synchronized(activeLock) {
+            activeDownloads.remove(entry.id)
+            lastPollById.remove(entry.id)
+            missingPollsById.remove(entry.id)
+        }
+        publishLiveDownloads()
         scope.launch { prefs.removeDownload(entry.id) }
     }
+
+    private fun createNotificationChannel() {
+        runCatching {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Downloads",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Download progress from Apex"
+                setShowBadge(false)
+            }
+            val system = context.getSystemService(NotificationManager::class.java)
+            system?.createNotificationChannel(channel)
+        }.onFailure { Log.w(TAG, "Unable to create download channel", it) }
+    }
+
+    private fun pollActiveDownloads() {
+        val snapshot = synchronized(activeLock) { activeDownloads.values.toList() }
+        if (snapshot.isEmpty()) return
+
+        val rows = queryRows(snapshot.map { it.systemId })
+        val finished = mutableListOf<DownloadEntry>()
+
+        snapshot.forEach { current ->
+            val row = rows[current.systemId]
+            if (row == null) {
+                val missing = synchronized(activeLock) {
+                    val count = (missingPollsById[current.id] ?: 0) + 1
+                    missingPollsById[current.id] = count
+                    count
+                }
+                if (missing > MAX_MISSING_POLLS) {
+                    finished += current.copy(
+                        status = STATUS_FAILED,
+                        speedBytesPerSec = 0L,
+                        etaSeconds = -1L,
+                        error = "Download is no longer available"
+                    )
+                }
+                return@forEach
+            }
+
+            synchronized(activeLock) { missingPollsById.remove(current.id) }
+            val now = System.currentTimeMillis()
+            val speed = computeSpeed(current, row.downloadedBytes, now)
+            val status = mapStatus(row.status)
+            val updated = current.copy(
+                status = status,
+                downloadedBytes = row.downloadedBytes.coerceAtLeast(0L),
+                totalBytes = row.totalBytes,
+                speedBytesPerSec = if (status == STATUS_DOWNLOADING) speed else 0L,
+                etaSeconds = if (status == STATUS_DOWNLOADING) {
+                    etaSeconds(row.downloadedBytes, row.totalBytes, speed)
+                } else {
+                    -1L
+                },
+                mimeType = row.mimeType ?: current.mimeType,
+                error = if (status == STATUS_FAILED) failureText(row.reason) else null
+            )
+
+            if (status == STATUS_COMPLETED || status == STATUS_FAILED) {
+                finished += updated
+            } else {
+                synchronized(activeLock) { activeDownloads[updated.id] = updated }
+                notifyProgress(updated)
+            }
+        }
+
+        if (finished.isNotEmpty()) {
+            synchronized(activeLock) {
+                finished.forEach { entry ->
+                    activeDownloads.remove(entry.id)
+                    lastPollById.remove(entry.id)
+                    missingPollsById.remove(entry.id)
+                }
+            }
+            finished.forEach { entry ->
+                notifyFinal(entry)
+                scope.launch {
+                    prefs.updateDownload(
+                        entry.copy(speedBytesPerSec = 0L, etaSeconds = -1L)
+                    )
+                }
+            }
+        }
+        publishLiveDownloads()
+    }
+
+    private fun queryRows(systemIds: List<Long>): Map<Long, Row> {
+        if (systemIds.isEmpty()) return emptyMap()
+        val rows = mutableMapOf<Long, Row>()
+        runCatching {
+            val query = DownloadManager.Query().setFilterById(*systemIds.toLongArray())
+            manager.query(query)?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+                val statusIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+                val reasonIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)
+                val downloadedIndex = cursor.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR
+                )
+                val totalIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val mimeIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val systemId = cursor.getLong(idIndex)
+                    rows[systemId] = Row(
+                        status = cursor.getInt(statusIndex),
+                        reason = cursor.getInt(reasonIndex),
+                        downloadedBytes = cursor.getLong(downloadedIndex),
+                        totalBytes = cursor.getLong(totalIndex),
+                        mimeType = cursor.getString(mimeIndex)
+                    )
+                }
+            }
+        }.onFailure { Log.w(TAG, "Unable to query download progress", it) }
+        return rows
+    }
+
+    private fun computeSpeed(current: DownloadEntry, downloadedBytes: Long, now: Long): Long {
+        val previous = synchronized(activeLock) {
+            val old = lastPollById[current.id]
+            lastPollById[current.id] = now to downloadedBytes
+            old
+        } ?: return current.speedBytesPerSec
+
+        val elapsedSeconds = (now - previous.first) / 1000f
+        if (elapsedSeconds <= 0f) return current.speedBytesPerSec
+        val delta = downloadedBytes - previous.second
+        if (delta < 0L) return 0L
+        val instant = (delta / elapsedSeconds).toLong()
+        return if (current.speedBytesPerSec <= 0L) {
+            instant
+        } else {
+            ((current.speedBytesPerSec * 0.5f) + (instant * 0.5f)).toLong()
+        }
+    }
+
+    private fun publishLiveDownloads() {
+        _liveDownloads.value = synchronized(activeLock) {
+            activeDownloads.values.sortedByDescending { it.createdAt }
+        }
+    }
+
+    private fun notifyProgress(entry: DownloadEntry) {
+        if (!notifications.areNotificationsEnabled()) return
+        runCatching {
+            val total = entry.totalBytes
+            val percent = percentOf(entry.downloadedBytes, total)
+            val builder = baseBuilder(entry)
+                .setContentText(progressText(entry))
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(downloadsPanelIntent(entry))
+            if (total > 0 && percent >= 0) {
+                builder.setProgress(100, percent, false)
+            } else {
+                builder.setProgress(0, 0, true)
+            }
+            builder.addAction(
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(context, R.drawable.ic_stat_download),
+                    "Cancel",
+                    cancelPendingIntent(entry)
+                ).build()
+            )
+            notifications.notify(notificationId(entry), builder.build())
+        }.onFailure { Log.w(TAG, "Unable to post download notification", it) }
+    }
+
+    private fun notifyFinal(entry: DownloadEntry) {
+        if (!notifications.areNotificationsEnabled()) return
+        runCatching {
+            val builder = baseBuilder(entry)
+                .setOngoing(false)
+                .setAutoCancel(true)
+                .setProgress(0, 0, false)
+            when (entry.status) {
+                STATUS_COMPLETED -> builder
+                    .setContentTitle(entry.fileName)
+                    .setContentText(
+                        "Download complete · ${formatBytes(entry.downloadedBytes)}"
+                    )
+                    .setContentIntent(openFilePendingIntent(entry))
+                STATUS_FAILED -> builder
+                    .setContentTitle(entry.fileName)
+                    .setContentText(entry.error ?: "Download failed. Tap to open Downloads.")
+                    .setContentIntent(downloadsPanelIntent(entry))
+            }
+            notifications.notify(notificationId(entry), builder.build())
+        }.onFailure { Log.w(TAG, "Unable to post final download notification", it) }
+    }
+
+    private fun baseBuilder(entry: DownloadEntry): NotificationCompat.Builder {
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle(entry.fileName)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setShowWhen(false)
+    }
+
+    private fun downloadsPanelIntent(entry: DownloadEntry): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            putExtra(EXTRA_OPEN_DOWNLOADS, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return PendingIntent.getActivity(
+            context,
+            notificationId(entry),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun openFilePendingIntent(entry: DownloadEntry): PendingIntent {
+        val uri = runCatching { manager.getUriForDownloadedFile(entry.systemId) }.getOrNull()
+        if (uri == null) return downloadsPanelIntent(entry)
+        val mime = runCatching {
+            manager.getMimeTypeForDownloadedFile(entry.systemId)
+        }.getOrNull() ?: entry.mimeType ?: "*/*"
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return PendingIntent.getActivity(
+            context,
+            notificationId(entry),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun cancelPendingIntent(entry: DownloadEntry): PendingIntent {
+        val intent = Intent(context, DownloadActionReceiver::class.java).apply {
+            action = DownloadActionReceiver.ACTION_CANCEL
+            putExtra(DownloadActionReceiver.EXTRA_DOWNLOAD_ID, entry.id)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            notificationId(entry) + 1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun notificationId(entry: DownloadEntry): Int {
+        val value = (entry.id % 1_000_000_007L).toInt()
+        return if (value == 0) 1 else value
+    }
+
+    private fun mapStatus(status: Int): String = when (status) {
+        DownloadManager.STATUS_PENDING -> STATUS_QUEUED
+        DownloadManager.STATUS_RUNNING -> STATUS_DOWNLOADING
+        DownloadManager.STATUS_PAUSED -> STATUS_PAUSED
+        DownloadManager.STATUS_SUCCESSFUL -> STATUS_COMPLETED
+        DownloadManager.STATUS_FAILED -> STATUS_FAILED
+        else -> STATUS_QUEUED
+    }
+
+    private data class Row(
+        val status: Int,
+        val reason: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val mimeType: String?
+    )
 
     private fun guessFileName(url: String): String {
         val segment = Uri.parse(url).lastPathSegment
@@ -90,5 +437,100 @@ class ApexDownloadManager(
 
     companion object {
         private const val TAG = "ApexDownloadManager"
+        private const val CHANNEL_ID = "apex_downloads"
+        private const val POLL_INTERVAL_MS = 1_000L
+        private const val IDLE_POLL_INTERVAL_MS = 2_000L
+        private const val MAX_MISSING_POLLS = 3
+
+        const val EXTRA_OPEN_DOWNLOADS = "com.apex.browser.OPEN_DOWNLOADS"
+
+        const val STATUS_QUEUED = "queued"
+        const val STATUS_DOWNLOADING = "downloading"
+        const val STATUS_PAUSED = "paused"
+        const val STATUS_COMPLETED = "completed"
+        const val STATUS_FAILED = "failed"
+        const val STATUS_CANCELLED = "cancelled"
+
+        fun percentOf(downloadedBytes: Long, totalBytes: Long): Int {
+            if (totalBytes <= 0L || downloadedBytes < 0L) return -1
+            return ((downloadedBytes * 100L) / totalBytes)
+                .coerceIn(0L, 100L)
+                .toInt()
+        }
+
+        fun etaSeconds(downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long): Long {
+            if (totalBytes <= downloadedBytes || speedBytesPerSec <= 0L) return -1L
+            val remaining = totalBytes - downloadedBytes
+            return (remaining + speedBytesPerSec - 1L) / speedBytesPerSec
+        }
+
+        fun progressText(entry: DownloadEntry): String {
+            return when (entry.status) {
+                STATUS_QUEUED -> "Waiting to start"
+                STATUS_PAUSED -> {
+                    val percent = percentOf(entry.downloadedBytes, entry.totalBytes)
+                    if (percent >= 0) "Paused · $percent%" else "Paused"
+                }
+                STATUS_COMPLETED -> "Download complete · ${formatBytes(entry.downloadedBytes)}"
+                STATUS_FAILED -> entry.error ?: "Download failed"
+                STATUS_CANCELLED -> "Cancelled"
+                else -> {
+                    val parts = mutableListOf<String>()
+                    val percent = percentOf(entry.downloadedBytes, entry.totalBytes)
+                    if (percent >= 0) parts += "$percent%"
+                    if (entry.totalBytes > 0L) {
+                        parts += "${formatBytes(entry.downloadedBytes)} of ${formatBytes(entry.totalBytes)}"
+                    } else if (entry.downloadedBytes > 0L) {
+                        parts += formatBytes(entry.downloadedBytes)
+                    }
+                    if (entry.speedBytesPerSec > 0L) {
+                        parts += "${formatBytes(entry.speedBytesPerSec)}/s"
+                    }
+                    val eta = entry.etaSeconds
+                    if (eta >= 0L) parts += "${formatEta(eta)} left"
+                    if (parts.isEmpty()) "Downloading…" else parts.joinToString(" · ")
+                }
+            }
+        }
+
+        fun formatBytes(bytes: Long): String {
+            if (bytes < 0L) return "Unknown size"
+            if (bytes < 1024L) return "$bytes B"
+            val units = listOf("KB", "MB", "GB", "TB")
+            var value = bytes.toDouble() / 1024.0
+            var unit = units[0]
+            for (index in 1 until units.size) {
+                if (value < 1024.0) break
+                value /= 1024.0
+                unit = units[index]
+            }
+            return String.format(java.util.Locale.US, "%.1f %s", value, unit)
+        }
+
+        fun formatEta(totalSeconds: Long): String {
+            if (totalSeconds < 0L) return ""
+            if (totalSeconds < 60L) return "${totalSeconds}s"
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
+            if (minutes < 60L) {
+                return if (seconds == 0L) "${minutes}m" else "${minutes}m ${seconds}s"
+            }
+            val hours = minutes / 60L
+            val remainingMinutes = minutes % 60L
+            return if (remainingMinutes == 0L) "${hours}h" else "${hours}h ${remainingMinutes}m"
+        }
+
+        fun failureText(reason: Int): String = when (reason) {
+            DownloadManager.ERROR_UNKNOWN -> "Unknown error"
+            DownloadManager.ERROR_FILE_ERROR -> "File error"
+            DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "Server returned an error"
+            DownloadManager.ERROR_HTTP_DATA_ERROR -> "Downloaded data error"
+            DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "Too many redirects"
+            DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Not enough storage"
+            DownloadManager.ERROR_DEVICE_NOT_FOUND -> "Storage not found"
+            DownloadManager.ERROR_CANNOT_RESUME -> "Cannot resume this download"
+            DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "File already exists"
+            else -> "Download failed"
+        }
     }
 }

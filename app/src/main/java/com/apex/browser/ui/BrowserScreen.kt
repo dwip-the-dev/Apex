@@ -103,6 +103,13 @@ private fun BrowserContent(
         addressFocused = false
     }
 
+    LaunchedEffect(viewModel.downloadsPanelRequested) {
+        if (viewModel.downloadsPanelRequested) {
+            panel = BrowserPanel.DOWNLOADS
+            viewModel.consumeDownloadsPanelRequest()
+        }
+    }
+
     val suggestions = remember(
         addressText,
         active?.url,

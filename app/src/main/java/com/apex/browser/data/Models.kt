@@ -24,7 +24,15 @@ data class DownloadEntry(
     val systemId: Long = -1L,
     val fileName: String,
     val url: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** queued, downloading, paused, completed, failed or cancelled. */
+    val status: String = "queued",
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val speedBytesPerSec: Long = 0L,
+    val etaSeconds: Long = -1L,
+    val mimeType: String? = null,
+    val error: String? = null
 )
 
 @Serializable

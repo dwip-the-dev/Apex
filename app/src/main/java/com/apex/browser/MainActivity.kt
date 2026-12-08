@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("com.apex.browser.OPEN_DOWNLOADS", false) == true) {
+            viewModel.requestDownloadsPanel()
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { viewModel.loadAddress(it) }
         }

@@ -35,6 +35,7 @@ import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
@@ -97,7 +98,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings = prefs.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val bookmarks = prefs.bookmarks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val history = prefs.history.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val downloadsList = prefs.downloads.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val downloadsList = combine(prefs.downloads, downloads.liveDownloads) { entries, live ->
+        val liveById = live.associateBy { it.id }
+        entries.map { entry -> liveById[entry.id] ?: entry }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val searchEngines = prefs.searchEngines.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
@@ -112,6 +116,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Page element the user long-pressed. */
     var contextLink by mutableStateOf<ContextLink?>(null)
+
+    /** Set when a download notification asked to open the downloads screen. */
+    var downloadsPanelRequested by mutableStateOf(false)
+        private set
 
     var isFullscreen by mutableStateOf(false)
         private set
@@ -285,8 +293,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .substringAfterLast('/')
                     .substringBefore('?')
                     .ifBlank { null }
-                downloads.enqueue(response.uri, name, null)
-                toast("Download started")
+                if (downloads.enqueue(response.uri, name, null) != null) {
+                    toast("Download started")
+                }
             }
 
             override fun onFullscreen(fullscreen: Boolean) {
@@ -734,8 +743,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadContextLink(context: Context) {
         val link = contextLink ?: return
-        downloads.enqueue(link.uri, link.uri.substringAfterLast('/'), null)
-        toast("Download started")
+        if (downloads.enqueue(link.uri, link.uri.substringAfterLast('/'), null) != null) {
+            toast("Download started")
+        }
         contextLink = null
     }
 
@@ -953,7 +963,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Downloads ----
 
     fun openDownload(entry: DownloadEntry) = downloads.open(entry)
+    fun cancelDownload(entry: DownloadEntry) = downloads.cancel(entry)
     fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
+
+    fun retryDownload(entry: DownloadEntry) {
+        if (downloads.enqueue(entry.url, entry.fileName, entry.mimeType) != null) {
+            toast("Download restarted")
+        }
+    }
+
+    fun requestDownloadsPanel() {
+        downloadsPanelRequested = true
+    }
+
+    fun consumeDownloadsPanelRequest() {
+        downloadsPanelRequested = false
+    }
 
     // ---- Search engines ----
 

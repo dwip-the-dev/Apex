@@ -212,6 +212,16 @@ class PreferencesRepository(context: Context) {
         writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
     }
 
+    suspend fun updateDownload(entry: DownloadEntry) {
+        val updated = if (_downloads.value.any { it.id == entry.id }) {
+            _downloads.value.map { if (it.id == entry.id) entry else it }
+        } else {
+            listOf(entry) + _downloads.value
+        }.sortedByDescending { it.createdAt }
+        _downloads.value = updated
+        writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
+    }
+
     suspend fun removeDownload(id: Long) {
         val updated = _downloads.value.filterNot { it.id == id }
         _downloads.value = updated
