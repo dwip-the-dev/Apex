@@ -378,6 +378,7 @@ fun NewTabPage(
 
             if (blockedSeries.any { it > 0 }) {
                 item {
+                    val chartColor = MaterialTheme.colorScheme.primary
                     Canvas(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(28.dp)) {
                         val maxValue = (blockedSeries.maxOrNull() ?: 1).coerceAtLeast(1)
                         val step = if (blockedSeries.size > 1) size.width / (blockedSeries.size - 1) else 0f
@@ -387,7 +388,7 @@ fun NewTabPage(
                             val y = size.height - (value.toFloat() / maxValue) * size.height
                             if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                         }
-                        drawPath(path, MaterialTheme.colorScheme.primary, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                        drawPath(path, chartColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
                     }
                 }
             }
