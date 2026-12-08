@@ -697,7 +697,10 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
             // During resume recreation Compose may release the old view
             // after the replacement has already bound the same session.
             // Only the currently attached view may deactivate/detach it;
-            // a stale release must not deactivate the live session.
+            // a stale release must not deactivate the live session. In
+            // particular, never call releaseSession() on a stale view
+            // whose session now belongs to the replacement view: Gecko
+            // would detach/clear that session from the new surface too.
             val wasActiveView = viewModel.detachGeckoView(view)
             android.util.Log.i(
                 "ApexResume",
@@ -705,8 +708,8 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
             )
             if (wasActiveView) {
                 runCatching { tab.session.setActive(false) }
+                runCatching { view.releaseSession() }
             }
-            runCatching { view.releaseSession() }
         }
     )
     }
