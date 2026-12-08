@@ -49,7 +49,8 @@ fun ReaderScreen(
     var engine by remember { mutableStateOf<TextToSpeech?>(null) }
 
     DisposableEffect(Unit) {
-        val tts = TextToSpeech(context) { status ->
+        lateinit var tts: TextToSpeech
+        tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine = tts
                 runCatching { tts.language = Locale.getDefault() }
