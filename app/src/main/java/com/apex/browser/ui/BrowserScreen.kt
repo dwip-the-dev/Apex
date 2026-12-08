@@ -668,6 +668,9 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    // Read during composition so a resume tick actually recomposes this
+    // host (and therefore runs AndroidView's update block below).
+    val currentResumeTick = resumeTick
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -686,9 +689,9 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         update = { view ->
             if (view.session !== tab.session) {
                 view.bindSession(tab)
-                lastResumeTick = resumeTick
-            } else if (resumeTick != lastResumeTick) {
-                lastResumeTick = resumeTick
+                lastResumeTick = currentResumeTick
+            } else if (currentResumeTick != lastResumeTick) {
+                lastResumeTick = currentResumeTick
                 view.rebindSession(tab)
             }
         },
@@ -829,6 +832,10 @@ private fun GeckoView.rebindSession(tab: BrowserTab) {
         }
         setSession(tab.session)
         tab.session.setActive(true)
+        // The pre-background surface is gone; ask Gecko for a fresh one
+        // instead of waiting for it to notice the invalid surface.
+        requestNewSurface()
+        invalidate()
         requestLayout()
     }.onFailure {
         android.util.Log.w("BrowserScreen", "Unable to rebind GeckoSession on resume", it)
