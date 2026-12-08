@@ -245,10 +245,47 @@
     return { cancel: true };
   }
 
+  // Debouncing (Brave-style): known redirector links are unwrapped straight
+  // to their destination on navigation, skipping the tracker hop entirely.
+  const DEBOUNCE_RULES = [
+    { host: 'google.com', path: '/url', prefix: false, param: 'q' },
+    { host: 'duckduckgo.com', path: '/l/', prefix: true, param: 'uddg' },
+    { host: 'l.facebook.com', path: '/l.php', prefix: false, param: 'u' },
+    { host: 'youtube.com', path: '/redirect', prefix: false, param: 'q' },
+    { host: 'out.reddit.com', path: '/', prefix: true, param: 'url' },
+    { host: 'linkedin.com', path: '/slink', prefix: false, param: 'url' },
+    { host: 'tiktok.com', path: '/link/v2', prefix: false, param: 'target' }
+  ];
+
+  function debounceRedirect(url) {
+    for (const rule of DEBOUNCE_RULES) {
+      const hostMatch = url.hostname === rule.host ||
+        url.hostname.endsWith('.' + rule.host);
+      if (!hostMatch) continue;
+      const pathMatch = rule.prefix
+        ? url.pathname.startsWith(rule.path)
+        : url.pathname === rule.path;
+      if (!pathMatch) continue;
+      const target = url.searchParams.get(rule.param);
+      if (!target) continue;
+      try {
+        const decoded = new URL(decodeURIComponent(target));
+        if (decoded.protocol === 'http:' || decoded.protocol === 'https:') {
+          return decoded.href;
+        }
+      } catch (e) { /* not a URL: keep the original navigation */ }
+    }
+    return null;
+  }
+
   function shouldBlockRequest(details) {
     try {
       if (details.type === 'main_frame') {
         if (details.tabId >= 0) tabMainUrls.set(details.tabId, details.url);
+        try {
+          const debounced = debounceRedirect(new URL(details.url));
+          if (debounced) return { redirectUrl: debounced };
+        } catch (e) { /* fall through to the normal allow below */ }
         return {};
       }
       const url = new URL(details.url);

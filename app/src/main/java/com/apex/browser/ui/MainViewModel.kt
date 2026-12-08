@@ -51,6 +51,35 @@ import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.lang.ref.WeakReference
 
+/** Strips known tracking query parameters from URLs (pure, unit-tested). */
+object CleanLink {
+    private val TRACKING_KEYS = setOf(
+        "fbclid", "gclid", "dclid", "msclkid", "twclid", "yclid", "igshid",
+        "ref_src", "vero_id", "wbraid", "gbraid", "mc_cid", "mc_eid",
+        "mkt_tok", "_ga", "_gl", "s_cid", "cmpid"
+    )
+
+    fun clean(url: String): String {
+        val hashIndex = url.indexOf('#')
+        val fragment = if (hashIndex >= 0) url.substring(hashIndex) else ""
+        val withoutFragment = if (hashIndex >= 0) url.substring(0, hashIndex) else url
+        val queryIndex = withoutFragment.indexOf('?')
+        if (queryIndex < 0) return url
+        val base = withoutFragment.substring(0, queryIndex)
+        val query = withoutFragment.substring(queryIndex + 1)
+        if (query.isEmpty()) return base + fragment
+        val kept = query.split('&').filter { part ->
+            if (part.isEmpty()) {
+                false
+            } else {
+                val key = part.substringBefore('=').lowercase()
+                !(key.startsWith("utm_") || key in TRACKING_KEYS)
+            }
+        }
+        return if (kept.isEmpty()) base + fragment else base + "?" + kept.joinToString("&") + fragment
+    }
+}
+
 class BrowserTab(
     val id: Long,
     val isPrivate: Boolean,
@@ -123,6 +152,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val tabs = mutableStateListOf<BrowserTab>()
     val closedTabs = mutableStateListOf<ClosedTab>()
+    val jsBlockedHosts = mutableStateListOf<String>().apply { addAll(prefs.jsBlockedHosts()) }
     var activeTab by mutableStateOf<BrowserTab?>(null)
         private set
 
@@ -155,6 +185,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Local PDF file currently open in the editor, if any. */
     var editingPdfPath by mutableStateOf<String?>(null)
+        private set
+
+    var readerData by mutableStateOf<ReaderData?>(null)
         private set
 
     var isFullscreen by mutableStateOf(false)
@@ -1113,6 +1146,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Link copied")
     }
 
+    fun copyCleanLink(context: Context, uri: String? = null) {
+        val value = uri ?: activeTab?.url ?: return
+        if (value.isBlank()) return
+        val cleaned = CleanLink.clean(value)
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("link", cleaned))
+        toast(if (cleaned == value) "Link copied (no trackers found)" else "Clean link copied")
+    }
+
     fun openExternally(context: Context) {
         val url = activeTab?.url ?: return
         try {
@@ -1655,6 +1697,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             tab.session.settings.useTrackingProtection = s.shieldsEnabled && s.blockTrackers
         }
+        applyJsSetting(tab)
+    }
+
+    private fun applyJsSetting(tab: BrowserTab) {
+        val host = runCatching { Uri.parse(tab.url).host }.getOrNull() ?: return
+        runCatching {
+            tab.session.settings.allowJavascript = !jsBlockedHosts.contains(host)
+        }
+    }
+
+    fun isJavaScriptBlockedForActiveTab(): Boolean {
+        val host = activeTab?.url?.let {
+            runCatching { Uri.parse(it).host }.getOrNull()
+        } ?: return false
+        return jsBlockedHosts.contains(host)
+    }
+
+    fun toggleBlockJavaScript() {
+        val tab = activeTab ?: return
+        val host = runCatching { Uri.parse(tab.url).host }.getOrNull()
+        if (host.isNullOrBlank()) {
+            toast("Open a website first")
+            return
+        }
+        val blocked = !jsBlockedHosts.contains(host)
+        if (blocked) {
+            jsBlockedHosts.add(host)
+        } else {
+            jsBlockedHosts.remove(host)
+        }
+        prefs.setJsBlockedHost(host, blocked)
+        applyJsSetting(tab)
+        reload(tab)
+        toast(if (blocked) "JavaScript blocked for $host" else "JavaScript allowed for $host")
+    }
+
+    fun openReader() {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) return
+        toast("Opening reader…")
+        runCatching {
+            tab.session.sessionPageExtractor.getPageContent().accept(
+                { content ->
+                    readerData = ReaderData(tab.title, tab.url, content.orEmpty())
+                },
+                { toast("Couldn't extract reader text") }
+            )
+        }.onFailure { toast("Couldn't extract reader text") }
+    }
+
+    fun closeReader() {
+        readerData = null
     }
 
     companion object {

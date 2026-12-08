@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
@@ -128,6 +129,21 @@ fun MenuSheet(
     val pageActions = listOf(
         RowAction(if (translated) "Show original" else "Translate page", Icons.Default.Search) {
             viewModel.toggleTranslatePage()
+            onDismiss()
+        },
+        RowAction("Reader mode", Icons.Default.Info) {
+            viewModel.openReader()
+            onDismiss()
+        },
+        RowAction(
+            if (viewModel.isJavaScriptBlockedForActiveTab()) "Allow JavaScript" else "Block JavaScript",
+            Icons.Default.Lock
+        ) {
+            viewModel.toggleBlockJavaScript()
+            onDismiss()
+        },
+        RowAction("Copy clean link", Icons.Default.Share) {
+            viewModel.copyCleanLink(context)
             onDismiss()
         },
         RowAction("Find in page", Icons.Default.Search) {

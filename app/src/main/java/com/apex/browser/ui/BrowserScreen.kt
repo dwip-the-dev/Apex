@@ -562,6 +562,12 @@ private fun BrowserContent(
             }
         }
 
+        viewModel.readerData?.let { reader ->
+            ReaderScreen(
+                data = reader,
+                onClose = { viewModel.closeReader() }
+            )
+        }
         viewModel.editingPdfPath?.let { path ->
             PdfEditorScreen(
                 filePath = path,

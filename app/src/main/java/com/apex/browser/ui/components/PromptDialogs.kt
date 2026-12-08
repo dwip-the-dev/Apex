@@ -304,6 +304,13 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Copy link") }
+                TextButton(
+                    onClick = {
+                        viewModel.copyCleanLink(context, link.uri)
+                        viewModel.contextLink = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Copy clean link") }
                 if (link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
                     TextButton(
                         onClick = { viewModel.openMediaViewer(link.mediaUri) },

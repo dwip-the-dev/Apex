@@ -42,6 +42,7 @@ class PreferencesRepository(context: Context) {
         const val WEB_FONTS_ENABLED = "web_fonts_enabled"
         const val DOH_ENABLED = "doh_enabled"
         const val FORCE_DARK_SITES = "force_dark_sites"
+        const val JS_BLOCKED_HOSTS = "js_blocked_hosts"
 
         const val BOOKMARKS = "bookmarks_json"
         const val HISTORY = "history_json"
@@ -159,6 +160,15 @@ class PreferencesRepository(context: Context) {
     suspend fun setDohEnabled(value: Boolean) = updateSettings { it.copy(dohEnabled = value) }
     suspend fun setForceDarkSites(value: Boolean) =
         updateSettings { it.copy(forceDarkSites = value) }
+
+    fun jsBlockedHosts(): Set<String> =
+        prefs.getStringSet(Keys.JS_BLOCKED_HOSTS, emptySet())?.toSet() ?: emptySet()
+
+    fun setJsBlockedHost(host: String, blocked: Boolean) {
+        val updated = jsBlockedHosts().toMutableSet()
+        if (blocked) updated += host else updated -= host
+        prefs.edit().putStringSet(Keys.JS_BLOCKED_HOSTS, updated).apply()
+    }
     suspend fun setWebFontsEnabled(value: Boolean) = updateSettings { it.copy(webFontsEnabled = value) }
 
     // ---- Bookmarks ----
