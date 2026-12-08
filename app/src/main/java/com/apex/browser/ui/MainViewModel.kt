@@ -38,6 +38,7 @@ import com.apex.browser.tor.TorConfig
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.tor.TorApplied
 import com.apex.browser.tor.TorController
+import com.apex.browser.tor.engine.TorEngineSource
 import com.apex.browser.tor.engine.TorProcessSupervisor
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
@@ -292,10 +293,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Tor: sync config to the Shield extension proxy (per-site
-        // isolation) and ask Orbot to start when this process runs on Tor.
+        // isolation) and start the selected daemon when this process
+        // runs on Tor (built-in by default since Part 4, else Orbot).
         engine?.let { eng ->
             eng.sendTorConfig(prefs.currentSettings())
-            if (eng.torApplied) tor.autoStartOrbot(app)
+            if (eng.torApplied && !tor.restartPending()) {
+                if (prefs.currentSettings().torEngineSource == TorEngineSource.BUILTIN) {
+                    tor.startBuiltinTor(app)
+                } else {
+                    tor.autoStartOrbot(app)
+                }
+            }
         }
         viewModelScope.launch {
             kotlinx.coroutines.delay(500)

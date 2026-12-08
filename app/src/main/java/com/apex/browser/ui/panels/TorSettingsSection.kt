@@ -130,7 +130,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf("Orbot" to TorEngineSource.ORBOT, "Built-in" to TorEngineSource.BUILTIN)
+                listOf("Built-in" to TorEngineSource.BUILTIN, "Orbot" to TorEngineSource.ORBOT)
                     .forEach { (label, source) ->
                         val selected = settings.torEngineSource == source
                         Surface(
@@ -195,9 +195,10 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                 ) { Text("Stop built-in tor") }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "The built-in daemon (tor 0.4.8, Part 2) now ships in the APK: " +
+                    "Built-in is the default daemon (tor 0.4.8 ships in the APK): " +
                         "install it once, then start it here — no Orbot needed. " +
-                        "Built-in tor and Orbot both use port 9050 — run one at a time.",
+                        "Orbot remains available as an alternative. Built-in tor " +
+                        "and Orbot both use port 9050 — run one at a time.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
@@ -280,13 +281,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Show torrc snippet") }
             Spacer(Modifier.height(14.dp))
-            Text(
-                if (tor.orbotInstalled) "Orbot: installed" else "Orbot: not installed",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp
-            )
             tor.statusMessage?.let { message ->
-                Spacer(Modifier.height(4.dp))
                 Text(
                     message,
                     color = if (tor.confirmed) {
@@ -296,19 +291,27 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                     },
                     fontSize = 12.sp
                 )
+                Spacer(Modifier.height(4.dp))
             }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = { tor.startOrbot(context) },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Start Orbot") }
-                OutlinedButton(
-                    onClick = { tor.openOrbot(context) },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Open Orbot") }
+            if (settings.torEngineSource == TorEngineSource.ORBOT) {
+                Text(
+                    if (tor.orbotInstalled) "Orbot: installed" else "Orbot: not installed",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { tor.startOrbot(context) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Start Orbot") }
+                    OutlinedButton(
+                        onClick = { tor.openOrbot(context) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Open Orbot") }
+                }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = { tor.testConnection() },

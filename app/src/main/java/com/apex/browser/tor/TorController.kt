@@ -224,8 +224,22 @@ class TorController(
         }
     }
 
-    /** Rotates to a fresh Tor circuit (new exit node/IP) via Orbot NEWNYM. */
+    /** Rotates to a fresh Tor circuit (new exit node/IP). */
     fun newCircuit(context: Context) {
+        // Built-in daemon: NEWNYM goes over its own control port.
+        if (currentSettings().torEngineSource == com.apex.browser.tor.engine.TorEngineSource.BUILTIN) {
+            val supervisor = builtinSupervisor
+            if (supervisor == null || !supervisor.isRunning) {
+                toast("Built-in tor is not running — start it first")
+                return
+            }
+            supervisor.newCircuit()
+            confirmed = false
+            exitIp = null
+            statusMessage = "New circuit requested. Test again to see the new exit IP."
+            toast("Requested a new Tor circuit")
+            return
+        }
         refreshOrbot(context)
         if (!orbotInstalled) {
             toast("Orbot is not installed — install it to use Tor circuits")

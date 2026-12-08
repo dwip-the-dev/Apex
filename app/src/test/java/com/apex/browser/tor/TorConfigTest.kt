@@ -9,6 +9,11 @@ import org.junit.Test
 class TorConfigTest {
 
     @Test
+    fun builtInDaemonIsTheDefaultEngineSource() {
+        assertEquals("builtin", com.apex.browser.data.AppSettings().torEngineSource)
+    }
+
+    @Test
     fun normalizesHostsAndStripsPortsAndSchemes() {
         assertEquals("127.0.0.1", TorConfig.normalizeHost(" 127.0.0.1 "))
         assertEquals("127.0.0.1", TorConfig.normalizeHost("127.0.0.1:9050"))

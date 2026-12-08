@@ -147,8 +147,12 @@ separate Orbot app. Parts:
   your bridge lines use, and the supervisor warns when a needed
   transport binary is missing. Bridges configured in Apex now work
   with the built-in daemon — no Orbot round-trip.
-- **Part 4 — make built-in the default** once Parts 2–3 verify on
-  device; Orbot stays selectable.
+- **Part 4 — built-in by default (this build):** new installs (and
+  anyone who never picked a source) use the built-in daemon;
+  Apex auto-starts it on launch when Tor routing is applied and no
+  restart is pending. Orbot stays selectable as an alternative.
+  Circuit rotation goes over the built-in daemon's own control port
+  (`SIGNAL NEWNYM`) when built-in is selected.
 
 Note: built-in tor and Orbot both bind SOCKS 9050 / control 9051 —
 run one daemon at a time.
@@ -170,12 +174,13 @@ run one daemon at a time.
 | Built-in engine Part 1: installer + torrc + control client + supervisor | ✅ done (daemon host complete) |
 | Built-in engine Part 2: tor binary ships in APK (0.4.8, arm64/x86_64) | ✅ done |
 | Built-in engine Part 3: obfs4 + Snowflake transports | ✅ done (obfs4 via Maven; Snowflake built in CI, best-effort) |
+| Built-in engine Part 4: built-in is the default daemon | ✅ done |
 | Onion *service* hosting | n/a — browsers don't host services |
 
-Roughly **92%** of a complete browser Tor integration: the built-in
-daemon + transports now work without Orbot; remaining work is
-making built-in the default (Part 4) and on-device verification
-passes (bootstrap, bridges, isolation).
+Roughly **95%** of a complete browser Tor integration: the last
+functional part (Part 4) is in. What remains is on-device
+verification (built-in bootstrap, bridges, isolation, Snowflake CI
+binary) and keeping tor updated in the bundled artifacts.
 
 ## Code map (`app/src/main/java/com/apex/browser/tor/`)
 

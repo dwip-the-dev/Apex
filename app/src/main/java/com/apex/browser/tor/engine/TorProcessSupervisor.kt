@@ -167,6 +167,20 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
         )
     }
 
+    /** Rotates to a fresh circuit (new exit) via the control port. */
+    fun newCircuit() {
+        scope.launch {
+            val ok = controlClient?.signalNewNym() ?: false
+            state = state.copy(
+                message = if (ok) {
+                    "New circuit requested. Test again to see the new exit IP."
+                } else {
+                    "Could not reach the built-in tor control port"
+                }
+            )
+        }
+    }
+
     fun stop() {
         val running = process ?: run {
             state = state.copy(phase = TorEnginePhase.STOPPED, bootstrapPercent = 0)

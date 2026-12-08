@@ -309,7 +309,7 @@ class PreferencesRepository(context: Context) {
                 .let { TorConfig.normalizePort(it) ?: TorConfig.DEFAULT_PORT },
             torBridgeLines = prefs.getString(Keys.TOR_BRIDGE_LINES, "") ?: "",
             torIsolatePerSite = prefs.getBoolean(Keys.TOR_ISOLATE_PER_SITE, false),
-            torEngineSource = prefs.getString(Keys.TOR_ENGINE_SOURCE, "orbot") ?: "orbot"
+            torEngineSource = prefs.getString(Keys.TOR_ENGINE_SOURCE, "builtin") ?: "builtin"
         )
     }
 
