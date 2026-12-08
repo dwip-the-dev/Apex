@@ -343,10 +343,10 @@ private fun PdfEditorPage(
                     .pointerInput(tool, color, pageIndex) {
                         when (tool) {
                             PdfTool.DRAW -> detectDragGestures(
-                                onDragStart = { change ->
+                                onDragStart = { offset ->
                                     currentStroke = listOf(
-                                        change.position.x / size.width.coerceAtLeast(1) to
-                                            change.position.y / size.height.coerceAtLeast(1)
+                                        offset.x / size.width.coerceAtLeast(1) to
+                                            offset.y / size.height.coerceAtLeast(1)
                                     )
                                 },
                                 onDrag = { change, _ ->
@@ -397,7 +397,7 @@ private fun PdfEditorPage(
                             drawContext.canvas.nativeCanvas.apply {
                                 val paint = Paint().apply {
                                     isAntiAlias = true
-                                    color = annotation.color.toArgb()
+                                    setColor(annotation.color.toArgb())
                                     textSize = annotation.sizeFrac * width
                                     typeface = if (annotation.signature) {
                                         Typeface.create(Typeface.SERIF, Typeface.ITALIC)
@@ -430,7 +430,7 @@ private fun renderPage(renderer: PdfRenderer, index: Int, targetWidth: Int): Pai
                 val width = (page.width * scale).toInt().coerceAtLeast(1)
                 val height = (page.height * scale).toInt().coerceAtLeast(1)
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                page.render(bitmap, null, null, PdfRenderer.RENDER_MODE_FOR_DISPLAY)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap.asImageBitmap() to (page.width.toFloat() / page.height.coerceAtLeast(1))
             } finally {
                 page.close()
@@ -461,7 +461,7 @@ private fun saveEditedPdf(
                     (page.height * scale).toInt().coerceAtLeast(1),
                     Bitmap.Config.ARGB_8888
                 )
-                page.render(bitmap, null, null, PdfRenderer.RENDER_MODE_FOR_DISPLAY)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 canvas.drawBitmap(
                     bitmap,
                     null,
