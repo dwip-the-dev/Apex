@@ -77,6 +77,11 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
     val runtime: GeckoRuntime
 
+    /** Tor routing captured at runtime creation (proxy prefs are startup-only). */
+    val torApplied: Boolean = initial.torEnabled
+    val torSocksHostApplied: String = initial.torSocksHost
+    val torSocksPortApplied: Int = initial.torSocksPort
+
     private var shieldExtension: WebExtension? = null
 
     init {
@@ -128,7 +133,8 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             .setLnaBlocking(true)
             .setLnaBlockTrackers(true)
             .trustedRecursiveResolverMode(
-                if (initial.dohEnabled) GeckoRuntimeSettings.TRR_MODE_ONLY
+                // DoH would leak DNS outside Tor, so Tor always wins.
+                if (initial.dohEnabled && !initial.torEnabled) GeckoRuntimeSettings.TRR_MODE_ONLY
                 else GeckoRuntimeSettings.TRR_MODE_OFF
             )
             .trustedRecursiveResolverUri("https://cloudflare-dns.com/dns-query")
@@ -523,9 +529,24 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             append("  dom.security.https_first: ${BrowserFeatureFlags.HTTPS_FIRST}\n")
             append("  security.pki.crlite_mode: 2\n")
             // DNS over HTTPS (Cloudflare) when enabled; system DNS otherwise.
-            append("  network.trr.mode: ${if (s.dohEnabled) 2 else 0}\n")
+            // Tor disables DoH entirely: DNS must stay inside the proxy.
+            append("  network.trr.mode: ${if (s.dohEnabled && !s.torEnabled) 2 else 0}\n")
             append("  network.trr.uri: https://cloudflare-dns.com/dns-query\n")
             append("  network.trr.bootstrapAddress: 1.1.1.1\n")
+            // Network engine: Tor routes every page load through the SOCKS5
+            // proxy (Orbot by default) with remote DNS, so .onion names are
+            // resolved by Tor and never leak to the local resolver. If the
+            // proxy is down, loads fail closed instead of falling back direct.
+            if (s.torEnabled) {
+                append("  network.proxy.type: 1\n")
+                append("  network.proxy.socks: \"${s.torSocksHost}\"\n")
+                append("  network.proxy.socks_port: ${s.torSocksPort}\n")
+                append("  network.proxy.socks_version: 5\n")
+                append("  network.proxy.socks_remote_dns: true\n")
+                append("  network.proxy.allow_extensions: false\n")
+            } else {
+                append("  network.proxy.type: 0\n")
+            }
             append("  ui.systemUsesDarkTheme: ${s.forceDarkSites}\n")
             // Bundled unsigned Apex Shield extension
             append("  xpinstall.signatures.required: false\n")

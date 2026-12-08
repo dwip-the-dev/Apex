@@ -60,7 +60,11 @@ data class AppSettings(
     val httpsOnly: Boolean = false,
     val webFontsEnabled: Boolean = true,
     val dohEnabled: Boolean = false,
-    val forceDarkSites: Boolean = false
+    val forceDarkSites: Boolean = false,
+    val torEnabled: Boolean = false,
+    /** SOCKS5 endpoint of the Tor daemon (Orbot by default). */
+    val torSocksHost: String = "127.0.0.1",
+    val torSocksPort: Int = 9050
 )
 
 @Serializable

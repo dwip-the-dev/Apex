@@ -1,0 +1,85 @@
+package com.apex.browser.data
+
+/**
+ * Pure helpers for the Tor network engine. Tor traffic goes through a
+ * SOCKS5 proxy (Orbot by default at 127.0.0.1:9050) with remote DNS, so
+ * `.onion` names are resolved by Tor instead of leaking to the local DNS
+ * resolver. Bridges are configured inside Orbot (or in a custom Tor
+ * daemon's torrc); Apex only needs the SOCKS endpoint.
+ */
+object TorConfig {
+    const val ORBOT_PACKAGE = "org.torproject.android"
+    const val ORBOT_ALPHA_PACKAGE = "org.torproject.androidalpha"
+    const val DEFAULT_HOST = "127.0.0.1"
+    const val DEFAULT_PORT = 9050
+
+    /** Returns a cleaned host, or null when it cannot be a SOCKS endpoint. */
+    fun normalizeHost(raw: String): String? {
+        var host = raw.trim().lowercase()
+        // Accept a pasted "socks5://host:port" style value.
+        host = host.removePrefix("socks5://").removePrefix("socks4://").removePrefix("socks://")
+        host = host.substringBefore('/').substringBefore('?').substringBefore('#')
+        // Strip a trailing :port (the port is configured separately),
+        // but leave a bracketed IPv6 literal alone.
+        if (!host.startsWith("[") && host.count { it == ':' } == 1) {
+            host = host.substringBefore(':')
+        }
+        host = host.trimEnd('.')
+        if (host.isEmpty() || host.length > 253) return null
+        if (host.any { it.isWhitespace() }) return null
+        val allowed = host.all { c ->
+            c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '-' || c == '_' ||
+                c == '[' || c == ']' || c == ':'
+        }
+        if (!allowed) return null
+        return host
+    }
+
+    fun normalizePort(raw: Int): Int? = raw.takeIf { it in 1..65535 }
+
+    fun normalizePort(raw: String): Int? = raw.trim().toIntOrNull()?.let { normalizePort(it) }
+
+    /** Host part of a URL or bare host[:port][/path], lowercased, no port. */
+    fun hostOf(urlOrHost: String): String {
+        var s = urlOrHost.trim()
+        val schemeEnd = s.indexOf("://")
+        if (schemeEnd >= 0) s = s.substring(schemeEnd + 3)
+        val at = s.lastIndexOf('@')
+        if (at >= 0) s = s.substring(at + 1)
+        s = s.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (!s.startsWith("[") && s.count { it == ':' } == 1) {
+            s = s.substringBefore(':')
+        }
+        return s.trimEnd('.').trim().lowercase()
+    }
+
+    /**
+     * True for any `.onion` name (v2 or v3). This is the fail-closed guard:
+     * an onion name must never be sent to a local DNS resolver, so it is
+     * blocked unless Tor routing is actually applied.
+     */
+    fun isOnionUrl(urlOrHost: String): Boolean = hostOf(urlOrHost).endsWith(".onion")
+
+    /**
+     * True only for syntactically valid onion addresses: a 16-char (v2) or
+     * 56-char (v3) base32 label in front of `.onion`.
+     */
+    fun isValidOnionHost(host: String): Boolean {
+        val name = hostOf(host)
+        if (!name.endsWith(".onion")) return false
+        val label = name.removeSuffix(".onion")
+        if (label.length != 16 && label.length != 56) return false
+        return label.all { it in 'a'..'z' || it in '2'..'7' }
+    }
+
+    /**
+     * Schemeless `.onion` input is loaded over http://: onion transport is
+     * already encrypted end-to-end by Tor, and many onion services have no
+     * TLS certificate, so forcing https would break them.
+     */
+    fun withOnionScheme(input: String): String {
+        val trimmed = input.trim()
+        if (trimmed.contains("://")) return trimmed
+        return if (isOnionUrl(trimmed)) "http://$trimmed" else trimmed
+    }
+}

@@ -43,6 +43,9 @@ class PreferencesRepository(context: Context) {
         const val DOH_ENABLED = "doh_enabled"
         const val FORCE_DARK_SITES = "force_dark_sites"
         const val JS_BLOCKED_HOSTS = "js_blocked_hosts"
+        const val TOR_ENABLED = "tor_enabled"
+        const val TOR_SOCKS_HOST = "tor_socks_host"
+        const val TOR_SOCKS_PORT = "tor_socks_port"
 
         const val BOOKMARKS = "bookmarks_json"
         const val HISTORY = "history_json"
@@ -160,6 +163,12 @@ class PreferencesRepository(context: Context) {
     suspend fun setDohEnabled(value: Boolean) = updateSettings { it.copy(dohEnabled = value) }
     suspend fun setForceDarkSites(value: Boolean) =
         updateSettings { it.copy(forceDarkSites = value) }
+
+    suspend fun setTorEnabled(value: Boolean) =
+        updateSettings { it.copy(torEnabled = value) }
+
+    suspend fun setTorSocks(host: String, port: Int) =
+        updateSettings { it.copy(torSocksHost = host, torSocksPort = port) }
 
     fun jsBlockedHosts(): Set<String> =
         prefs.getStringSet(Keys.JS_BLOCKED_HOSTS, emptySet())?.toSet() ?: emptySet()
@@ -279,7 +288,12 @@ class PreferencesRepository(context: Context) {
             httpsOnly = prefs.getBoolean(Keys.HTTPS_ONLY, false),
             webFontsEnabled = prefs.getBoolean(Keys.WEB_FONTS_ENABLED, true),
             dohEnabled = prefs.getBoolean(Keys.DOH_ENABLED, false),
-            forceDarkSites = prefs.getBoolean(Keys.FORCE_DARK_SITES, false)
+            forceDarkSites = prefs.getBoolean(Keys.FORCE_DARK_SITES, false),
+            torEnabled = prefs.getBoolean(Keys.TOR_ENABLED, false),
+            torSocksHost = prefs.getString(Keys.TOR_SOCKS_HOST, TorConfig.DEFAULT_HOST)
+                ?: TorConfig.DEFAULT_HOST,
+            torSocksPort = prefs.getInt(Keys.TOR_SOCKS_PORT, TorConfig.DEFAULT_PORT)
+                .let { TorConfig.normalizePort(it) ?: TorConfig.DEFAULT_PORT }
         )
     }
 
@@ -299,6 +313,9 @@ class PreferencesRepository(context: Context) {
             .putBoolean(Keys.WEB_FONTS_ENABLED, updated.webFontsEnabled)
             .putBoolean(Keys.DOH_ENABLED, updated.dohEnabled)
             .putBoolean(Keys.FORCE_DARK_SITES, updated.forceDarkSites)
+            .putBoolean(Keys.TOR_ENABLED, updated.torEnabled)
+            .putString(Keys.TOR_SOCKS_HOST, updated.torSocksHost)
+            .putInt(Keys.TOR_SOCKS_PORT, updated.torSocksPort)
             .apply()
     }
 

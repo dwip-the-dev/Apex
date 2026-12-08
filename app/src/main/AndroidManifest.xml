@@ -87,6 +87,9 @@
     </application>
 
     <queries>
+        <!-- Tor network engine: detect/launch Orbot on Android 11+ -->
+        <package android:name="org.torproject.android" />
+        <package android:name="org.torproject.androidalpha" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" />

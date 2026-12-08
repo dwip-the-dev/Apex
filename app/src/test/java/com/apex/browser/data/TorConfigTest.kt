@@ -1,0 +1,69 @@
+package com.apex.browser.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TorConfigTest {
+
+    @Test
+    fun normalizesHostsAndStripsPortsAndSchemes() {
+        assertEquals("127.0.0.1", TorConfig.normalizeHost(" 127.0.0.1 "))
+        assertEquals("127.0.0.1", TorConfig.normalizeHost("127.0.0.1:9050"))
+        assertEquals("localhost", TorConfig.normalizeHost("socks5://localhost:9050"))
+        assertEquals("my.tor.host", TorConfig.normalizeHost("MY.TOR.HOST."))
+        assertEquals("[::1]", TorConfig.normalizeHost("[::1]"))
+    }
+
+    @Test
+    fun rejectsBadHostsAndPorts() {
+        assertNull(TorConfig.normalizeHost(""))
+        assertNull(TorConfig.normalizeHost("not a host"))
+        assertNull(TorConfig.normalizeHost("bad host!"))
+        assertEquals(9050, TorConfig.normalizePort(9050))
+        assertNull(TorConfig.normalizePort(0))
+        assertNull(TorConfig.normalizePort(65536))
+        assertNull(TorConfig.normalizePort(-1))
+        assertEquals(8118, TorConfig.normalizePort("8118"))
+        assertNull(TorConfig.normalizePort("eighty"))
+    }
+
+    @Test
+    fun detectsOnionUrlsLooselyForTheFailClosedGuard() {
+        assertTrue(TorConfig.isOnionUrl("http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/path"))
+        assertTrue(TorConfig.isOnionUrl("example.onion"))
+        assertTrue(TorConfig.isOnionUrl("https://user:pw@abc.onion:8080/x?q=1"))
+        assertTrue(TorConfig.isOnionUrl("ABC.ONION."))
+        assertFalse(TorConfig.isOnionUrl("https://example.com/onion"))
+        assertFalse(TorConfig.isOnionUrl("https://onion.example.com/"))
+        assertFalse(TorConfig.isOnionUrl("notonion.com"))
+    }
+
+    @Test
+    fun validatesOnionAddressShapes() {
+        // 56-char v3 label (base32: a-z, 2-7).
+        assertTrue(TorConfig.isValidOnionHost("a".repeat(56) + ".onion"))
+        // 16-char v2 label.
+        assertTrue(TorConfig.isValidOnionHost("abcdefgh23456723.onion"))
+        assertFalse(TorConfig.isValidOnionHost("short.onion"))
+        // '0', '1', '8', '9' are not in the onion base32 alphabet.
+        assertFalse(TorConfig.isValidOnionHost("a".repeat(55) + "0.onion"))
+        assertFalse(TorConfig.isValidOnionHost("example.com"))
+    }
+
+    @Test
+    fun schemelessOnionInputGetsHttpScheme() {
+        assertEquals("http://abc.onion/path", TorConfig.withOnionScheme("abc.onion/path"))
+        assertEquals("https://abc.onion/", TorConfig.withOnionScheme("https://abc.onion/"))
+        assertEquals("example.com", TorConfig.withOnionScheme("example.com"))
+    }
+
+    @Test
+    fun hostOfHandlesUrlsUserinfoAndPorts() {
+        assertEquals("example.com", TorConfig.hostOf("https://user@example.com:8443/a?b=c"))
+        assertEquals("example.com", TorConfig.hostOf("example.com:8080/x"))
+        assertEquals("abc.onion", TorConfig.hostOf("http://abc.onion"))
+    }
+}

@@ -230,6 +230,7 @@ fun AddressBar(
     shieldsEnabled: Boolean,
     isLoading: Boolean,
     isSecure: Boolean,
+    torActive: Boolean = false,
     progress: Int,
     tabCount: Int,
     onBack: () -> Unit,
@@ -329,6 +330,21 @@ fun AddressBar(
                         unfocusedIndicatorColor = Color.Transparent
                     )
                 )
+                if (torActive) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.padding(end = 2.dp)
+                    ) {
+                        Text(
+                            "Tor",
+                            Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
                 AnimatedContent(
                     targetState = when {
                         addressHasFocus && text.isNotEmpty() -> "clear"
