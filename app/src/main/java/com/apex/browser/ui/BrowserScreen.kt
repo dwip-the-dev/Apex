@@ -677,6 +677,7 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         factory = { context ->
             val activity = context.findActivity() ?: context
             GeckoView(activity).apply {
+                android.util.Log.i("ApexResume", "GeckoView created tick=$currentResumeTick")
                 // Keep Gecko's default backend: Compose backdrop capture over a TextureView
                 // can suppress or partially render web content on some GPU drivers.
                 if (activity is android.app.Activity) {
@@ -693,11 +694,19 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
             }
         },
         onRelease = { view ->
-            // Deactivate before releasing the session; releaseSession()
-            // is the detach API (setSession(null) is not accepted).
-            runCatching { tab.session.setActive(false) }
+            // During resume recreation Compose may release the old view
+            // after the replacement has already bound the same session.
+            // Only the currently attached view may deactivate/detach it;
+            // a stale release must not deactivate the live session.
+            val wasActiveView = viewModel.detachGeckoView(view)
+            android.util.Log.i(
+                "ApexResume",
+                "GeckoView released tick=$currentResumeTick wasActive=$wasActiveView sessionSame=${view.session === tab.session}"
+            )
+            if (wasActiveView) {
+                runCatching { tab.session.setActive(false) }
+            }
             runCatching { view.releaseSession() }
-            viewModel.detachGeckoView(view)
         }
     )
     }

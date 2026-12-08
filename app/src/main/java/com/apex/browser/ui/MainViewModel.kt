@@ -390,8 +390,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeGeckoViewRef = WeakReference(view)
     }
 
-    fun detachGeckoView(view: GeckoView) {
-        if (activeGeckoViewRef?.get() === view) activeGeckoViewRef = null
+    fun detachGeckoView(view: GeckoView): Boolean {
+        if (activeGeckoViewRef?.get() === view) {
+            activeGeckoViewRef = null
+            return true
+        }
+        return false
     }
 
     fun toast(message: String) {
