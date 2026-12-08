@@ -25,6 +25,12 @@ object JsonTools {
     fun parse(text: String): Any? {
         val tokener = JSONTokener(text)
         val value = tokener.nextValue()
+        // org.json's tokener is lenient: a bare word ("not json") parses
+        // as a String. Strict JSON requires quoted strings — reject any
+        // String the source didn't open with a double quote.
+        if (value is String && !text.trimStart().startsWith("\"")) {
+            throw JSONException("Unquoted string literal is not valid JSON")
+        }
         ensureNoTrailingContent(tokener)
         // Normalize the top-level null sentinel to a plain Kotlin null;
         // nested nulls inside containers still arrive as JSONObject.NULL
