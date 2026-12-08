@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -119,7 +118,7 @@ fun MenuSheet(
 
     val translated = viewModel.activeTab?.isTranslated == true
     val pageActions = listOf(
-        RowAction(if (translated) "Show original" else "Translate page", Icons.Default.Language) {
+        RowAction(if (translated) "Show original" else "Translate page", Icons.Default.Search) {
             viewModel.toggleTranslatePage()
             onDismiss()
         },

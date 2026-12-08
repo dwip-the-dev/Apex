@@ -80,7 +80,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
@@ -191,31 +190,32 @@ private fun Modifier.addressBarGestures(
     awaitPointerEventScope {
         var downId: PointerId? = null
         var downPos = Offset.Zero
+        var isDown = false
         val threshold = 72.dp.toPx()
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val change = event.changes.firstOrNull() ?: continue
-            when (event.type) {
-                PointerEventType.Down -> {
-                    downId = change.id
-                    downPos = change.position
+            if (change.isCanceled) {
+                isDown = false
+                downId = null
+                continue
+            }
+            if (change.pressed && !isDown) {
+                isDown = true
+                downId = change.id
+                downPos = change.position
+            } else if (isDown && !change.pressed && change.id == downId) {
+                val dx = change.position.x - downPos.x
+                val dy = change.position.y - downPos.y
+                val absDx = if (dx < 0f) -dx else dx
+                val absDy = if (dy < 0f) -dy else dy
+                when {
+                    dy > threshold && dy > absDx -> focusRequester.requestFocus()
+                    absDx > threshold && absDx > absDy ->
+                        onSwipeTab(if (dx < 0f) 1 else -1)
                 }
-                PointerEventType.Up -> {
-                    if (change.id == downId) {
-                        val dx = change.position.x - downPos.x
-                        val dy = change.position.y - downPos.y
-                        val absDx = if (dx < 0f) -dx else dx
-                        val absDy = if (dy < 0f) -dy else dy
-                        when {
-                            dy > threshold && dy > absDx -> focusRequester.requestFocus()
-                            absDx > threshold && absDx > absDy ->
-                                onSwipeTab(if (dx < 0f) 1 else -1)
-                        }
-                    }
-                    downId = null
-                }
-                PointerEventType.Cancel -> downId = null
-                else -> Unit
+                isDown = false
+                downId = null
             }
         }
     }
