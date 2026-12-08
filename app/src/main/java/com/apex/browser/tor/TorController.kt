@@ -174,7 +174,7 @@ class TorController(
                 is TorInstallResult.Installed ->
                     toast("Built-in tor installed (${result.abi}, ${result.bytes / 1024} KB)")
                 TorInstallResult.AssetMissing ->
-                    toast("Built-in tor binary is not included in this build yet (Part 2)")
+                    toast("No built-in tor binary for this device — use Orbot")
                 is TorInstallResult.Failed ->
                     toast("Built-in tor install failed: ${result.message}")
             }

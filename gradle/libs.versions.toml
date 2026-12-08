@@ -12,6 +12,7 @@ junit = "4.13.2"
 androidxJunit = "1.2.1"
 espresso = "3.6.1"
 geckoview = "161.0.20261130185826"
+torAndroid = "0.4.8.14"
 liquidGlass = "2.0.2"
 kyantShapes = "1.2.1"
 
@@ -42,6 +43,10 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 
 # GeckoView - resolved from maven.mozilla.org
 geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref = "geckoview" }
+
+# Built-in tor daemon binary (Guardian Project/Briar build: per-ABI
+# libtor.so PIE executables, BSD-3). Extracted by TorBinaryInstaller.
+tor-android = { group = "org.briarproject", name = "tor-android", version.ref = "torAndroid" }
 
 # Liquid glass
 liquid-glass = { group = "io.github.kyant0", name = "backdrop", version.ref = "liquidGlass" }

@@ -195,8 +195,8 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                 ) { Text("Stop built-in tor") }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Part 1 of the built-in engine (installer + supervisor) is in; " +
-                        "the tor binary itself ships in Part 2. Until then use Orbot. " +
+                    "The built-in daemon (tor 0.4.8, Part 2) now ships in the APK: " +
+                        "install it once, then start it here — no Orbot needed. " +
                         "Built-in tor and Orbot both use port 9050 — run one at a time.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp

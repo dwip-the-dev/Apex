@@ -130,10 +130,13 @@ separate Orbot app. Parts:
   tail on failure). Settings can already select
   **Tor daemon: Orbot | Built-in**; the built-in path honestly
   reports “not included in this build yet” until Part 2.
-- **Part 2 — ship the tor binary:** cross-compile a fully-static
-  `tor` for `arm64-v8a` + `x86_64` in CI (or vendor a prebuilt such
-  as Briar's `org.briarproject:tor-android`), dropped into
-  `assets/tor/<abi>/tor`. No app-code changes needed beyond this.
+- **Part 2 — ship the tor binary (this build):** tor 0.4.8 from
+  Guardian Project/Briar (`org.briarproject:tor-android:0.4.8.14`,
+  BSD-3) — per-ABI `libtor.so` PIE executables, statically linked
+  except system libs. The installer extracts `/<abi>/libtor.so` from
+  the jar (assets `tor/<abi>/tor` still take precedence for custom
+  builds), and the supervisor from Part 1 launches it unchanged.
+  Unused ABIs (x86, armeabi-v7a) are excluded from the APK.
 - **Part 3 — pluggable transports:** bundle `obfs4proxy` /
   Snowflake so bridges configured in Apex work without Orbot.
 - **Part 4 — make built-in the default** once Parts 2–3 verify on
@@ -157,13 +160,14 @@ run one daemon at a time.
 | Per-site/per-tab circuit isolation (SOCKS identity per site) | ✅ done (experimental — needs extension proxy API + IsolateSOCKSAuth) |
 | Auto-start Orbot when Apex launches on Tor | ✅ done |
 | Built-in engine Part 1: installer + torrc + control client + supervisor | ✅ done (daemon host complete) |
-| Built-in engine Part 2: ship tor binary (arm64 + x86_64) | ❌ next part |
-| Built-in engine Part 3: obfs4/Snowflake transports | ❌ planned |
+| Built-in engine Part 2: tor binary ships in APK (0.4.8, arm64/x86_64) | ✅ done |
+| Built-in engine Part 3: obfs4/Snowflake transports | ❌ next part |
 | Onion *service* hosting | n/a — browsers don't host services |
 
-Roughly **85–90%** of a complete browser Tor integration: everything
-user-facing works via Orbot today; the built-in daemon host is in,
-with its binary + transports as the remaining parts.
+Roughly **90%** of a complete browser Tor integration: the built-in
+daemon now ships and runs without Orbot; remaining work is pluggable
+transports inside the built-in engine (Part 3), making built-in the
+default (Part 4), and on-device verification passes.
 
 ## Code map (`app/src/main/java/com/apex/browser/tor/`)
 

@@ -45,7 +45,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
         } else {
             state.copy(
                 phase = TorEnginePhase.NOT_INSTALLED,
-                message = "Built-in tor is not included in this build yet"
+                message = "Built-in tor not installed yet — tap Install built-in tor"
             )
         }
     }
@@ -56,7 +56,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
         if (!TorBinaryInstaller.isInstalled(filesDir)) {
             state = TorEngineState(
                 phase = TorEnginePhase.NOT_INSTALLED,
-                message = "Built-in tor is not included in this build yet — use Orbot for now"
+                message = "Built-in tor not installed yet — tap Install built-in tor"
             )
             return
         }
