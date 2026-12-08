@@ -12,8 +12,6 @@ junit = "4.13.2"
 androidxJunit = "1.2.1"
 espresso = "3.6.1"
 geckoview = "161.0.20261130185826"
-torAndroid = "0.4.8.14"
-obfs4Version = "0.0.14-tor2"
 liquidGlass = "2.0.2"
 
 [libraries]
@@ -47,12 +45,10 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 # GeckoView - resolved from maven.mozilla.org
 geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref = "geckoview" }
 
-# Built-in tor daemon binary (Guardian Project/Briar build: per-ABI
-# libtor.so PIE executables, BSD-3). Extracted by TorBinaryInstaller.
-tor-android = { group = "org.briarproject", name = "tor-android", version.ref = "torAndroid" }
-
-# obfs4 pluggable transport binary (Part 3), same per-ABI PIE layout.
-obfs4proxy-android = { group = "org.briarproject", name = "obfs4proxy-android", version.ref = "obfs4Version" }
+# NOTE: tor/obfs4 binaries are NOT Gradle dependencies — plain-JAR .so
+# resources are not packaged into the APK by this AGP version. CI fetches
+# them from Maven jars into assets/tor/<abi>/ and assets/tor-pt/<abi>/
+# (see .github/workflows/build.yml). Snowflake is built from source there.
 
 # Liquid glass
 liquid-glass = { group = "io.github.kyant0", name = "backdrop", version.ref = "liquidGlass" }

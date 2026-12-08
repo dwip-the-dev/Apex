@@ -79,8 +79,30 @@ jobs:
           build_client "$ASSETS/x86_64/snowflake-client" amd64
           ls -laR "$ASSETS" || true
           if [ ! -s "$ASSETS/arm64-v8a/snowflake-client" ] || [ ! -s "$ASSETS/x86_64/snowflake-client" ]; then
-            echo "::warning::Snowflake client binary missing for one or more ABIs; continuing without it (obfs4 still ships via Maven)"
+            echo "::warning::Snowflake client binary missing for one or more ABIs; continuing without it (obfs4 ships via the fetch step below)"
           fi
+
+      # Plain-JAR dependencies do not package their .so resources into the
+      # APK with this AGP version, so extract the tor/obfs4 PIE binaries
+      # from the Maven jars into assets (the installer reads
+      # assets/tor/<abi>/tor and assets/tor-pt/<abi>/obfs4proxy).
+      - name: Fetch bundled tor + obfs4 binaries (Maven jars to assets)
+        run: |
+          set -euo pipefail
+          A="$GITHUB_WORKSPACE/app/src/main/assets"
+          fetch_bin() {
+            mkdir -p "$(dirname "$3")"
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/pkg.jar" "$1"
+            unzip -p "$RUNNER_TEMP/pkg.jar" "$2" > "$3"
+            test -s "$3"
+          }
+          TOR_JAR="https://repo1.maven.org/maven2/org/briarproject/tor-android/0.4.8.14/tor-android-0.4.8.14.jar"
+          OBFS4_JAR="https://repo1.maven.org/maven2/org/briarproject/obfs4proxy-android/0.0.14-tor2/obfs4proxy-android-0.0.14-tor2.jar"
+          fetch_bin "$TOR_JAR" "arm64-v8a/libtor.so" "$A/tor/arm64-v8a/tor"
+          fetch_bin "$TOR_JAR" "x86_64/libtor.so" "$A/tor/x86_64/tor"
+          fetch_bin "$OBFS4_JAR" "arm64-v8a/libobfs4proxy.so" "$A/tor-pt/arm64-v8a/obfs4proxy"
+          fetch_bin "$OBFS4_JAR" "x86_64/libobfs4proxy.so" "$A/tor-pt/x86_64/obfs4proxy"
+          ls -la "$A/tor/arm64-v8a" "$A/tor/x86_64" "$A/tor-pt/arm64-v8a" "$A/tor-pt/x86_64"
 
       - name: Build Debug APK
         id: build_apk

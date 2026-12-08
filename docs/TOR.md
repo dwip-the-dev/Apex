@@ -151,13 +151,16 @@ separate Orbot app. The pieces (in `tor/engine/`):
 - **`TorBinaryInstaller`** — extracts the tor binary to internal
   storage atomically (unique temp file + rename, executable bit set,
   copy fallback re-chmodded), from `assets/tor/<abi>/tor` first, then
-  the jar resource `/<abi>/libtor.so`. A `tor.version` marker records
-  ABI + byte size; `isStale()` compares the bundled source length
-  against the marker so an older build's binary is re-extracted.
-  tor 0.4.8 from Guardian Project/Briar
+  a classpath jar resource `/<abi>/libtor.so` if present. A
+  `tor.version` marker records ABI + byte size; `isStale()` compares
+  the bundled source length against the marker so an older build's
+  binary is re-extracted. tor 0.4.8 from Guardian Project/Briar
   (`org.briarproject:tor-android:0.4.8.14`, BSD-3) — per-ABI
   `libtor.so` PIE executables, statically linked except system libs.
-  Unused ABIs (x86, armeabi-v7a) are excluded from the APK.
+  Plain-JAR dependencies don't package their `.so` resources into
+  the APK with this AGP version, so CI extracts the binaries from
+  the Maven jars into `assets/tor/<abi>/tor` (and obfs4 likewise);
+  the jar-resource fallback remains for local/AAR builds.
 - **`TorrcBuilder`** — generated torrc: loopback-only `SocksPort`
   (always `127.0.0.1`, whatever host is configured), control port +
   cookie auth, bridges, isolation. The control port avoids colliding
