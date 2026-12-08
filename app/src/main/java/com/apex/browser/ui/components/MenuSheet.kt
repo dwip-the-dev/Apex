@@ -1,5 +1,12 @@
 package com.apex.browser.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +83,11 @@ fun MenuSheet(
     val settings by viewModel.settings.collectAsState()
     var showSignDialog by remember { mutableStateOf(false) }
     var signText by remember { mutableStateOf("") }
+    // Accordion sections: exactly one open at a time (tap header to switch).
+    var openSection by remember { mutableStateOf<String?>("tabs") }
+    fun toggleSection(id: String) {
+        openSection = if (openSection == id) null else id
+    }
 
     val quick = listOf(
         QuickAction("New tab", Icons.Default.Add) {
@@ -314,23 +327,52 @@ fun MenuSheet(
                 }
 
                 item {
-                    MenuSectionTitle("Tabs")
-                    MenuGroup(tabActions)
+                    CollapsibleSectionTitle("Tabs", openSection == "tabs") { toggleSection("tabs") }
+                    AnimatedVisibility(
+                        visible = openSection == "tabs",
+                        enter = expandVertically(animationSpec = tween(240)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
+                    ) {
+                        MenuGroup(tabActions)
+                    }
                 }
                 item {
-                    MenuSectionTitle("Page")
-                    MenuGroup(pageActions)
+                    CollapsibleSectionTitle("Page", openSection == "page") { toggleSection("page") }
+                    AnimatedVisibility(
+                        visible = openSection == "page",
+                        enter = expandVertically(animationSpec = tween(240)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
+                    ) {
+                        MenuGroup(pageActions)
+                    }
                 }
                 item {
-                    MenuSectionTitle("Library")
-                    MenuGroup(libraryActions)
+                    CollapsibleSectionTitle("Library", openSection == "library") { toggleSection("library") }
+                    AnimatedVisibility(
+                        visible = openSection == "library",
+                        enter = expandVertically(animationSpec = tween(240)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
+                    ) {
+                        MenuGroup(libraryActions)
+                    }
                 }
                 item {
-                    MenuSectionTitle("Preferences")
-                    MenuGroup(browserActions)
+                    CollapsibleSectionTitle("Preferences", openSection == "preferences") { toggleSection("preferences") }
+                    AnimatedVisibility(
+                        visible = openSection == "preferences",
+                        enter = expandVertically(animationSpec = tween(240)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
+                    ) {
+                        MenuGroup(browserActions)
+                    }
                 }
                 item {
-                    MenuSectionTitle("Quick controls")
+                    CollapsibleSectionTitle("Quick controls", openSection == "quick") { toggleSection("quick") }
+                    AnimatedVisibility(
+                        visible = openSection == "quick",
+                        enter = expandVertically(animationSpec = tween(240)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -375,6 +417,7 @@ fun MenuSheet(
                                 onCheckedChange = { viewModel.toggleDesktopMode() }
                             )
                         }
+                    }
                     }
                 }
             }
@@ -423,15 +466,32 @@ fun MenuSheet(
 }
 
 @Composable
-private fun MenuSectionTitle(text: String) {
-    Text(
-        text,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.sp,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp)
-    )
+private fun CollapsibleSectionTitle(text: String, expanded: Boolean, onClick: () -> Unit) {
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(220), label = "menuChevron")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.sp,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            Icons.Default.KeyboardArrowDown,
+            contentDescription = if (expanded) "Collapse $text" else "Expand $text",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .graphicsLayer { rotationZ = rotation }
+                .size(18.dp)
+        )
+    }
 }
 
 @Composable
