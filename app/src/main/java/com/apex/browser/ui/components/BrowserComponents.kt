@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +130,7 @@ fun AddressBar(
     onReload: () -> Unit,
     onStop: () -> Unit,
     onShieldsClick: () -> Unit,
+    shieldsEnabled: Boolean,
     isLoading: Boolean,
     isSecure: Boolean,
     progress: Int,
@@ -178,8 +180,12 @@ fun AddressBar(
                             IconButton(onClick = onShieldsClick, modifier = Modifier.size(48.dp)) {
                                 Icon(
                                     Icons.Default.Lock,
-                                    "Privacy and security",
-                                    tint = ApexSemanticColors.shieldsUp,
+                                    if (shieldsEnabled) "Privacy and security" else "Privacy and security. Protection is off",
+                                    tint = if (shieldsEnabled) {
+                                        ApexSemanticColors.shieldsUp
+                                    } else {
+                                        ApexSemanticColors.shieldsDown
+                                    },
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -378,6 +384,7 @@ fun NewTabPage(
     tabCount: Int,
     isPrivate: Boolean,
     wallpaperVariant: Int,
+    wallpaperBitmap: ImageBitmap?,
     favicons: FaviconStore?,
     onSearch: (String) -> Unit,
     onOpenBookmark: (String) -> Unit,
@@ -410,12 +417,21 @@ fun NewTabPage(
     )[wallpaperVariant.mod(3)]
 
     Box(modifier = modifier.fillMaxSize().background(pageBackground)) {
-        Image(
-            painter = painterResource(wallpaperRes),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
-        )
+        if (wallpaperBitmap != null) {
+            Image(
+                bitmap = wallpaperBitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Image(
+                painter = painterResource(wallpaperRes),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -441,12 +457,12 @@ fun NewTabPage(
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 8.dp)
         ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                top = 12.dp,
+                top = 20.dp,
                 bottom = 24.dp
             )
         ) {
@@ -455,14 +471,22 @@ fun NewTabPage(
                     Surface(
                         onClick = onShields,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = if (shieldsEnabled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer
+                        },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Default.Lock,
-                                "Privacy and security",
-                                tint = MaterialTheme.colorScheme.primary,
+                                if (shieldsEnabled) "Privacy and security" else "Privacy and security. Protection is off",
+                                tint = if (shieldsEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -589,7 +613,7 @@ fun NewTabPage(
                             Icon(
                                 Icons.Default.Lock,
                                 "Privacy and security",
-                                tint = if (shieldsEnabled) accentOnPhoto else secondaryText,
+                                tint = if (shieldsEnabled) accentOnPhoto else ApexSemanticColors.shieldsDown,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(10.dp))

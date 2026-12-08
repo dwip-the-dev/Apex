@@ -31,6 +31,7 @@ import com.apex.browser.data.AppSettings
 import com.apex.browser.data.DEFAULT_SEARCH_ENGINES
 import com.apex.browser.data.DownloadEntry
 import com.apex.browser.data.OpenTab
+import com.apex.browser.data.WallpaperStore
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
@@ -62,6 +63,10 @@ class BrowserTab(
     var canGoForward by mutableStateOf(false)
     var isSecure by mutableStateOf(false)
     var desktopMode by mutableStateOf(false)
+    var scrollY by mutableStateOf(0)
+    /** 0..1 while the user is pulling down from the top of the page. */
+    var pullRefreshProgress by mutableStateOf(0f)
+    var isPullRefreshing by mutableStateOf(false)
 
     /** False until the session has loaded a page (used for lazy tab restore). */
     var loadedOnce: Boolean = false
@@ -110,6 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val shieldsStats = shields.stats
     val favicons = app.favicons
+    val wallpapers = app.wallpapers
     /** GeckoView prompt waiting for user input (JS dialogs, uploads, popups…). */
     var prompt by mutableStateOf<PromptRequest?>(null)
         private set
@@ -125,7 +131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /** Rotates on every new tab so the new tab page never looks identical. */
-    var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt(WALLPAPER_COUNT))
+    var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt(WallpaperStore.WALLPAPER_COUNT))
         private set
 
     /** Remote image/video/audio being viewed full-screen by the user. */
@@ -219,10 +225,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun nextWallpaperVariant(): Int {
-        if (WALLPAPER_COUNT <= 1) return 0
+        val count = WallpaperStore.WALLPAPER_COUNT
+        if (count <= 1) return 0
         var next = wallpaperVariant
         while (next == wallpaperVariant) {
-            next = kotlin.random.Random.nextInt(WALLPAPER_COUNT)
+            next = kotlin.random.Random.nextInt(count)
         }
         return next
     }
@@ -251,9 +258,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             override fun onLocation(location: String) {
                 tab?.let {
                     // Keep the native new-tab page visible for empty documents.
+                    if (location != "about:blank" && location != it.url) {
+                        it.scrollY = 0
+                        it.pullRefreshProgress = 0f
+                        it.isPullRefreshing = false
+                    }
                     it.url = if (location == "about:blank") "" else location
                     it.isSecure = location.startsWith("https://")
                 }
+            }
+
+            override fun onScrollChanged(scrollX: Int, scrollY: Int) {
+                tab?.scrollY = scrollY.coerceAtLeast(0)
             }
 
             override fun onProgress(progress: Int) {
@@ -268,6 +284,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             override fun onPageStop(success: Boolean) {
                 tab?.let {
                     it.isLoading = false
+                    it.isPullRefreshing = false
+                    it.pullRefreshProgress = 0f
                     it.progress = 100
                     if (success && !it.isPrivate) {
                         viewModelScope.launch { prefs.addHistory(it.title, it.url) }
@@ -531,6 +549,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun reload() = runCatching { activeTab?.session?.reload() }
 
     private fun reload(tab: BrowserTab) = runCatching { tab.session.reload() }
+
+    /** Live pull gesture on the active page; [progress] is clamped to 0..1. */
+    fun setPullRefreshProgress(progress: Float) {
+        val tab = activeTab ?: return
+        tab.pullRefreshProgress = progress.coerceIn(0f, 1f)
+    }
+
+    fun clearPullRefreshProgress() {
+        activeTab?.pullRefreshProgress = 0f
+    }
+
+    /** Fires the reload a completed pull-to-refresh gesture asked for. */
+    fun beginPullRefresh() {
+        val tab = activeTab ?: return
+        if (tab.isLoading || tab.url.isBlank()) {
+            tab.pullRefreshProgress = 0f
+            return
+        }
+        tab.pullRefreshProgress = 0f
+        tab.isPullRefreshing = true
+        reload(tab)
+    }
 
     fun stop() = runCatching { activeTab?.session?.stop() }
 
@@ -1085,6 +1125,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "MainViewModel"
-        const val WALLPAPER_COUNT = 3
     }
 }

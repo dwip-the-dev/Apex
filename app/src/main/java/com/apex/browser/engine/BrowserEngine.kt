@@ -25,6 +25,7 @@ interface SessionListener {
     fun onPageStop(success: Boolean) {}
     fun onCanGoBack(value: Boolean) {}
     fun onCanGoForward(value: Boolean) {}
+    fun onScrollChanged(scrollX: Int, scrollY: Int) {}
     fun onTrackerBlocked(url: String) {}
     fun onDownload(response: WebResponse) {}
     fun onFullscreen(fullscreen: Boolean) {}
@@ -97,6 +98,7 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             .build()
 
         val settings = GeckoRuntimeSettings.Builder()
+            .javaScriptEnabled(true)
             .aboutConfigEnabled(false)
             .consoleOutput(false)
             .debugLogging(false)
@@ -181,6 +183,12 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
                 listener.onProgress(progress)
+            }
+        }
+
+        session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                listener.onScrollChanged(scrollX, scrollY)
             }
         }
 
@@ -395,6 +403,14 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             append("  fission.autostart: false\n")
             append("  dom.ipc.processCount: 4\n")
             append("  dom.ipc.processCount.webIsolated: 4\n")
+            // Site storage: localStorage/sessionStorage, IndexedDB and caches
+            // stay available to pages (partitioned per top-level site by the
+            // network-state pref below, and never kept for private tabs).
+            append("  dom.storage.enabled: true\n")
+            append("  dom.indexedDB.enabled: true\n")
+            append("  dom.cacheAPI.enabled: true\n")
+            append("  dom.serviceWorkers.enabled: true\n")
+            append("  javascript.enabled: true\n")
             append("  browser.cache.memory.capacity: 32768\n")
             append("  network.prefetch-next: ${BrowserFeatureFlags.SPECULATIVE_PRECONNECT}\n")
             append("  network.dns.disablePrefetch: false\n")

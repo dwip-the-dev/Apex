@@ -214,7 +214,15 @@ fun MenuSheet(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Lock, null, tint = ApexSemanticColors.shieldsUp)
+                            Icon(
+                                Icons.Default.Lock,
+                                null,
+                                tint = if (settings.shieldsEnabled && settings.blockTrackers) {
+                                    ApexSemanticColors.shieldsUp
+                                } else {
+                                    ApexSemanticColors.shieldsDown
+                                }
+                            )
                             Spacer(Modifier.width(14.dp))
                             Text("Shields", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                             Switch(

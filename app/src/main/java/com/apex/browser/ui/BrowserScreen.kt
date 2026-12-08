@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
@@ -36,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import android.view.MotionEvent
 import com.apex.browser.ApexApplication
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.AddressSuggestion
@@ -164,6 +168,7 @@ private fun BrowserContent(
 
             !showPage -> {
                 val blocked = viewModel.shieldsStats.value
+                val wallpaperBitmap = viewModel.wallpapers.image(viewModel.wallpaperVariant)
                 NewTabPage(
                     bookmarks = bookmarks,
                     history = history,
@@ -175,6 +180,7 @@ private fun BrowserContent(
                     tabCount = viewModel.tabs.size,
                     isPrivate = active?.isPrivate == true,
                     wallpaperVariant = viewModel.wallpaperVariant,
+                    wallpaperBitmap = wallpaperBitmap,
                     favicons = viewModel.favicons,
                     onSearch = { viewModel.loadAddress(it) },
                     onOpenBookmark = { viewModel.loadAddress(it) },
@@ -239,6 +245,7 @@ private fun BrowserContent(
                                         focusManager.clearFocus()
                                         panel = BrowserPanel.SHIELDS
                                     },
+                                    shieldsEnabled = settings.shieldsEnabled && settings.blockTrackers,
                                     isLoading = active.isLoading,
                                     isSecure = active.isSecure,
                                     progress = active.progress,
@@ -270,6 +277,33 @@ private fun BrowserContent(
                             .weight(1f)
                     ) {
                         GeckoViewHost(viewModel = viewModel, tab = active)
+                        if (!viewModel.findBarVisible &&
+                            (active.pullRefreshProgress > 0f || active.isPullRefreshing)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                tonalElevation = 3.dp,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 10.dp)
+                            ) {
+                                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                    if (active.pullRefreshProgress > 0f) {
+                                        CircularProgressIndicator(
+                                            progress = { active.pullRefreshProgress },
+                                            modifier = Modifier.size(26.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(26.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                 }
@@ -396,6 +430,7 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
                 }
                 viewModel.attachGeckoView(this)
                 bindSession(tab)
+                installSitePullToRefresh(viewModel)
             }
         },
         update = { view ->
@@ -408,6 +443,69 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
             viewModel.detachGeckoView(view)
         }
     )
+}
+
+/**
+ * Observes touches on the page without consuming them: GeckoView still gets
+ * every event for scrolling and tapping. When the page is already at the
+ * very top and the finger pulls down past the threshold, the page reloads —
+ * the same gesture Chrome and Brave offer on websites.
+ */
+private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
+    var tracking = false
+    var startX = 0f
+    var startY = 0f
+    setOnTouchListener { view, event ->
+        val threshold = 96f * view.resources.displayMetrics.density
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                startX = event.x
+                startY = event.y
+                val tab = viewModel.activeTab
+                tracking = tab != null &&
+                    tab.scrollY == 0 &&
+                    !tab.isLoading &&
+                    !viewModel.isFullscreen &&
+                    !viewModel.findBarVisible
+                if (!tracking) viewModel.clearPullRefreshProgress()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (tracking) {
+                    val tab = viewModel.activeTab
+                    if (tab == null || tab.scrollY > 0) {
+                        tracking = false
+                        viewModel.clearPullRefreshProgress()
+                    } else {
+                        val dy = event.y - startY
+                        val dx = event.x - startX
+                        val absDx = if (dx < 0f) -dx else dx
+                        viewModel.setPullRefreshProgress(
+                            if (dy > 0f && dy > absDx) dy / threshold else 0f
+                        )
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (tracking) {
+                    val tab = viewModel.activeTab
+                    val dy = event.y - startY
+                    val dx = event.x - startX
+                    val absDx = if (dx < 0f) -dx else dx
+                    if (tab != null && tab.scrollY == 0 && dy >= threshold && dy > absDx) {
+                        viewModel.beginPullRefresh()
+                    } else {
+                        viewModel.clearPullRefreshProgress()
+                    }
+                }
+                tracking = false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tracking = false
+                viewModel.clearPullRefreshProgress()
+            }
+        }
+        false
+    }
 }
 
 private fun GeckoView.bindSession(tab: BrowserTab) {
