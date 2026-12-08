@@ -1,8 +1,7 @@
 package com.apex.browser.ui.components
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +30,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -40,7 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -48,8 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apex.browser.ui.BrowserPanel
 import com.apex.browser.ui.MainViewModel
-import com.apex.browser.ui.glass.apexBackdrop
-import com.apex.browser.ui.glass.apexGlass
 import com.apex.browser.ui.theme.ApexSemanticColors
 
 private data class QuickAction(val label: String, val icon: ImageVector, val onClick: () -> Unit)
@@ -65,9 +61,7 @@ fun MenuSheet(
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val backdrop = apexBackdrop()
     val settings by viewModel.settings.collectAsState()
-    val glassCard = MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)
 
     val quick = listOf(
         QuickAction("New tab", Icons.Default.Add) {
@@ -152,80 +146,69 @@ fun MenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.Transparent,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .apexGlass(
-                    backdrop,
-                    RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-                    MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
-                )
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             LazyColumn(modifier = Modifier.padding(bottom = 28.dp)) {
                 item {
                     Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                         Text(
-                            "APEX",
-                            color = Color.White,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 5.sp
+                            "Apex",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             viewModel.activeTab?.url?.ifBlank { "New tab" } ?: "New tab",
-                            color = Color.White.copy(alpha = 0.5f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             maxLines = 1
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                 }
 
                 item {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .apexGlass(backdrop, RoundedCornerShape(24.dp), glassCard)
-                            .padding(16.dp)
+                            .padding(horizontal = 12.dp)
                     ) {
                         repeat(2) { row ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
                             ) {
                                 quick.drop(row * 3).take(3).forEach { action ->
-                                    MenuTile(action, backdrop, Modifier.weight(1f))
+                                    MenuTile(action, Modifier.weight(1f))
                                 }
                             }
-                            if (row == 0) Spacer(Modifier.height(10.dp))
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
 
                 item {
-                    MenuSectionTitle("TABS")
-                    MenuGroup(tabActions, backdrop, glassCard)
+                    MenuSectionTitle("Tabs")
+                    MenuGroup(tabActions)
                 }
                 item {
-                    MenuSectionTitle("PAGE")
-                    MenuGroup(pageActions, backdrop, glassCard)
+                    MenuSectionTitle("Page")
+                    MenuGroup(pageActions)
                 }
                 item {
-                    MenuSectionTitle("PREFERENCES")
-                    MenuGroup(browserActions, backdrop, glassCard)
+                    MenuSectionTitle("Preferences")
+                    MenuGroup(browserActions)
                 }
                 item {
-                    MenuSectionTitle("QUICK CONTROLS")
+                    MenuSectionTitle("Quick controls")
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .apexGlass(backdrop, RoundedCornerShape(22.dp), glassCard)
+                            .padding(horizontal = 12.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .padding(vertical = 6.dp, horizontal = 16.dp)
                     ) {
                         Row(
@@ -234,7 +217,7 @@ fun MenuSheet(
                         ) {
                             Icon(Icons.Default.Lock, null, tint = ApexSemanticColors.shieldsUp)
                             Spacer(Modifier.width(14.dp))
-                            Text("Shields", color = Color.White, modifier = Modifier.weight(1f))
+                            Text("Shields", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                             Switch(
                                 checked = settings.shieldsEnabled,
                                 onCheckedChange = { viewModel.setShieldsEnabled(it) }
@@ -248,7 +231,7 @@ fun MenuSheet(
                             Spacer(Modifier.width(14.dp))
                             Text(
                                 "Desktop site",
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                             Switch(
@@ -267,25 +250,24 @@ fun MenuSheet(
 private fun MenuSectionTitle(text: String) {
     Text(
         text,
-        color = ApexSemanticColors.privateAccent,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 2.sp,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 1.sp,
+        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp)
     )
 }
 
 @Composable
 private fun MenuGroup(
-    actions: List<RowAction>,
-    backdrop: com.kyant.backdrop.Backdrop,
-    tint: Color
+    actions: List<RowAction>
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .apexGlass(backdrop, RoundedCornerShape(22.dp), tint)
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(vertical = 4.dp)
     ) {
         actions.forEach { action ->
@@ -299,37 +281,36 @@ private fun MenuGroup(
                 Icon(
                     action.icon,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.75f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(16.dp))
-                Text(action.label, color = Color.White, fontSize = 14.sp)
+                Text(action.label, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
             }
         }
     }
 }
 
 @Composable
-private fun MenuTile(action: QuickAction, backdrop: com.kyant.backdrop.Backdrop, modifier: Modifier) {
+private fun MenuTile(action: QuickAction, modifier: Modifier) {
     Column(
         modifier = modifier
             .clickable(onClick = action.onClick)
-            .apexGlass(backdrop, RoundedCornerShape(18.dp), Color(0x2AFFFFFF))
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                action.icon,
-                contentDescription = null,
-                tint = ApexSemanticColors.privateAccent,
-                modifier = Modifier.size(23.dp)
-            )
-        }
+        Icon(
+            action.icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
         Spacer(Modifier.height(7.dp))
         Text(
             action.label,
-            color = Color.White.copy(alpha = 0.85f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp,
             maxLines = 1
         )

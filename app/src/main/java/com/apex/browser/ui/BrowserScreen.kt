@@ -33,13 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.apex.browser.ApexApplication
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.AddressSuggestion
 import com.apex.browser.ui.components.AddressSuggestions
-import com.apex.browser.ui.components.ApexWallpaper
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
 import com.apex.browser.ui.components.MediaViewer
@@ -47,9 +47,6 @@ import com.apex.browser.ui.components.MenuSheet
 import com.apex.browser.ui.components.NewTabPage
 import com.apex.browser.ui.components.PromptDialogHost
 import com.apex.browser.ui.components.TabsSheet
-import com.apex.browser.ui.glass.ProvideApexBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.apex.browser.ui.glass.rememberApexBackdrop
 import com.apex.browser.ui.panels.BookmarksPanel
 import com.apex.browser.ui.panels.DownloadsPanel
 import com.apex.browser.ui.panels.ExtensionsPanel
@@ -72,11 +69,8 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
     }
 
     ApexTheme(darkTheme = darkTheme) {
-        val backdrop = rememberApexBackdrop()
-        ProvideApexBackdrop(backdrop) {
-            Surface(modifier = Modifier.fillMaxSize()) {
-                BrowserContent(viewModel = viewModel, onExit = onExit, backdrop = backdrop)
-            }
+        Surface(modifier = Modifier.fillMaxSize()) {
+            BrowserContent(viewModel = viewModel, onExit = onExit)
         }
     }
 }
@@ -84,12 +78,12 @@ fun BrowserScreen(viewModel: MainViewModel, onExit: () -> Unit) {
 @Composable
 private fun BrowserContent(
     viewModel: MainViewModel,
-    onExit: () -> Unit,
-    backdrop: com.kyant.backdrop.backdrops.LayerBackdrop
+    onExit: () -> Unit
 ) {
     val bookmarks by viewModel.bookmarks.collectAsState()
     val history by viewModel.history.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val focusManager = LocalFocusManager.current
     val active = viewModel.activeTab
     val showPage = active != null && active.url.isNotBlank()
 
@@ -97,9 +91,16 @@ private fun BrowserContent(
     var showMenu by remember { mutableStateOf(false) }
     var showTabs by remember { mutableStateOf(false) }
     var addressText by remember { mutableStateOf("") }
+    var addressFocused by remember { mutableStateOf(false) }
+    var showSuggestions by remember { mutableStateOf(false) }
+
+    val addressDisplay = if (addressFocused) addressText else {
+        android.net.Uri.parse(addressText).host ?: addressText.removePrefix("https://").removePrefix("http://")
+    }
 
     LaunchedEffect(active?.url) {
         addressText = active?.url.orEmpty()
+        addressFocused = false
     }
 
     val suggestions = remember(
@@ -114,7 +115,6 @@ private fun BrowserContent(
             emptyList()
         } else {
             val lower = query.lowercase()
-            val results = mutableListOf(AddressSuggestion("Search for \"$query\"", query, true))
             (bookmarks.map { it.title to it.url } + history.map { it.title to it.url })
                 .filter {
                     it.second.contains(lower, ignoreCase = true) ||
@@ -122,15 +122,17 @@ private fun BrowserContent(
                 }
                 .distinctBy { it.second }
                 .take(5)
-                .forEach {
-                    results += AddressSuggestion(it.first.ifBlank { it.second }, it.second, false)
-                }
-            results
+                .map { AddressSuggestion(it.first.ifBlank { it.second }, it.second) }
         }
     }
 
     BackHandler {
         when {
+            showSuggestions || addressFocused -> {
+                showSuggestions = false
+                addressFocused = false
+                focusManager.clearFocus()
+            }
             viewModel.prompt != null -> viewModel.dismissPrompt()
             viewModel.contextLink != null -> viewModel.contextLink = null
             panel != null -> panel = null
@@ -149,20 +151,11 @@ private fun BrowserContent(
     Box(modifier = Modifier.fillMaxSize()) {
         when {
             viewModel.engineError != null -> {
-                ApexWallpaper(Modifier.fillMaxSize(), viewModel.wallpaperVariant)
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
                 EngineError(viewModel.engineError!!)
             }
 
             !showPage -> {
-                // Only the wallpaper is recorded here; every glass surface
-                // lives outside this layer so the backdrop cannot recurse.
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(backdrop)
-                ) {
-                    ApexWallpaper(Modifier.fillMaxSize(), viewModel.wallpaperVariant)
-                }
                 val blocked = viewModel.shieldsStats.value
                 NewTabPage(
                     bookmarks = bookmarks,
@@ -179,7 +172,8 @@ private fun BrowserContent(
                     onHistory = { panel = BrowserPanel.HISTORY },
                     onTabs = { showTabs = true },
                     onMenu = { showMenu = true },
-                    onAddShortcut = { panel = BrowserPanel.BOOKMARKS }
+                    onAddShortcut = { panel = BrowserPanel.BOOKMARKS },
+                    onRemoveBookmark = { viewModel.removeBookmark(it) }
                 )
             }
 
@@ -210,35 +204,44 @@ private fun BrowserContent(
                             } else {
                                 AddressBar(
                                     modifier = Modifier.fillMaxWidth(),
-                                    text = addressText,
+                                    text = addressDisplay,
                                     onTextChange = { addressText = it },
-                                    onSubmit = { viewModel.loadAddress(it) },
+                                    onSubmit = { input ->
+                                        showSuggestions = false
+                                        addressFocused = false
+                                        focusManager.clearFocus()
+                                        viewModel.loadAddress(input)
+                                    },
+                                    onFocusChanged = { focused ->
+                                        if (focused && !addressFocused) addressText = active.url
+                                        if (!focused) addressText = active.url
+                                        addressFocused = focused
+                                        showSuggestions = focused
+                                    },
+                                    onClear = { addressText = "" },
+                                    onReload = { viewModel.reload() },
+                                    onStop = { viewModel.stop() },
                                     isLoading = active.isLoading,
                                     isSecure = active.isSecure,
                                     progress = active.progress,
-                                    canGoBack = active.canGoBack,
-                                    canGoForward = active.canGoForward,
                                     tabCount = viewModel.tabs.size,
-                                    isPrivate = active.isPrivate,
                                     onBack = { viewModel.goBack() },
-                                    onForward = { viewModel.goForward() },
-                                    onHome = { viewModel.goHome() },
-                                    onReload = { viewModel.reload() },
-                                    onStop = { viewModel.stop() },
-                                    onShieldsClick = { panel = BrowserPanel.SHIELDS },
                                     onTabs = { showTabs = true },
                                     onMenu = { showMenu = true }
                                 )
-                                if (suggestions.isNotEmpty()) {
-                                    AddressSuggestions(
-                                        suggestions = suggestions,
-                                        onSelect = { suggestion ->
-                                            addressText = suggestion.url
-                                            viewModel.loadAddress(suggestion.url)
-                                        }
-                                    )
-                                }
                             }
+                        }
+                        if (!viewModel.findBarVisible && addressFocused && suggestions.isNotEmpty()) {
+                            AddressSuggestions(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                suggestions = suggestions,
+                                onSelect = { suggestion ->
+                                    showSuggestions = false
+                                    addressFocused = false
+                                    addressText = suggestion.url
+                                    viewModel.loadAddress(suggestion.url)
+                                }
+                            )
                         }
                     }
 
