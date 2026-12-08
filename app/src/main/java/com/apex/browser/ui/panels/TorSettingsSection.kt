@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
@@ -32,7 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -54,6 +59,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
     val tor = viewModel.tor
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     var torHost by remember(settings.torSocksHost) { mutableStateOf(settings.torSocksHost) }
     var torPort by remember(settings.torSocksPort) { mutableStateOf(settings.torSocksPort.toString()) }
     var bridgeText by remember(settings.torBridgeLines) { mutableStateOf(settings.torBridgeLines) }
@@ -64,8 +70,13 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
         if (settings.torEngineSource == TorEngineSource.BUILTIN) {
             tor.refreshBuiltin(context)
         }
-        // Re-check the exit automatically when Tor routing is live.
-        if (settings.torEnabled && tor.routingApplied() && tor.statusMessage == null) {
+    }
+
+    // Re-check the exit automatically whenever Tor routing becomes live
+    // (toggled on, or applied after a restart). Keyed on the routing
+    // state itself, not on whether a status message happens to be set.
+    LaunchedEffect(settings.torEnabled, tor.routingApplied()) {
+        if (settings.torEnabled && tor.routingApplied()) {
             tor.testConnection()
         }
     }
@@ -111,7 +122,11 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                 tor.restartPending() ->
                     "Restart required to apply the network engine change."
                 settings.torEnabled && tor.routingApplied() ->
-                    "Tor routing active via ${settings.torSocksHost}:${settings.torSocksPort}. Keep Orbot connected."
+                    if (settings.torEngineSource == TorEngineSource.BUILTIN) {
+                        "Tor routing active via ${settings.torSocksHost}:${settings.torSocksPort}. Keep built-in tor running."
+                    } else {
+                        "Tor routing active via ${settings.torSocksHost}:${settings.torSocksPort}. Keep Orbot connected."
+                    }
                 settings.torEnabled ->
                     "Tor selected — routing starts after Apex restarts."
                 else ->
@@ -190,7 +205,8 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                 OutlinedButton(
                     onClick = { tor.stopBuiltinTor() },
                     enabled = builtin?.phase == TorEnginePhase.RUNNING ||
-                        builtin?.phase == TorEnginePhase.BOOTSTRAPPING,
+                        builtin?.phase == TorEnginePhase.BOOTSTRAPPING ||
+                        builtin?.phase == TorEnginePhase.STARTING,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Stop built-in tor") }
                 Spacer(Modifier.height(4.dp))
@@ -271,7 +287,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                     modifier = Modifier.weight(1f)
                 ) { Text("Save bridges") }
                 OutlinedButton(
-                    onClick = { tor.copyBridgeLines(context) },
+                    onClick = { tor.copyBridgeLines(context, bridgeText) },
                     modifier = Modifier.weight(1f)
                 ) { Text("Copy for Orbot") }
             }
@@ -388,6 +404,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         "DuckDuckGo Onion",
                         "http://${TorConfig.DUCKDUCKGO_ONION}"
                     )
+                    onClosePanel()
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Bookmark DuckDuckGo onion") }
@@ -419,6 +436,11 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
     }
 
     if (showTorrc) {
+        val torrcText = TorConfig.torrcSnippet(
+            bridgeText,
+            TorConfig.normalizePort(torPort) ?: TorConfig.DEFAULT_PORT,
+            settings.torIsolatePerSite
+        )
         AlertDialog(
             onDismissRequest = { showTorrc = false },
             title = { Text("torrc for a custom Tor daemon") },
@@ -436,12 +458,11 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            TorConfig.torrcSnippet(
-                                bridgeText,
-                                TorConfig.normalizePort(torPort) ?: TorConfig.DEFAULT_PORT,
-                                settings.torIsolatePerSite
-                            ),
-                            Modifier.padding(12.dp),
+                            torrcText,
+                            Modifier
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
                             fontSize = 11.sp
                         )
                     }
@@ -453,6 +474,11 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         fontSize = 12.sp
                     )
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    clipboardManager.setText(AnnotatedString(torrcText))
+                }) { Text("Copy") }
             },
             confirmButton = {
                 TextButton(onClick = { showTorrc = false }) { Text("Close") }

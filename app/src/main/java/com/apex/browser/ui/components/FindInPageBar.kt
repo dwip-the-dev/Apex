@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -77,7 +78,9 @@ fun FindInPageBar(
                 singleLine = true,
                 placeholder = { Text("Find in page", fontSize = 14.sp) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onNext() }),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (query.isNotBlank()) onNext()
+                }),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
@@ -89,14 +92,26 @@ fun FindInPageBar(
                 Text(resultText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                 Spacer(Modifier.width(8.dp))
             }
-            IconButton(onClick = onPrevious) {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = {
+                    query = ""
+                    onQuery("")
+                }) {
+                    Icon(
+                        Icons.Default.Clear,
+                        contentDescription = "Clear find text",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onPrevious, enabled = query.isNotBlank()) {
                 Icon(
                     Icons.Default.KeyboardArrowUp,
                     contentDescription = "Previous match",
                     modifier = Modifier.size(22.dp)
                 )
             }
-            IconButton(onClick = onNext) {
+            IconButton(onClick = onNext, enabled = query.isNotBlank()) {
                 Icon(
                     Icons.Default.KeyboardArrowDown,
                     contentDescription = "Next match",

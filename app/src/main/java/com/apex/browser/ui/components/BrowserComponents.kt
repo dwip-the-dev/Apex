@@ -94,6 +94,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -143,9 +145,10 @@ fun SiteIcon(
     url: String,
     title: String,
     favicons: FaviconStore?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPrivate: Boolean = false
 ) {
-    val icon = favicons?.icon(url)
+    val icon = favicons?.icon(url, isPrivate)
     val fallback = title.ifBlank {
         runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrNull().orEmpty()
     }.trim()
@@ -290,20 +293,17 @@ fun AddressBar(
                         },
                     singleLine = true,
                     leadingIcon = {
-                        if (isSecure) {
-                            IconButton(onClick = onShieldsClick, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    Icons.Default.Lock,
-                                    if (shieldsEnabled) "Privacy and security" else "Privacy and security. Protection is off",
-                                    tint = lockTint,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        } else {
+                        IconButton(onClick = onShieldsClick, modifier = Modifier.size(48.dp)) {
                             Icon(
-                                Icons.Default.Search,
-                                "Search or address",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Icons.Default.Lock,
+                                if (isSecure) {
+                                    if (shieldsEnabled) "Secure connection. Privacy and security"
+                                    else "Secure connection. Privacy and security. Protection is off"
+                                } else {
+                                    if (shieldsEnabled) "Not secure. Privacy and security"
+                                    else "Not secure. Privacy and security. Protection is off"
+                                },
+                                tint = if (isSecure) lockTint else MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -380,7 +380,9 @@ fun AddressBar(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.clickable(onClick = onTabs).defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                    modifier = Modifier.clickable(onClick = onTabs)
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .semantics { contentDescription = "Tabs, $tabCount" }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         AnimatedContent(
@@ -470,6 +472,10 @@ private fun BlockedBarChart(
             Modifier
                 .fillMaxWidth()
                 .height(76.dp)
+                .semantics {
+                    contentDescription =
+                        "Blocked requests chart: $trackersBlocked trackers blocked, $adsBlocked ads blocked"
+                }
         ) {
             val slot = size.width / count.toFloat()
             val barWidth = (slot * 0.62f).coerceAtLeast(2.dp.toPx())
@@ -565,6 +571,7 @@ fun NewTabPage(
     onSearch: (String) -> Unit,
     onOpenBookmark: (String) -> Unit,
     onOpenHistory: (String) -> Unit,
+    onSwitchTab: ((Long) -> Unit)? = null,
     onShields: () -> Unit,
     onHistory: () -> Unit,
     onTabs: () -> Unit,
@@ -593,11 +600,15 @@ fun NewTabPage(
     var query by remember { mutableStateOf("") }
     var refreshing by remember { mutableStateOf(false) }
     val refreshScope = rememberCoroutineScope()
-    val destinations = bookmarks.take(8)
-    val recentHistory = history.take(5)
-    val blockedCount = trackersBlocked + adsBlocked
-    val homeSuggestions = remember(query, bookmarks, history, openTabs, searchSuggestionsEnabled) {
-        buildSuggestions(query, openTabs, bookmarks, history, searchSuggestionsEnabled)
+    val destinations = if (isPrivate) emptyList<Bookmark>() else bookmarks.take(8)
+    val recentHistory = if (isPrivate) emptyList<HistoryEntry>() else history.take(5)
+    val blockedCount = blockedSeries.sum() + adSeries.sum()
+    val homeSuggestions = remember(query, bookmarks, history, openTabs, searchSuggestionsEnabled, isPrivate) {
+        if (isPrivate) {
+            emptyList()
+        } else {
+            buildSuggestions(query, openTabs, bookmarks, history, searchSuggestionsEnabled)
+        }
     }
     val wallpaperRes = listOf(
         R.drawable.wallpaper_earth,
@@ -726,7 +737,9 @@ fun NewTabPage(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (isLightHome) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f),
-                        modifier = Modifier.clickable(onClick = onTabs).defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        modifier = Modifier.clickable(onClick = onTabs)
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .semantics { contentDescription = "Tabs, $tabCount" }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             AnimatedContent(
@@ -793,10 +806,12 @@ fun NewTabPage(
                         suggestions = homeSuggestions,
                         favicons = favicons,
                         onSelect = { suggestion ->
-                            if (suggestion.kind == SuggestionKind.SEARCH) {
-                                onSearch(suggestion.url)
-                            } else {
-                                onOpenBookmark(suggestion.url)
+                            when {
+                                suggestion.kind == SuggestionKind.SEARCH -> onSearch(suggestion.url)
+                                suggestion.kind == SuggestionKind.TAB &&
+                                    suggestion.tabId != null && onSwitchTab != null ->
+                                    onSwitchTab(suggestion.tabId)
+                                else -> onOpenBookmark(suggestion.url)
                             }
                         }
                     )
@@ -987,7 +1002,8 @@ data class AddressSuggestion(
     val title: String,
     val url: String,
     val kind: SuggestionKind = SuggestionKind.HISTORY,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val tabId: Long? = null
 )
 
 /**
@@ -1008,30 +1024,38 @@ fun buildSuggestions(
     fun matches(title: String, url: String): Boolean =
         title.contains(lower, ignoreCase = true) || url.contains(lower, ignoreCase = true)
 
-    val tabMatches = openTabs
+    val tabMatches = openTabs.asSequence()
         .filter { it.url.isNotBlank() && matches(it.title, it.url) }
         .take(3)
-        .map {
+        .map { tab ->
             AddressSuggestion(
-                title = it.title.ifBlank { it.url },
-                url = it.url,
-                kind = SuggestionKind.TAB
+                title = tab.title.ifBlank { tab.url },
+                url = tab.url,
+                kind = SuggestionKind.TAB,
+                tabId = tab.id
             )
         }
-    val saved = (
-        bookmarks.map { Triple(it.title, it.url, SuggestionKind.BOOKMARK) } +
-            history.map { Triple(it.title, it.url, SuggestionKind.HISTORY) }
-        )
-        .filter { matches(it.first, it.second) }
-        .distinctBy { it.second }
+        .toList()
+    val saved = (bookmarks.asSequence()
+        .filter { matches(it.title, it.url) }
+        .map { bookmark ->
+            AddressSuggestion(
+                title = bookmark.title.ifBlank { bookmark.url },
+                url = bookmark.url,
+                kind = SuggestionKind.BOOKMARK
+            )
+        } + history.asSequence()
+        .filter { matches(it.title, it.url) }
+        .map { entry ->
+            AddressSuggestion(
+                title = entry.title.ifBlank { entry.url },
+                url = entry.url,
+                kind = SuggestionKind.HISTORY
+            )
+        })
+        .distinctBy { it.url }
         .take(5)
-        .map {
-            AddressSuggestion(
-                title = it.first.ifBlank { it.second },
-                url = it.second,
-                kind = it.third
-            )
-        }
+        .toList()
     val matchesAll = (tabMatches + saved).distinctBy { it.url }
     val results = mutableListOf<AddressSuggestion>()
     if (matchesAll.none { it.url.equals(query, ignoreCase = true) }) {
@@ -1286,7 +1310,8 @@ fun TabCard(
                         url = url,
                         title = title,
                         favicons = favicons,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(32.dp),
+                        isPrivate = isPrivate
                     )
                     Spacer(Modifier.width(10.dp))
                 }
@@ -1315,7 +1340,7 @@ fun TabCard(
                         modifier = Modifier.padding(end = 4.dp)
                     )
                 }
-                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Default.Close,
                         "Close tab",

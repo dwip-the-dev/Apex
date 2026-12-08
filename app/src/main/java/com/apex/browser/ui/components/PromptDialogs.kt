@@ -1,5 +1,8 @@
 package com.apex.browser.ui.components
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -8,12 +11,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,10 +43,19 @@ import org.mozilla.geckoview.GeckoSession
 fun PromptDialogHost(viewModel: MainViewModel) {
     val context = LocalContext.current
     val request = viewModel.prompt
+    val activeHost = runCatching {
+        Uri.parse(viewModel.activeTab?.url.orEmpty()).host.orEmpty()
+    }.getOrNull().orEmpty()
 
-    val fileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
-    ) { uris ->
+    fun handleSingleResult(uri: Uri?) {
+        val current = viewModel.prompt
+        if (current is PromptRequest.File) {
+            if (uri == null) current.dismiss() else current.confirm(context, listOf(uri))
+        }
+        viewModel.completePrompt()
+    }
+
+    fun handleMultipleResult(uris: List<Uri>) {
         val current = viewModel.prompt
         if (current is PromptRequest.File) {
             if (uris.isEmpty()) current.dismiss() else current.confirm(context, uris)
@@ -48,10 +63,41 @@ fun PromptDialogHost(viewModel: MainViewModel) {
         viewModel.completePrompt()
     }
 
+    val singleContract = remember { MimeGetContent() }
+    val multipleContract = remember { MimeGetMultipleContents() }
+    val singleLauncher = rememberLauncherForActivityResult(singleContract) { uri ->
+        handleSingleResult(uri)
+    }
+    val multipleLauncher = rememberLauncherForActivityResult(multipleContract) { uris ->
+        handleMultipleResult(uris)
+    }
+
     LaunchedEffect(request) {
         if (request is PromptRequest.File) {
-            val mime = request.mimeTypes.firstOrNull { it.isNotBlank() } ?: "*/*"
-            fileLauncher.launch(mime)
+            val distinctMimeTypes = request.mimeTypes
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+            val topLevels = distinctMimeTypes.map { it.substringBefore('/') }.distinct()
+            val launchMime = when {
+                distinctMimeTypes.isEmpty() -> "*/*"
+                distinctMimeTypes.size == 1 -> distinctMimeTypes.first()
+                topLevels.size > 1 -> "*/*"
+                else -> "${topLevels.first()}/*"
+            }
+            val extraMimeTypes = distinctMimeTypes.toTypedArray()
+            runCatching {
+                if (request.isMultiple) {
+                    multipleContract.mimeTypesExtra = extraMimeTypes
+                    multipleLauncher.launch(launchMime)
+                } else {
+                    singleContract.mimeTypesExtra = extraMimeTypes
+                    singleLauncher.launch(launchMime)
+                }
+            }.onFailure {
+                viewModel.dismissPrompt()
+                viewModel.toast("Could not open the file picker")
+            }
         }
     }
 
@@ -63,7 +109,15 @@ fun PromptDialogHost(viewModel: MainViewModel) {
         is PromptRequest.Alert -> AlertDialog(
             onDismissRequest = { close() },
             title = { Text(request.title?.takeIf { it.isNotBlank() } ?: "Message") },
-            text = { Text(request.message.orEmpty()) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .heightIn(max = 420.dp)
+                ) {
+                    Text(request.message.orEmpty())
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { close() }) { Text("OK") }
             }
@@ -72,7 +126,15 @@ fun PromptDialogHost(viewModel: MainViewModel) {
         is PromptRequest.Confirm -> AlertDialog(
             onDismissRequest = { close() },
             title = { Text(request.title?.takeIf { it.isNotBlank() } ?: "Confirm") },
-            text = { Text(request.message.orEmpty()) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .heightIn(max = 420.dp)
+                ) {
+                    Text(request.message.orEmpty())
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     request.confirm(true)
@@ -93,7 +155,12 @@ fun PromptDialogHost(viewModel: MainViewModel) {
                 onDismissRequest = { close() },
                 title = { Text(request.title?.takeIf { it.isNotBlank() } ?: "Enter text") },
                 text = {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .heightIn(max = 420.dp)
+                    ) {
+                        TrustedOriginLine(activeHost)
                         if (!request.message.isNullOrBlank()) {
                             Text(request.message!!)
                             Spacer(Modifier.height(12.dp))
@@ -125,7 +192,12 @@ fun PromptDialogHost(viewModel: MainViewModel) {
                 onDismissRequest = { close() },
                 title = { Text(request.title?.takeIf { it.isNotBlank() } ?: "Sign in") },
                 text = {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .heightIn(max = 420.dp)
+                    ) {
+                        TrustedOriginLine(activeHost)
                         if (!request.message.isNullOrBlank()) {
                             Text(request.message!!)
                             Spacer(Modifier.height(12.dp))
@@ -149,10 +221,13 @@ fun PromptDialogHost(viewModel: MainViewModel) {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        request.confirm(username, password)
-                        viewModel.completePrompt()
-                    }) { Text("Sign in") }
+                    TextButton(
+                        enabled = username.isNotBlank() && password.isNotBlank(),
+                        onClick = {
+                            request.confirm(username, password)
+                            viewModel.completePrompt()
+                        }
+                    ) { Text("Sign in") }
                 },
                 dismissButton = {
                     TextButton(onClick = { close() }) { Text("Cancel") }
@@ -169,20 +244,31 @@ fun PromptDialogHost(viewModel: MainViewModel) {
                 onDismissRequest = { close() },
                 title = { Text(request.title?.takeIf { it.isNotBlank() } ?: "Choose an option") },
                 text = {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .heightIn(max = 420.dp)
+                    ) {
                         if (!request.message.isNullOrBlank()) {
                             Text(request.message!!)
                             Spacer(Modifier.height(8.dp))
                         }
                         request.choices.forEach { choice ->
-                            if (choice.separator) return@forEach
+                            if (choice.separator) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                                return@forEach
+                            }
+                            val label = choice.label?.takeIf { it.isNotBlank() }
+                            fun toggleChoice() {
+                                if (selected.contains(choice)) selected.remove(choice)
+                                else selected.add(choice)
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
+                                    .clickable(enabled = label != null) {
                                         if (request.isMultiple) {
-                                            if (selected.contains(choice)) selected.remove(choice)
-                                            else selected.add(choice)
+                                            toggleChoice()
                                         } else {
                                             request.confirm(choice)
                                             viewModel.completePrompt()
@@ -194,11 +280,19 @@ fun PromptDialogHost(viewModel: MainViewModel) {
                                 if (request.isMultiple) {
                                     Checkbox(
                                         checked = selected.contains(choice),
-                                        onCheckedChange = null
+                                        onCheckedChange = { toggleChoice() },
+                                        enabled = label != null
                                     )
                                     Spacer(Modifier.width(8.dp))
                                 }
-                                Text(choice.label.orEmpty())
+                                Text(
+                                    label ?: "(No label)",
+                                    color = if (label == null) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
                             }
                         }
                     }
@@ -283,16 +377,17 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
         onDismissRequest = { viewModel.contextLink = null },
         title = { Text("Link options") },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(max = 420.dp)
+            ) {
                 if (!link.title.isNullOrBlank()) {
                     Text(link.title)
                     Spacer(Modifier.height(4.dp))
                 }
                 Text(link.uri, maxLines = 3)
-            }
-        },
-        confirmButton = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(12.dp))
                 TextButton(
                     onClick = { viewModel.openContextLinkInNewTab() },
                     modifier = Modifier.fillMaxWidth()
@@ -329,11 +424,42 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                     onClick = { viewModel.downloadContextLink(context) },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Download link") }
-                TextButton(
-                    onClick = { viewModel.contextLink = null },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Cancel") }
             }
+        },
+        confirmButton = {
+            TextButton(onClick = { viewModel.contextLink = null }) { Text("Close") }
         }
     )
+}
+
+@Composable
+private fun TrustedOriginLine(host: String) {
+    if (host.isNotBlank()) {
+        Text(
+            host,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** GetContent contract that also passes every requested MIME type via EXTRA_MIME_TYPES. */
+private class MimeGetContent : ActivityResultContracts.GetContent() {
+    var mimeTypesExtra: Array<String>? = null
+
+    override fun createIntent(context: Context, input: String): Intent =
+        super.createIntent(context, input).apply {
+            mimeTypesExtra?.let { putExtra(Intent.EXTRA_MIME_TYPES, it) }
+        }
+}
+
+/** GetMultipleContents contract that also passes every requested MIME type via EXTRA_MIME_TYPES. */
+private class MimeGetMultipleContents : ActivityResultContracts.GetMultipleContents() {
+    var mimeTypesExtra: Array<String>? = null
+
+    override fun createIntent(context: Context, input: String): Intent =
+        super.createIntent(context, input).apply {
+            mimeTypesExtra?.let { putExtra(Intent.EXTRA_MIME_TYPES, it) }
+        }
 }

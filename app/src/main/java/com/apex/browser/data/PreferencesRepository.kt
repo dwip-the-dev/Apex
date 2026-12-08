@@ -7,10 +7,11 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import kotlin.random.Random
 
 /**
  * Lightweight persistence built on [SharedPreferences] and kotlinx.serialization.
@@ -87,6 +88,16 @@ class PreferencesRepository(context: Context) {
     )
     val searchEngines: StateFlow<List<SearchEngine>> = _searchEngines.asStateFlow()
 
+    // M13: one mutex per collection so concurrent add/remove (download
+    // polling, bookmark capture, seed writes racing on IO) cannot lose
+    // updates by interleaving read-modify-write of the StateFlow value.
+    private val bookmarksMutex = Mutex()
+    private val historyMutex = Mutex()
+    private val downloadsMutex = Mutex()
+    private val searchEnginesMutex = Mutex()
+    private val idLock = Any()
+    private var lastGeneratedId = 0L
+
     /** Synchronous snapshot of the current settings (used at engine startup). */
     fun currentSettings(): AppSettings = readSettings()
 
@@ -97,8 +108,15 @@ class PreferencesRepository(context: Context) {
     fun readActiveTabIndex(): Int = prefs.getInt(Keys.ACTIVE_TAB_INDEX, 0)
 
     fun saveOpenTabs(tabs: List<OpenTab>, activeIndex: Int) {
-        writeList(Keys.OPEN_TABS, tabs, OpenTab.serializer())
-        prefs.edit().putInt(Keys.ACTIVE_TAB_INDEX, activeIndex).apply()
+        // H5: synchronous commit() so tab state survives process death
+        // (apply() would lose the last snapshot on a hard kill/restart).
+        prefs.edit()
+            .putString(
+                Keys.OPEN_TABS,
+                json.encodeToString(ListSerializer(OpenTab.serializer()), tabs)
+            )
+            .putInt(Keys.ACTIVE_TAB_INDEX, activeIndex)
+            .commit()
     }
 
     fun readShieldsStats(): ShieldsStats =
@@ -197,89 +215,110 @@ class PreferencesRepository(context: Context) {
 
     suspend fun addBookmark(title: String, url: String, text: String = "") {
         if (url.isBlank()) return
-        val current = _bookmarks.value.filterNot { it.url == url }
-        val bookmark = Bookmark(
-            id = nextId(),
-            title = title.ifBlank { url },
-            url = url,
-            text = text.take(20_000)
-        )
-        val updated = (listOf(bookmark) + current).sortedByDescending { it.createdAt }
-        _bookmarks.value = updated
-        writeList(Keys.BOOKMARKS, updated, Bookmark.serializer())
+        bookmarksMutex.withLock {
+            val current = _bookmarks.value.filterNot { it.url == url }
+            val bookmark = Bookmark(
+                id = nextId(),
+                title = title.ifBlank { url },
+                url = url,
+                text = text.take(20_000)
+            )
+            val updated = (listOf(bookmark) + current).sortedByDescending { it.createdAt }
+            _bookmarks.value = updated
+            writeList(Keys.BOOKMARKS, updated, Bookmark.serializer())
+        }
     }
 
     suspend fun removeBookmark(id: Long) {
-        val updated = _bookmarks.value.filterNot { it.id == id }
-        _bookmarks.value = updated
-        writeList(Keys.BOOKMARKS, updated, Bookmark.serializer())
+        bookmarksMutex.withLock {
+            val updated = _bookmarks.value.filterNot { it.id == id }
+            _bookmarks.value = updated
+            writeList(Keys.BOOKMARKS, updated, Bookmark.serializer())
+        }
     }
 
     // ---- History ----
 
     suspend fun addHistory(title: String, url: String) {
         if (url.isBlank() || !url.startsWith("http")) return
-        val current = _history.value
-        if (current.firstOrNull()?.url == url) return
-        val entry = HistoryEntry(
-            id = nextId(),
-            title = title.ifBlank { url },
-            url = url
-        )
-        val updated = (listOf(entry) + current).take(1000)
-        _history.value = updated
-        writeList(Keys.HISTORY, updated, HistoryEntry.serializer())
+        historyMutex.withLock {
+            val current = _history.value
+            if (current.firstOrNull()?.url == url) return@withLock
+            val entry = HistoryEntry(
+                id = nextId(),
+                title = title.ifBlank { url },
+                url = url
+            )
+            val updated = (listOf(entry) + current).take(1000)
+            _history.value = updated
+            writeList(Keys.HISTORY, updated, HistoryEntry.serializer())
+        }
     }
 
     suspend fun removeHistory(id: Long) {
-        val updated = _history.value.filterNot { it.id == id }
-        _history.value = updated
-        writeList(Keys.HISTORY, updated, HistoryEntry.serializer())
+        historyMutex.withLock {
+            val updated = _history.value.filterNot { it.id == id }
+            _history.value = updated
+            writeList(Keys.HISTORY, updated, HistoryEntry.serializer())
+        }
     }
 
     suspend fun clearHistory() {
-        _history.value = emptyList()
-        prefs.edit().remove(Keys.HISTORY).apply()
+        historyMutex.withLock {
+            _history.value = emptyList()
+            prefs.edit().remove(Keys.HISTORY).apply()
+        }
     }
 
     // ---- Downloads ----
 
     suspend fun addDownload(entry: DownloadEntry) {
-        val updated = listOf(entry) + _downloads.value
-        _downloads.value = updated
-        writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
+        downloadsMutex.withLock {
+            val updated = listOf(entry) + _downloads.value
+            _downloads.value = updated
+            writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
+        }
     }
 
     suspend fun updateDownload(entry: DownloadEntry) {
-        val updated = if (_downloads.value.any { it.id == entry.id }) {
-            _downloads.value.map { if (it.id == entry.id) entry else it }
-        } else {
-            listOf(entry) + _downloads.value
-        }.sortedByDescending { it.createdAt }
-        _downloads.value = updated
-        writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
+        downloadsMutex.withLock {
+            val updated = if (_downloads.value.any { it.id == entry.id }) {
+                _downloads.value.map { if (it.id == entry.id) entry else it }
+            } else {
+                listOf(entry) + _downloads.value
+            }.sortedByDescending { it.createdAt }
+            _downloads.value = updated
+            writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
+        }
     }
 
     suspend fun removeDownload(id: Long) {
-        val updated = _downloads.value.filterNot { it.id == id }
-        _downloads.value = updated
-        writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
+        downloadsMutex.withLock {
+            val updated = _downloads.value.filterNot { it.id == id }
+            _downloads.value = updated
+            writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
+        }
     }
 
     // ---- Search engines ----
 
     suspend fun addSearchEngine(name: String, searchUrl: String) {
         if (name.isBlank() || searchUrl.isBlank()) return
-        val engine = SearchEngine(id = nextId(), name = name, searchUrl = searchUrl)
-        val updated = _searchEngines.value + engine
-        _searchEngines.value = updated
-        writeList(Keys.SEARCH_ENGINES, updated, SearchEngine.serializer())
+        searchEnginesMutex.withLock {
+            val engine = SearchEngine(id = nextId(), name = name, searchUrl = searchUrl)
+            val updated = _searchEngines.value + engine
+            _searchEngines.value = updated
+            writeList(Keys.SEARCH_ENGINES, updated, SearchEngine.serializer())
+        }
     }
 
     suspend fun removeSearchEngine(id: Long) {
-        val remaining = _searchEngines.value.filterNot { it.id == id }
-        _searchEngines.value = remaining
-        writeList(Keys.SEARCH_ENGINES, remaining, SearchEngine.serializer())
+        val remaining = searchEnginesMutex.withLock {
+            val remaining = _searchEngines.value.filterNot { it.id == id }
+            _searchEngines.value = remaining
+            writeList(Keys.SEARCH_ENGINES, remaining, SearchEngine.serializer())
+            remaining
+        }
 
         if (_settings.value.defaultSearchEngineId == id) {
             updateSettings { it.copy(defaultSearchEngineId = remaining.firstOrNull()?.id ?: 1L) }
@@ -303,13 +342,20 @@ class PreferencesRepository(context: Context) {
             dohEnabled = prefs.getBoolean(Keys.DOH_ENABLED, false),
             forceDarkSites = prefs.getBoolean(Keys.FORCE_DARK_SITES, false),
             torEnabled = prefs.getBoolean(Keys.TOR_ENABLED, false),
-            torSocksHost = prefs.getString(Keys.TOR_SOCKS_HOST, TorConfig.DEFAULT_HOST)
-                ?: TorConfig.DEFAULT_HOST,
+            // M9: revalidate persisted Tor fields on every read — a tampered
+            // or legacy value must never reach Gecko prefs / the daemon.
+            torSocksHost = TorConfig.normalizeHost(
+                prefs.getString(Keys.TOR_SOCKS_HOST, TorConfig.DEFAULT_HOST)
+                    ?: TorConfig.DEFAULT_HOST
+            ) ?: TorConfig.DEFAULT_HOST,
             torSocksPort = prefs.getInt(Keys.TOR_SOCKS_PORT, TorConfig.DEFAULT_PORT)
                 .let { TorConfig.normalizePort(it) ?: TorConfig.DEFAULT_PORT },
-            torBridgeLines = prefs.getString(Keys.TOR_BRIDGE_LINES, "") ?: "",
+            torBridgeLines = TorConfig.normalizeBridgeLines(
+                prefs.getString(Keys.TOR_BRIDGE_LINES, "") ?: ""
+            ) ?: "",
             torIsolatePerSite = prefs.getBoolean(Keys.TOR_ISOLATE_PER_SITE, false),
-            torEngineSource = prefs.getString(Keys.TOR_ENGINE_SOURCE, "builtin") ?: "builtin"
+            torEngineSource = (prefs.getString(Keys.TOR_ENGINE_SOURCE, "builtin") ?: "builtin")
+                .takeIf { it == "builtin" || it == "orbot" } ?: "builtin"
         )
     }
 
@@ -352,7 +398,23 @@ class PreferencesRepository(context: Context) {
             .apply()
     }
 
-    private fun nextId(): Long = System.currentTimeMillis() * 1000L + Random.nextInt(1000)
+    // M13: monotonic, collision-free ids even when several coroutines (or a
+    // fast clock) race — seeded above every existing id and the wall clock.
+    private fun nextId(): Long = synchronized(idLock) {
+        val maxExisting = maxOf(
+            _bookmarks.value.maxOfOrNull { it.id } ?: 0L,
+            _history.value.maxOfOrNull { it.id } ?: 0L,
+            _downloads.value.maxOfOrNull { it.id } ?: 0L,
+            _searchEngines.value.maxOfOrNull { it.id } ?: 0L
+        )
+        val candidate = maxOf(
+            lastGeneratedId + 1,
+            System.currentTimeMillis() * 1000L,
+            maxExisting + 1
+        )
+        lastGeneratedId = candidate
+        candidate
+    }
 
     companion object {
         private const val STORE_NAME = "apex_preferences"

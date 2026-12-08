@@ -39,8 +39,10 @@ fun DownloadsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     val downloads by viewModel.downloadsList.collectAsState()
     val activeCount = downloads.count { entry ->
         entry.status == ApexDownloadManager.STATUS_QUEUED ||
-            entry.status == ApexDownloadManager.STATUS_DOWNLOADING ||
-            entry.status == ApexDownloadManager.STATUS_PAUSED
+            entry.status == ApexDownloadManager.STATUS_DOWNLOADING
+    }
+    val pausedCount = downloads.count { entry ->
+        entry.status == ApexDownloadManager.STATUS_PAUSED
     }
 
     PanelScaffold(title = "Downloads", onClose = onClose) {
@@ -50,6 +52,14 @@ fun DownloadsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             if (activeCount > 0) {
                 Text(
                     if (activeCount == 1) "1 download in progress" else "$activeCount downloads in progress",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+            if (pausedCount > 0) {
+                Text(
+                    if (pausedCount == 1) "1 paused download" else "$pausedCount paused downloads",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(bottom = 10.dp)
@@ -117,7 +127,7 @@ private fun DownloadRow(
                 IconButton(onClick = onRemove, modifier = Modifier.size(44.dp)) {
                     Icon(
                         Icons.Default.Delete,
-                        "Remove download",
+                        "Delete file",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -212,7 +222,7 @@ private fun statusText(entry: DownloadEntry): String {
                 "Completed · ${ApexDownloadManager.formatBytes(entry.downloadedBytes)}"
             }
         }
-        ApexDownloadManager.STATUS_FAILED -> entry.error ?: "Download failed"
+        ApexDownloadManager.STATUS_FAILED -> "Download failed"
         ApexDownloadManager.STATUS_CANCELLED -> "Cancelled"
         else -> ApexDownloadManager.progressText(entry)
     }

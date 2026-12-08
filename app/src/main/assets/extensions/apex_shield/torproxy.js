@@ -18,7 +18,10 @@
   const MULTI_LABEL_SUFFIXES = new Set([
     'co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'org.au',
     'co.jp', 'com.br', 'co.nz', 'com.cn', 'co.kr', 'com.tw',
-    'co.in', 'com.mx', 'com.sg', 'com.hk', 'co.za', 'com.pl', 'com.tr'
+    'co.in', 'com.mx', 'com.sg', 'com.hk', 'co.za', 'com.pl', 'com.tr',
+    'gov.uk',
+    // Public-suffix hosting domains: each project site is its own site.
+    'github.io', 'gitlab.io', 'netlify.app', 'vercel.app', 'pages.dev'
   ]);
 
   let config = null;
@@ -49,7 +52,9 @@
     const root = registrableDomain(url) || 'unknown';
     let hash = 2166136261;
     for (let i = 0; i < root.length; i++) {
-      hash ^= root.charCodeAt(i);
+      // Mask to a byte, matching TorConfig.isolationUsername (Kotlin
+      // hashes c.code & 0xFF per char) so identities agree.
+      hash ^= root.charCodeAt(i) & 0xFF;
       hash = Math.imul(hash, 16777619);
     }
     // Unsigned base36, matching TorConfig.isolationUsername.
@@ -57,6 +62,11 @@
   }
 
   function topLevelUrlFor(details) {
+    // A main-frame request IS the top-level navigation: its own URL is
+    // the site identity, whatever the per-tab map still holds.
+    if (details.type === 'main_frame') {
+      return details.url || '';
+    }
     try {
       // background.js exposes its per-tab main-URL map on window.
       const tabMainUrls = (typeof window !== 'undefined' && window.__apexTabMainUrls) || null;
@@ -64,13 +74,19 @@
         const main = tabMainUrls.get(details.tabId);
         if (main) return main;
       }
-    } catch (e) { /* fall back to the request URL */ }
-    return details.url || '';
+    } catch (e) { /* fall through to the shared identity below */ }
+    // Subresource with no known top-level URL: use one shared identity.
+    // Never the subresource's own URL — that would mint a fresh circuit
+    // per embedded resource and leak which third parties are embedded.
+    return 'apex-shared';
   }
 
   function handleProxyRequest(details) {
     if (!config || !config.enabled) {
-      return { type: 'direct' };
+      // NEVER return {type: 'direct'}: that would bypass the global
+      // GeckoView SOCKS prefs and fail open. Returning undefined defers
+      // to the global proxy configuration (Tor, when Tor is on).
+      return undefined;
     }
     const info = {
       type: 'socks',

@@ -1,6 +1,7 @@
 package com.apex.browser.ui.panels
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,18 +12,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,50 +66,70 @@ fun SitePermissionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                         val host = runCatching { URI(permission.uri).host }.getOrNull()
                             ?: permission.uri
                         val label = permissionLabel(permission.permission)
-                        val allowed = permission.value ==
-                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
 
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        host,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    host,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    label,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PermissionOption(
+                                        label = "Allow",
+                                        selected = permission.value ==
+                                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW,
+                                        selectedContainer = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedContent = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            viewModel.setSitePermission(
+                                                permission,
+                                                GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                            )
+                                        }
                                     )
-                                    Text(
-                                        label,
-                                        color = if (allowed) ApexSemanticColors.success
-                                        else MaterialTheme.colorScheme.error,
-                                        fontSize = 11.sp
+                                    PermissionOption(
+                                        label = "Ask",
+                                        selected = permission.value ==
+                                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT,
+                                        selectedContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedContent = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            viewModel.setSitePermission(
+                                                permission,
+                                                GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT
+                                            )
+                                        }
                                     )
-                                }
-                                TextButton(onClick = {
-                                    viewModel.setSitePermission(
-                                        permission,
-                                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-                                    )
-                                }) {
-                                    Text("Deny")
-                                }
-                                IconButton(onClick = {
-                                    viewModel.setSitePermission(
-                                        permission,
-                                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT
-                                    )
-                                }) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        "Revoke",
-                                        tint = ApexSemanticColors.shieldsDown
+                                    PermissionOption(
+                                        label = "Deny",
+                                        selected = permission.value ==
+                                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+                                        selectedContainer = MaterialTheme.colorScheme.errorContainer,
+                                        selectedContent = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            viewModel.setSitePermission(
+                                                permission,
+                                                GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                                            )
+                                        }
                                     )
                                 }
                             }
@@ -127,6 +148,31 @@ private fun permissionLabel(type: Int): String = when (type) {
     GeckoSession.PermissionDelegate.PERMISSION_TRACKING -> "Tracking"
     GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS -> "Third-party storage"
     GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> "DRM media"
-    else -> "Permission $type"
+    else -> "Unknown permission ($type)"
 }
 
+@Composable
+private fun PermissionOption(
+    label: String,
+    selected: Boolean,
+    selectedContainer: Color,
+    selectedContent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(40.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) selectedContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                color = if (selected) selectedContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+    }
+}

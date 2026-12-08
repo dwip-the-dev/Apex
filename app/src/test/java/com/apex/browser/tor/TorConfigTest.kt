@@ -19,14 +19,21 @@ class TorConfigTest {
         assertEquals("127.0.0.1", TorConfig.normalizeHost("127.0.0.1:9050"))
         assertEquals("localhost", TorConfig.normalizeHost("socks5://localhost:9050"))
         assertEquals("my.tor.host", TorConfig.normalizeHost("MY.TOR.HOST."))
-        assertEquals("[::1]", TorConfig.normalizeHost("[::1]"))
+        assertEquals("::1", TorConfig.normalizeHost("[::1]"))
+        assertEquals("::1", TorConfig.normalizeHost("[::1]:9050"))
+        assertEquals("::1", TorConfig.normalizeHost("::1"))
+        assertEquals("2001:db8::1", TorConfig.normalizeHost("[2001:DB8::1]:9050"))
     }
 
     @Test
-    fun rejectsBadHostsAndPorts() {
+    fun rejectsBadHostsPortsAndUnbalancedBrackets() {
         assertNull(TorConfig.normalizeHost(""))
         assertNull(TorConfig.normalizeHost("not a host"))
         assertNull(TorConfig.normalizeHost("bad host!"))
+        assertNull(TorConfig.normalizeHost("[::1"))
+        assertNull(TorConfig.normalizeHost("::1]"))
+        assertNull(TorConfig.normalizeHost("[::1]junk"))
+        assertNull(TorConfig.normalizeHost("[]"))
         assertEquals(9050, TorConfig.normalizePort(9050))
         assertNull(TorConfig.normalizePort(0))
         assertNull(TorConfig.normalizePort(65536))
@@ -70,6 +77,40 @@ class TorConfigTest {
         assertEquals("example.com", TorConfig.hostOf("https://user@example.com:8443/a?b=c"))
         assertEquals("example.com", TorConfig.hostOf("example.com:8080/x"))
         assertEquals("abc.onion", TorConfig.hostOf("http://abc.onion"))
+        assertEquals("::1", TorConfig.hostOf("http://[::1]:9050/x"))
+    }
+
+    @Test
+    fun hostOfIsNotFooledByAtSignsOutsideTheAuthority() {
+        // '@' in path/query/fragment (or after a backslash) is not
+        // userinfo: the authority must be isolated before splitting.
+        assertEquals("example.com", TorConfig.hostOf("https://example.com/@evil.onion"))
+        assertEquals("example.com", TorConfig.hostOf("https://example.com/?u=@evil.onion"))
+        assertEquals("example.com", TorConfig.hostOf("https://example.com#@evil.onion"))
+        assertEquals("example.com", TorConfig.hostOf("https://example.com\\@evil.onion"))
+        assertEquals("abc.onion", TorConfig.hostOf("https://abc.onion\\@example.com"))
+        assertEquals("abc.onion", TorConfig.hostOf("https:\\\\abc.onion\\@example.com"))
+        assertEquals("example.com", TorConfig.hostOf("//example.com/@evil.onion"))
+        assertFalse(TorConfig.isOnionUrl("https://example.com/@evil.onion"))
+        assertFalse(TorConfig.isOnionUrl("https://example.com/?u=@evil.onion"))
+        // A real '@' inside the authority is still userinfo.
+        assertTrue(TorConfig.isOnionUrl("https://user:pw@abc.onion:8080/x"))
+        assertEquals("good.onion", TorConfig.hostOf("https://user@evil.com@good.onion/"))
+        assertEquals("good.com", TorConfig.hostOf("https://evil.onion@good.com/"))
+        assertFalse(TorConfig.isOnionUrl("https://evil.onion@good.com/"))
+    }
+
+    @Test
+    fun hostOfDecodesEncodedAndUnicodeLabelDots() {
+        // %2E (either case) and U+3002/U+FF0E are label separators to
+        // other resolvers, so the fail-closed guard must see them.
+        assertEquals("abc.onion", TorConfig.hostOf("http://abc%2Eonion/"))
+        assertEquals("abc.onion", TorConfig.hostOf("http://abc%2eonion/"))
+        assertTrue(TorConfig.isOnionUrl("http://abc%2Eonion/"))
+        assertEquals("abc.onion", TorConfig.hostOf("http://abc。onion/"))
+        assertEquals("abc.onion", TorConfig.hostOf("http://abc．onion/"))
+        // Encoded dots in the path do not invent an onion host.
+        assertFalse(TorConfig.isOnionUrl("https://example.com/abc%2Eonion"))
     }
 
     @Test
@@ -78,7 +119,22 @@ class TorConfigTest {
         assertTrue(tor.contains("network.proxy.type: 1"))
         assertTrue(tor.contains("network.proxy.socks_port: 9050"))
         assertTrue(tor.contains("socks_remote_dns: true"))
+        // Extensions must be able to set the per-site proxy.
+        assertTrue(tor.contains("network.proxy.allow_extensions: true"))
+        assertFalse(tor.contains("network.proxy.allow_extensions: false"))
+        // WebRTC/ICE must not leak the real IP around the proxy.
+        assertTrue(tor.contains("media.peerconnection.ice.proxy_only: true"))
+        assertTrue(tor.contains("media.peerconnection.ice.default_address_only: true"))
+        assertTrue(tor.contains("network.connectivity-service.enabled: false"))
         assertEquals("  network.proxy.type: 0\n", TorConfig.geckoProxyPrefs(false, "127.0.0.1", 9050))
+        // Direct mode carries none of the Tor-on prefs.
+        assertFalse(TorConfig.geckoProxyPrefs(false, "127.0.0.1", 9050).contains("allow_extensions"))
+    }
+
+    @Test
+    fun geckoProxyPrefsEscapeTheSocksHost() {
+        val tor = TorConfig.geckoProxyPrefs(true, "ho\"st\\name", 9050)
+        assertTrue(tor.contains("network.proxy.socks: \"ho\\\"st\\\\name\""))
     }
 
     @Test
@@ -95,8 +151,17 @@ class TorConfigTest {
         assertTrue(TorConfig.isPlausibleBridgeLine(obfs4))
         assertTrue(TorConfig.isPlausibleBridgeLine(snowflake))
         assertFalse(TorConfig.isPlausibleBridgeLine("hello world"))
-        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 noporthere abc"))
-        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 192.0.2.10:notaport abc"))
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 noporthere abcdefghijklmnop"))
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 192.0.2.10:notaport abcdefghijklmnop"))
+        // Fingerprint (3rd token) must be at least 16 chars.
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 192.0.2.10:443 ABC"))
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 192.0.2.10:443 ABCDEF012345678"))
+        assertTrue(TorConfig.isPlausibleBridgeLine("obfs4 192.0.2.10:443 ABCDEF0123456789"))
+        // Host token must use valid host characters.
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 bad!host:443 ABCDEF0123456789"))
+        assertFalse(TorConfig.isPlausibleBridgeLine("obfs4 ho|st:443 ABCDEF0123456789"))
+        assertTrue(TorConfig.isPlausibleBridgeLine("obfs4 bridge.example.com:443 ABCDEF0123456789"))
+        assertTrue(TorConfig.isPlausibleBridgeLine("obfs4 [2001:db8::1]:443 ABCDEF0123456789"))
 
         assertEquals(
             "$obfs4\n$snowflake",
@@ -105,6 +170,19 @@ class TorConfigTest {
         assertEquals("", TorConfig.normalizeBridgeLines("  \n# only a comment\n"))
         assertNull(TorConfig.normalizeBridgeLines("not a bridge line"))
         assertNull(TorConfig.normalizeBridgeLines("$obfs4\nbogus"))
+        // Short-fingerprint lines are rejected, not stored.
+        assertNull(TorConfig.normalizeBridgeLines("obfs4 192.0.2.10:443 ABC cert=xyz"))
+    }
+
+    @Test
+    fun oversizeBridgeLinesAreRejectedNotTruncated() {
+        val obfs4 = "obfs4 192.0.2.10:443 ABCDEF0123456789 cert=xyz iat-mode=0"
+        val oversize = buildString { repeat(500) { append(obfs4).append("\n") } }
+        assertTrue(oversize.length > 20_000)
+        assertNull(TorConfig.normalizeBridgeLines(oversize))
+        // Just under the cap still validates.
+        val under = buildString { repeat(10) { append(obfs4).append("\n") } }
+        assertTrue(TorConfig.normalizeBridgeLines(under) != null)
     }
 
     @Test
@@ -125,10 +203,40 @@ class TorConfigTest {
         assertTrue(snippet.contains("SocksPort 9050"))
         assertTrue(snippet.contains("UseBridges 1"))
         assertTrue(snippet.contains("Bridge obfs4 192.0.2.10:443 ABC cert=xyz"))
+        // The snippet must say the transport binary is needed.
+        assertTrue(snippet.contains("ClientTransportPlugin"))
 
         val plain = TorConfig.torrcSnippet("", 9150)
         assertTrue(plain.contains("SocksPort 9150"))
         assertFalse(plain.contains("UseBridges 1"))
+    }
+
+    @Test
+    fun torrcSnippetStripsCommentLines() {
+        val snippet = TorConfig.torrcSnippet(
+            "# a user comment\nobfs4 192.0.2.10:443 ABCDEF0123456789 cert=xyz\n# trailing",
+            9050
+        )
+        assertFalse(snippet.contains("# a user comment"))
+        assertFalse(snippet.contains("# trailing"))
+        assertTrue(snippet.contains("Bridge obfs4 192.0.2.10:443 ABCDEF0123456789 cert=xyz"))
+    }
+
+    @Test
+    fun registrableDomainCoversGovUkAndHostingSuffixes() {
+        assertEquals("example.gov.uk", TorConfig.registrableDomain("https://www.example.gov.uk/"))
+        assertEquals("example.gov.uk", TorConfig.registrableDomain("https://example.gov.uk/"))
+        assertEquals("project.github.io", TorConfig.registrableDomain("https://project.github.io/"))
+        assertEquals("project.github.io", TorConfig.registrableDomain("https://www.project.github.io/"))
+        assertEquals("project.gitlab.io", TorConfig.registrableDomain("https://project.gitlab.io/"))
+        assertEquals("app.netlify.app", TorConfig.registrableDomain("https://sub.app.netlify.app/"))
+        assertEquals("app.vercel.app", TorConfig.registrableDomain("https://sub.app.vercel.app/"))
+        assertEquals("site.pages.dev", TorConfig.registrableDomain("https://sub.site.pages.dev/"))
+        // Isolation follows the registrable domain on hosting suffixes too.
+        assertTrue(
+            TorConfig.isolationUsername("https://a.project.github.io/") !=
+                TorConfig.isolationUsername("https://b.other.github.io/")
+        )
     }
 
     @Test

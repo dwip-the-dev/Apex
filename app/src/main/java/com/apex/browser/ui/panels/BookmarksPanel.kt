@@ -121,8 +121,10 @@ fun BookmarksPanel(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items(visibleBookmarks, key = { it.id }) { bookmark ->
+                    val host = runCatching { android.net.Uri.parse(bookmark.url).host.orEmpty() }
+                        .getOrNull().orEmpty()
                     ListItemRow(
-                        title = bookmark.title,
+                        title = bookmark.title.ifBlank { host.ifBlank { bookmark.url } },
                         subtitle = bookmark.url,
                         onClick = {
                             onOpenUrl(bookmark.url)

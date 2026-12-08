@@ -4,6 +4,7 @@ import com.apex.browser.apexInternal.tools.CalculatorEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InternalPagesTest {
@@ -35,12 +36,72 @@ class InternalPagesTest {
     }
 
     @Test
+    fun calculatorRejectsModuloByZeroLikeDivisionByZero() {
+        val division = assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate("1/0")
+        }
+        val modulo = assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate("5%0")
+        }
+        assertEquals("Division by zero", division.message)
+        assertEquals("Division by zero", modulo.message)
+    }
+
+    @Test
+    fun calculatorRejectsDeepNestingWithoutStackOverflow() {
+        val deepParens = "(".repeat(200) + "1" + ")".repeat(200)
+        assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate(deepParens)
+        }
+        val deepUnary = "-".repeat(200) + "1"
+        assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate(deepUnary)
+        }
+        // Nesting within the cap still evaluates normally.
+        assertEquals(1.0, CalculatorEngine.evaluate("((((1))))"), 1e-9)
+        assertEquals(1.0, CalculatorEngine.evaluate("--1"), 1e-9)
+    }
+
+    @Test
+    fun calculatorRejectsEmptyAndMalformedNumbers() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate("")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate("   ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate(".")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate("1..2")
+        }
+    }
+
+    @Test
+    fun calculatorHandlesLargeMultiplication() {
+        val result = CalculatorEngine.evaluate("999999999*999999999")
+        assertTrue(result.isFinite())
+        // 999999999^2 = 999999998000000001 exactly; doubles near 1e18
+        // cannot represent every integer, so allow a small tolerance.
+        assertEquals(999999998000000001.0, result, 1024.0)
+    }
+
+    @Test
+    fun calculatorRejectsOverlongInput() {
+        val tooLong = "1".repeat(CalculatorEngine.MAX_INPUT_LENGTH + 1)
+        assertThrows(IllegalArgumentException::class.java) {
+            CalculatorEngine.evaluate(tooLong)
+        }
+    }
+
+    @Test
     fun apexRoutingCanonicalizesInternalUrls() {
         assertEquals("apex://home", canonicalApexUrl("apex://newtab"))
         assertEquals("apex://home", canonicalApexUrl("APEX://HOME/"))
         assertEquals("apex://tools", canonicalApexUrl("apex://tools"))
         assertEquals("apex://games", canonicalApexUrl(" apex://games "))
-        assertEquals("apex://home", canonicalApexUrl("apex://unknown"))
+        assertNull(canonicalApexUrl("apex://unknown"))
         assertNull(canonicalApexUrl("https://example.com"))
         assertNull(canonicalApexUrl("example.com"))
     }

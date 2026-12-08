@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,11 +38,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.apex.browser.apexInternal.InternalHeader
 import com.apex.browser.apexInternal.ToolCard
-import kotlinx.coroutines.delay
+import kotlin.math.min
 import kotlin.random.Random
+
+/** Minimum gap (fraction of canvas width) kept between consecutive Dino obstacles. */
+private const val MIN_OBSTACLE_SPACING = 0.35f
+
+/** Aim Trainer round length in seconds. */
+private const val AIM_ROUND_SECONDS = 15f
 
 @Composable
 fun ApexGamesPage() {
@@ -112,10 +121,23 @@ private fun DinoGame() {
                     }
                     val speed = 0.38f + distance * 0.004f
                     distance += speed * dt
-                    obstacles = obstacles.map { x ->
-                        val moved = x - speed * dt
-                        if (moved < -0.08f) 1.05f + Random.nextFloat() * 0.45f else moved
+                    // Move every obstacle, then recycle any that left the
+                    // screen. A recycled obstacle only respawns at least
+                    // MIN_OBSTACLE_SPACING past the rightmost other obstacle,
+                    // so spawns can never land on top of an existing one.
+                    val movedObstacles = obstacles.map { it - speed * dt }.toMutableList()
+                    for (i in movedObstacles.indices) {
+                        if (movedObstacles[i] < -0.08f) {
+                            val rightmostOther = movedObstacles
+                                .filterIndexed { otherIndex, _ -> otherIndex != i }
+                                .maxOrNull() ?: 0f
+                            movedObstacles[i] = maxOf(
+                                1.05f + Random.nextFloat() * 0.45f,
+                                rightmostOther + MIN_OBSTACLE_SPACING
+                            )
+                        }
                     }
+                    obstacles = movedObstacles
                     val hit = obstacles.any { x -> x in 0.10f..0.20f && airborneHeight < 0.10f }
                     if (hit) gameOver = true
                 }
@@ -140,6 +162,9 @@ private fun DinoGame() {
                             listOf(Color(0xFFBFE3F2), Color(0xFFF6E7C8))
                         )
                     )
+                    .semantics {
+                        contentDescription = "Dino Runner game area, tap to jump"
+                    }
                     .pointerInput(started, gameOver) {
                         detectTapGestures { jump() }
                     }
@@ -218,15 +243,23 @@ private fun DinoGame() {
 private fun AimTrainerGame() {
     var target by remember { mutableStateOf(0.5f to 0.5f) }
     var score by remember { mutableIntStateOf(0) }
-    var timeLeft by remember { mutableFloatStateOf(15f) }
+    var timeLeft by remember { mutableFloatStateOf(AIM_ROUND_SECONDS) }
     var running by remember { mutableStateOf(false) }
+    var roundStartMillis by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(running) {
+    // Timer is derived from the round start timestamp each frame, so
+    // frame drops / scheduling delays do not accumulate drift the way a
+    // fixed 100ms delay loop would.
+    LaunchedEffect(running, roundStartMillis) {
         if (running) {
-            while (running && timeLeft > 0f) {
-                delay(100)
-                timeLeft = (timeLeft - 0.1f).coerceAtLeast(0f)
-                if (timeLeft <= 0f) running = false
+            while (running) {
+                withFrameMillis {
+                    val elapsedSeconds =
+                        (System.currentTimeMillis() - roundStartMillis) / 1000f
+                    timeLeft = (AIM_ROUND_SECONDS - elapsedSeconds)
+                        .coerceAtLeast(0f)
+                    if (timeLeft <= 0f) running = false
+                }
             }
         }
     }
@@ -253,13 +286,22 @@ private fun AimTrainerGame() {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
+                    .semantics {
+                        contentDescription = "Aim Trainer game area, tap the target"
+                    }
                     .pointerInput(running, target) {
                         detectTapGestures { offset ->
                             if (!running) return@detectTapGestures
-                            val dx = offset.x / size.width - target.first
-                            val dy = offset.y / size.height - target.second
+                            // Hit-test in actual canvas pixels: the target is
+                            // a circle whose radius derives from the smaller
+                            // canvas dimension, matching the drawn circle.
+                            val centerX = target.first * size.width
+                            val centerY = target.second * size.height
+                            val radius = min(size.width, size.height) * 0.045f
+                            val dx = offset.x - centerX
+                            val dy = offset.y - centerY
                             val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-                            if (dist < 0.09f) {
+                            if (dist <= radius) {
                                 score++
                                 newTarget()
                             }
@@ -267,15 +309,20 @@ private fun AimTrainerGame() {
                     }
             ) {
                 if (running) {
+                    val center = Offset(
+                        target.first * size.width,
+                        target.second * size.height
+                    )
+                    val radius = min(size.width, size.height) * 0.045f
                     drawCircle(
                         color = Color(0xFFB3261E),
-                        radius = size.width * 0.045f,
-                        center = Offset(target.first * size.width, target.second * size.height)
+                        radius = radius,
+                        center = center
                     )
                     drawCircle(
                         color = Color.White,
-                        radius = size.width * 0.02f,
-                        center = Offset(target.first * size.width, target.second * size.height)
+                        radius = radius * 0.45f,
+                        center = center
                     )
                 }
             }
@@ -292,8 +339,9 @@ private fun AimTrainerGame() {
         Button(
             onClick = {
                 score = 0
-                timeLeft = 15f
+                timeLeft = AIM_ROUND_SECONDS
                 newTarget()
+                roundStartMillis = System.currentTimeMillis()
                 running = true
             },
             modifier = Modifier.fillMaxWidth()

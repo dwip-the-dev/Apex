@@ -14,6 +14,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.apex.browser.apexInternal.ApexPage
+import com.apex.browser.apexInternal.apexPageFor
+import com.apex.browser.apexInternal.canonicalApexUrl
 import com.apex.browser.ui.BrowserScreen
 import com.apex.browser.ui.MainViewModel
 
@@ -115,8 +118,27 @@ class MainActivity : ComponentActivity() {
             // Only web and internal schemes may arrive via deep links;
             // file:, javascript:, data: and friends are refused here.
             val scheme = data.substringBefore(':').lowercase()
-            if (scheme in setOf("http", "https", "apex")) {
-                viewModel.loadAddress(data)
+            when (scheme) {
+                "http", "https" -> viewModel.loadAddressFromExternal(data)
+                "apex" -> {
+                    // #15: only canonical apex://home|tools|games|newtab are
+                    // accepted. canonicalApexUrl currently falls back to
+                    // home for unknown hosts, so ALSO require a known page
+                    // via apexPageFor — when ApexUrls is tightened to return
+                    // null for unknown hosts, the canonical check alone
+                    // rejects them and this stays correct.
+                    val canonical = canonicalApexUrl(data)
+                    val known = setOf(
+                        "apex://home", "apex://tools", "apex://games", "apex://newtab"
+                    )
+                    if (canonical != null && canonical in known &&
+                        apexPageFor(data) != ApexPage.NONE
+                    ) {
+                        viewModel.loadAddressFromExternal(data)
+                    }
+                    // Unknown apex hosts are ignored (no load at all).
+                }
+                else -> Unit
             }
         }
     }

@@ -22,7 +22,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,6 +61,8 @@ fun SettingsPanel(
     val settings by viewModel.settings.collectAsState()
     val engines by viewModel.searchEngines.collectAsState()
     var homepage by remember(settings.homepage) { mutableStateOf(settings.homepage) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var showClearDataConfirm by remember { mutableStateOf(false) }
     PanelScaffold(title = "Settings", onClose = onClose) {
         Column(
             modifier = Modifier
@@ -118,7 +121,7 @@ fun SettingsPanel(
                     )
                 )
                 Spacer(Modifier.height(10.dp))
-                GradientButton("Save homepage") {
+                FullWidthButton("Save homepage") {
                     viewModel.setHomepage(homepage.trim().ifBlank { "apex://newtab" })
                 }
             }
@@ -129,7 +132,7 @@ fun SettingsPanel(
                     icon = Icons.Default.Search,
                     title = "Default search engine",
                     subtitle = engines.firstOrNull { it.id == settings.defaultSearchEngineId }?.name
-                        ?: "DuckDuckGo"
+                        ?: "Not set"
                 ) { onOpenSearchEngines() }
                 SettingToggleRow(
                     title = "Search suggestions",
@@ -190,7 +193,8 @@ fun SettingsPanel(
             SettingsCard {
                 InfoRow("Rendering", "WebRender + GPU compositing")
                 InfoRow("Video", "Hardware decoding preferred")
-                InfoRow("Engine", "GeckoView ${BuildConfig.VERSION_NAME}")
+                InfoRow("App", BuildConfig.VERSION_NAME)
+                InfoRow("Engine", "GeckoView (bundled)")
                 Text(
                     "Some engine options apply after restarting Apex.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -202,12 +206,12 @@ fun SettingsPanel(
             SectionTitle("Data")
             SettingsCard {
                 OutlinedButton(
-                    onClick = { viewModel.clearHistory() },
+                    onClick = { showClearHistoryConfirm = true },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Clear browsing history") }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { viewModel.clearBrowsingData() },
+                    onClick = { showClearDataConfirm = true },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Clear cookies, cache and site data") }
             }
@@ -232,12 +236,46 @@ fun SettingsPanel(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "MIT License",
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
             }
             Spacer(Modifier.height(28.dp))
         }
+    }
+
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            title = { Text("Clear browsing history?") },
+            text = { Text("This will permanently delete your browsing history. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.clearHistory()
+                    showClearHistoryConfirm = false
+                }) { Text("Clear history") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showClearDataConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearDataConfirm = false },
+            title = { Text("Clear browsing data?") },
+            text = { Text("This will permanently delete cookies, cache and site data. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.clearBrowsingData()
+                    showClearDataConfirm = false
+                }) { Text("Clear data") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDataConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -317,7 +355,7 @@ private fun InfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun GradientButton(text: String, onClick: () -> Unit) {
+private fun FullWidthButton(text: String, onClick: () -> Unit) {
     Button(onClick = onClick, modifier = Modifier.fillMaxWidth().height(46.dp)) {
         Text(text, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     }

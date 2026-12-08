@@ -133,7 +133,13 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
 
-            LazyVerticalGrid(
+            if (visibleTabs.isEmpty()) {
+                Text(
+                    "No tabs match your search",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp)
+                )
+            } else LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxWidth()

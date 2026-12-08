@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -60,9 +58,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
         }
     ) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
+            modifier = Modifier.weight(1f)
         ) {
             Text(
                 "Install add-ons from an XPI URL. Apex Shield is bundled and cannot be removed.",
@@ -77,15 +73,19 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
+                    val isHttpsUrl = url.trim().startsWith("https://", ignoreCase = true)
                     OutlinedTextField(
                         value = url,
-                        onValueChange = { url = it },
+                        onValueChange = {
+                            url = it
+                            status = ""
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text("Add-on URL") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
-                            if (url.isNotBlank()) {
+                            if (isHttpsUrl) {
                                 viewModel.installExtension(url.trim()) { ok ->
                                     status = if (ok) "Installed" else "Installation failed"
                                 }
@@ -95,17 +95,26 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            if (url.isNotBlank()) {
+                            if (isHttpsUrl) {
                                 viewModel.installExtension(url.trim()) { ok ->
                                     status = if (ok) "Installed" else "Installation failed"
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = isHttpsUrl
                     ) {
                         Icon(Icons.Default.Add, null)
                         Spacer(Modifier.width(8.dp))
                         Text("Install")
+                    }
+                    if (url.isNotBlank() && !isHttpsUrl) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Only https:// add-on URLs can be installed.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
                     }
                     if (status.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))

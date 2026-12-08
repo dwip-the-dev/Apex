@@ -12,6 +12,32 @@ val pexelsApiKey = providers.gradleProperty("PEXELS_API_KEY").orNull
     ?: System.getenv("PEXELS_API_KEY")
     ?: ""
 
+// Escape for embedding in the generated Java string literal for BuildConfig
+// (buildConfigField below wraps this in quotes). Backslash must be escaped
+// first/independently; also escape quote, dollar and control whitespace so a
+// key containing any of them cannot break out of the literal or the template.
+val pexelsApiKeyEscaped = buildString(pexelsApiKey.length) {
+    for (ch in pexelsApiKey) {
+        when (ch) {
+            '\\', '"', '$' -> {
+                append('\\')
+                append(ch)
+            }
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> append(ch)
+        }
+    }
+}
+
+if (signingFile.isNullOrBlank()) {
+    println(
+        "WARNING: KEYSTORE_FILE is not set; release builds will be unsigned. " +
+            "Set KEYSTORE_FILE/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD env vars to sign release builds."
+    )
+}
+
 android {
     namespace = "com.apex.browser"
     compileSdk {
@@ -27,7 +53,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
-        buildConfigField("String", "PEXELS_API_KEY", "\"$pexelsApiKey\"")
+        buildConfigField("String", "PEXELS_API_KEY", "\"$pexelsApiKeyEscaped\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -54,9 +80,8 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
-            if (!signingFile.isNullOrBlank()) {
-                signingConfig = signingConfigs.getByName("releaseKey")
-            }
+            // Debug builds must NOT use the release key: leave signingConfig
+            // unset so AGP applies the default debug signing key.
         }
         release {
             isMinifyEnabled = false
@@ -116,12 +141,13 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
+    debugImplementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.foundation)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.core)
     debugImplementation(libs.androidx.ui.tooling)
 
+    // Kept: themes.xml Theme.Material3.* parents come from this AAR.
     implementation(libs.androidx.material)
 
     implementation(libs.kotlinx.serialization.json)
@@ -136,10 +162,11 @@ dependencies {
     implementation(libs.obfs4proxy.android)
 
     implementation(libs.liquid.glass)
-    implementation(libs.kyant.shapes)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Real org.json for JVM unit tests (android.jar stubs throw "Stub!").
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

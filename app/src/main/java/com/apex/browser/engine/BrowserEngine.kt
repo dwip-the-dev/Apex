@@ -5,6 +5,7 @@ import android.util.Log
 import com.apex.browser.core.BrowserFeatureFlags
 import com.apex.browser.data.AppSettings
 import com.apex.browser.tor.TorConfig
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -97,7 +98,18 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         lastTorSettings = initial
         val appContext = context.applicationContext
         val configFile = File(appContext.filesDir, "geckoview-config.yaml")
-        runCatching { configFile.writeText(buildConfigYaml(initial)) }
+        // M20: write atomically (temp + rename) and log failures instead of
+        // swallowing them — a stale/missing config silently drops Tor prefs.
+        try {
+            val tempConfig = File(appContext.filesDir, "geckoview-config.yaml.tmp")
+            tempConfig.writeText(buildConfigYaml(initial))
+            if (!tempConfig.renameTo(configFile)) {
+                tempConfig.copyTo(configFile, overwrite = true)
+                tempConfig.delete()
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Unable to write GeckoView config", t)
+        }
 
         val contentBlocking = ContentBlocking.Settings.Builder()
             .antiTracking(
@@ -256,6 +268,21 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         }.onFailure { Log.w(TAG, "Unable to toggle shield", it) }
     }
 
+    /**
+     * Fail-closed load guard for in-page navigation/redirects (C2/H4):
+     * .onion targets are denied unless Tor routing was applied at runtime
+     * creation, and local/unsafe top-level schemes (file/javascript/content/
+     * intent/apex, which the VM renders natively) never load inside Gecko.
+     * http/https/about and other Gecko-internal schemes are left alone here;
+     * the VM's positive whitelist in loadUrl() is the entry-point check.
+     */
+    private fun isBlockedLoad(uri: String): Boolean {
+        if (TorConfig.isOnionUrl(uri) && !torApplied) return true
+        val scheme = uri.substringBefore(':').lowercase()
+        return scheme == "file" || scheme == "javascript" || scheme == "content" ||
+            scheme == "intent" || scheme == "apex" || scheme == "android-app"
+    }
+
     fun createSession(
         isPrivate: Boolean,
         listener: SessionListener,
@@ -357,6 +384,35 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
                 listener.onCanGoForward(canGoForward)
+            }
+
+            // GeckoView 161 signature (verified against upstream GeckoSession.java):
+            // onLoadRequest(GeckoSession, NavigationDelegate.LoadRequest):
+            //   GeckoResult<AllowOrDeny>?  — LoadRequest.uri/.isRedirect/
+            //   .hasUserGesture/.isDirectNavigation carry the details the old
+            //   (uri,isRedirect,...) overload had. Null means ALLOW (unhandled);
+            //   DENY abandons the load. The old GeckoResult<Boolean> form does
+            //   not exist in this version, so do not resurrect it.
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                return if (isBlockedLoad(request.uri)) {
+                    GeckoResult.fromValue(AllowOrDeny.DENY)
+                } else {
+                    null
+                }
+            }
+
+            override fun onSubframeLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                return if (isBlockedLoad(request.uri)) {
+                    GeckoResult.fromValue(AllowOrDeny.DENY)
+                } else {
+                    null
+                }
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {

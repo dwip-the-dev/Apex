@@ -42,9 +42,9 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StatCard("Trackers", stats.trackersBlocked.toString(), Modifier.weight(1f))
-                StatCard("Ads", stats.adsBlocked.toString(), Modifier.weight(1f))
-                StatCard("HTTPS upgrades", stats.httpsUpgrades.toString(), Modifier.weight(1f))
+                StatCard("Trackers \u00b7 All time", stats.trackersBlocked.toString(), Modifier.weight(1f))
+                StatCard("Ads \u00b7 All time", stats.adsBlocked.toString(), Modifier.weight(1f))
+                StatCard("HTTPS upgrades \u00b7 All time", stats.httpsUpgrades.toString(), Modifier.weight(1f))
             }
 
             Spacer(Modifier.height(8.dp))

@@ -1,6 +1,7 @@
 package com.apex.browser.ui
 
 import android.speech.tts.TextToSpeech
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,9 +45,13 @@ fun ReaderScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    var fontSize by remember { mutableFloatStateOf(18f) }
-    var speaking by remember { mutableStateOf(false) }
+    // Keyed by data so a new article never inherits the last one's font/TTS state.
+    var fontSize by remember(data) { mutableFloatStateOf(18f) }
+    var speaking by remember(data) { mutableStateOf(false) }
     var engine by remember { mutableStateOf<TextToSpeech?>(null) }
+
+    // M5: Back closes the reader itself, never the tab underneath.
+    BackHandler { onClose() }
 
     DisposableEffect(Unit) {
         lateinit var tts: TextToSpeech

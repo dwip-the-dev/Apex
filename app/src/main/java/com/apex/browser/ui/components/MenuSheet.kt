@@ -377,7 +377,10 @@ fun MenuSheet(
 
     if (showSignDialog) {
         AlertDialog(
-            onDismissRequest = { showSignDialog = false },
+            onDismissRequest = {
+                signText = ""
+                showSignDialog = false
+            },
             title = { Text("Sign PDF") },
             text = {
                 OutlinedTextField(
@@ -394,6 +397,7 @@ fun MenuSheet(
                         viewModel.addPdfSignature(signText)
                         signText = ""
                         showSignDialog = false
+                        onDismiss()
                     },
                     enabled = signText.isNotBlank()
                 ) {
@@ -401,7 +405,10 @@ fun MenuSheet(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSignDialog = false }) {
+                TextButton(onClick = {
+                    signText = ""
+                    showSignDialog = false
+                }) {
                     Text("Cancel")
                 }
             }

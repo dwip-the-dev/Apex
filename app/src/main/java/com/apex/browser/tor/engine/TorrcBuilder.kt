@@ -3,13 +3,26 @@ package com.apex.browser.tor.engine
 import java.io.File
 
 /**
- * Builds the torrc for Apex's built-in tor daemon (Part 1 of the
- * bundled engine; the tor binary itself ships in Part 2). Pure string
- * building so it is fully unit-testable.
+ * Builds the torrc for Apex's built-in tor daemon. The tor binary ships
+ * in the APK (see TorBinaryInstaller); this is pure string building so
+ * it is fully unit-testable.
  */
 object TorrcBuilder {
 
     const val CONTROL_PORT = 9051
+
+    /**
+     * Control port for a given SOCKS port: 9051 by default, but 9052
+     * when the SOCKS listener itself owns 9051 (no port collision).
+     */
+    fun controlPortFor(socksPort: Int): Int =
+        if (socksPort == CONTROL_PORT) CONTROL_PORT + 1 else CONTROL_PORT
+
+    /** "host:port" with IPv6 hosts bracketed, e.g. "[::1]:9050". */
+    fun formatHostPort(host: String, port: Int): String {
+        val bare = host.trim().removeSurrounding("[", "]")
+        return if (bare.contains(':')) "[$bare]:$port" else "$bare:$port"
+    }
 
     data class Request(
         val dataDirectory: File,
@@ -24,26 +37,28 @@ object TorrcBuilder {
 
     fun build(request: Request): String = buildString {
         append("DataDirectory ").append(request.dataDirectory.absolutePath).append("\n")
-        append("SocksPort ").append(request.socksHost).append(":").append(request.socksPort)
+        // The built-in daemon's SOCKS listener always binds loopback,
+        // regardless of the (possibly LAN/custom) settings host: Apex's
+        // own traffic reaches it locally, and a non-loopback listener
+        // would expose the proxy to the whole network.
+        append("SocksPort ").append(formatHostPort("127.0.0.1", request.socksPort))
         if (request.isolatePerSite) append(" IsolateSOCKSAuth")
         append("\n")
-        append("ControlPort 127.0.0.1:").append(CONTROL_PORT).append("\n")
+        append("ControlPort 127.0.0.1:").append(controlPortFor(request.socksPort)).append("\n")
         append("CookieAuthentication 1\n")
-        // Remote DNS over the proxy is the default for SOCKS listeners;
-        // make it explicit so .onion names never hit the system resolver.
-        append("SocksDNSPort 127.0.0.1:9053\n")
-        append("DNSPort 127.0.0.1:9053\n")
+        // No SocksDNSPort/DNSPort lines: nothing consumes them (remote
+        // DNS is the SOCKS default), and fixed ports only risk collisions.
+        // No Log-file line either: the supervisor redirects the process
+        // output to the log file (single logging channel).
         request.clientTransports.entries.sortedBy { it.key }.forEach { (name, execPath) ->
             append("ClientTransportPlugin ").append(name)
                 .append(" exec ").append(execPath).append("\n")
         }
-        val bridges = request.bridgeLines.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val bridges = request.bridgeLines.lines().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
         if (bridges.isNotEmpty()) {
             append("UseBridges 1\n")
             bridges.forEach { append("Bridge ").append(it).append("\n") }
-        }
-        request.logFile?.let { log ->
-            append("Log notice file ").append(log.absolutePath).append("\n")
         }
         // Phones suspend aggressively; don't let tor give up on wake.
         append("DetectSuspend 0\n")

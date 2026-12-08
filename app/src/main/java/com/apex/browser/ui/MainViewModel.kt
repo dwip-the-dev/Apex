@@ -38,14 +38,19 @@ import com.apex.browser.tor.TorConfig
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.tor.TorApplied
 import com.apex.browser.tor.TorController
+import com.apex.browser.tor.engine.TorBinaryInstaller
 import com.apex.browser.tor.engine.TorEngineSource
+import com.apex.browser.tor.engine.TorInstallResult
 import com.apex.browser.tor.engine.TorProcessSupervisor
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
@@ -89,7 +94,8 @@ class BrowserTab(
     val id: Long,
     val isPrivate: Boolean,
     val session: GeckoSession,
-    val awaitingGeckoOpen: Boolean = false
+    // var (H5): cleared once Gecko actually opens a popup session.
+    var awaitingGeckoOpen: Boolean = false
 ) {
     var title by mutableStateOf("New Tab")
     var url by mutableStateOf("")
@@ -209,6 +215,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var editingPdfPath by mutableStateOf<String?>(null)
         private set
 
+    /** H7: true while PdfEditorScreen is flattening/saving a PDF. */
+    var pdfEditorSaving by mutableStateOf(false)
+        private set
+
+    fun setPdfEditorSaving(saving: Boolean) {
+        pdfEditorSaving = saving
+    }
+
     var readerData by mutableStateOf<ReaderData?>(null)
         private set
 
@@ -227,16 +241,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var sitePermissions by mutableStateOf<Array<String>?>(null)
         private set
 
+    // tabId tags (M2/M3) so closing a tab can reject only its own pendings.
     private data class PendingAndroidPermission(
         val permissions: Set<String>,
-        val callback: GeckoSession.PermissionDelegate.Callback
+        val callback: GeckoSession.PermissionDelegate.Callback,
+        val tabId: Long? = null
     )
 
     private data class PendingMediaRequest(
         val uri: String,
         val videoSources: List<GeckoSession.PermissionDelegate.MediaSource>,
         val audioSources: List<GeckoSession.PermissionDelegate.MediaSource>,
-        val callback: GeckoSession.PermissionDelegate.MediaCallback
+        val callback: GeckoSession.PermissionDelegate.MediaCallback,
+        val tabId: Long? = null
     )
 
     private val pendingAndroidPermissions = mutableListOf<PendingAndroidPermission>()
@@ -250,7 +267,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var toastMessage by mutableStateOf<String?>(null)
 
+    // L14: monotonic id so showing the same message twice restarts the
+    // BrowserScreen auto-dismiss timer (LaunchedEffect key).
+    var toastId by mutableStateOf(0L)
+        private set
+
     private var nextTabId = 0L
+    private var onionRestoreToastShown = false
+    private var lastNonPrivateActiveIndex = 0
+    private var persistTabsJob: Job? = null
+    private val persistTabsMutex = Mutex()
     private var activeGeckoViewRef: WeakReference<GeckoView>? = null
 
     init {
@@ -299,7 +325,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             eng.sendTorConfig(prefs.currentSettings())
             if (eng.torApplied && !tor.restartPending()) {
                 if (prefs.currentSettings().torEngineSource == TorEngineSource.BUILTIN) {
-                    tor.startBuiltinTor(app)
+                    // H7: a fresh install has no built-in binary yet (or a
+                    // stale one from an older build), so startBuiltinTor
+                    // alone would strand Tor. Install first, then start.
+                    // isStale does file/jar IO, so it runs off the main
+                    // thread. Orbot branch unchanged.
+                    viewModelScope.launch {
+                        val needsInstall = kotlinx.coroutines.withContext(
+                            kotlinx.coroutines.Dispatchers.IO
+                        ) { TorBinaryInstaller.isStale(app) }
+                        if (!needsInstall) {
+                            tor.startBuiltinTor(app)
+                        } else {
+                            when (val result = TorBinaryInstaller.install(app)) {
+                                is TorInstallResult.Installed -> {
+                                    tor.refreshBuiltin(app)
+                                    tor.startBuiltinTor(app)
+                                }
+                                TorInstallResult.AssetMissing ->
+                                    toast("No built-in tor binary for this device — use Orbot")
+                                is TorInstallResult.Failed ->
+                                    toast("Built-in tor install failed: ${result.message}")
+                            }
+                        }
+                    }
                 } else {
                     tor.autoStartOrbot(app)
                 }
@@ -315,6 +364,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             while (true) {
                 kotlinx.coroutines.delay(60_000L)
+                // H6: expire popup tabs Gecko never opened (stuck
+                // awaiting-open placeholders) older than ~30s. The loop
+                // ticks every 60s, so effective expiry is 30-90s.
+                val nowForPopup = System.currentTimeMillis()
+                tabs.filter { tab ->
+                    tab.awaitingGeckoOpen && !tab.session.isOpen &&
+                        tab.lastUsedAt < nowForPopup - POPUP_OPEN_TIMEOUT_MS
+                }.forEach { closeTab(it) }
                 val cutoff = System.currentTimeMillis() - IDLE_DISCARD_MS
                 tabs.filter { tab ->
                     tab !== activeTab &&
@@ -339,6 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toast(message: String) {
         toastMessage = message
+        toastId++
     }
 
     fun clearToast() {
@@ -369,6 +427,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         deferOpen: Boolean = false
     ) {
         val eng = engine ?: return
+        // H6: hard tab cap (popups fail closed via newTabForPopup's size
+        // check when this returns without adding a tab).
+        if (tabs.size >= MAX_TABS) {
+            toast("Too many tabs")
+            return
+        }
         val id = ++nextTabId
         wallpaperVariant = nextWallpaperVariant()
         var tab: BrowserTab? = null
@@ -403,6 +467,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     it.url = if (location == "about:blank") "" else location
                     it.isSecure = location.startsWith("https://")
+                    // H5/H1: Gecko has opened this session (popup or
+                    // deferred restore), and the JS-block host must be
+                    // re-derived from the now-current URL.
+                    if (it.session.isOpen) it.awaitingGeckoOpen = false
+                    applyJsSetting(it)
                 }
             }
 
@@ -461,8 +530,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onPageStart(url: String) {
-                tab?.isLoading = true
-                tab?.loadedOnce = true
+                tab?.let {
+                    it.isLoading = true
+                    it.loadedOnce = true
+                    if (it.session.isOpen) it.awaitingGeckoOpen = false
+                }
             }
 
             override fun onPageStop(success: Boolean) {
@@ -515,6 +587,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .ifBlank { null }
                 val fileName = dispositionName ?: plainName ?: urlName
                 val body = response.body
+                // H8: never persist a private tab's URL as a download referer.
+                val referer = if (tab?.isPrivate == true) null else tab?.url
                 val started = if (body != null) {
                     response.setReadTimeoutMillis(0L)
                     downloads.enqueueStream(
@@ -523,19 +597,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         mimeType = mimeType,
                         totalBytes = totalBytes,
                         input = body,
-                        referer = tab?.url
+                        referer = referer
                     )
-                } else if (tor.routingApplied()) {
+                } else if (isDirectDownloadBlocked(
+                        response.uri,
+                        torMessage = "Download blocked under Tor (no direct fetch)"
+                    )
+                ) {
                     // No Gecko body to stream: a DownloadManager fetch would
                     // bypass Tor. Fail closed rather than leak the real IP.
-                    toast("Download blocked under Tor (no direct fetch)")
                     null
                 } else {
                     downloads.enqueue(
                         url = response.uri,
                         suggestedName = fileName,
                         mimeType = mimeType,
-                        referer = tab?.url
+                        referer = referer
                     )
                 }
                 if (started != null) {
@@ -548,6 +625,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onPrompt(request: PromptRequest) {
+                // H2: never orphan the previous prompt — its page would stay
+                // blocked forever behind a dialog nobody can answer.
+                runCatching { prompt?.dismiss() }
                 prompt = request
             }
 
@@ -595,7 +675,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (alreadyGranted.containsAll(requested)) {
                     callback.grant()
                 } else {
-                    pendingAndroidPermissions += PendingAndroidPermission(requested, callback)
+                    pendingAndroidPermissions += PendingAndroidPermission(requested, callback, tab?.id)
                     val missing = requested - alreadyGranted
                     sitePermissions = (sitePermissions.orEmpty().toSet() + missing).toTypedArray()
                 }
@@ -607,7 +687,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
                 callback: GeckoSession.PermissionDelegate.MediaCallback
             ) {
-                val request = PendingMediaRequest(uri, video?.toList().orEmpty(), audio?.toList().orEmpty(), callback)
+                val request = PendingMediaRequest(
+                    uri, video?.toList().orEmpty(), audio?.toList().orEmpty(), callback, tab?.id
+                )
                 if (request.videoSources.isEmpty() && request.audioSources.isEmpty()) {
                     callback.reject()
                     return
@@ -645,7 +727,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (!url.isNullOrBlank()) {
             created.url = url
-            loadUrl(created, url)
+            // M7: a refused load must not leave the tab pointing at a page
+            // that never loaded.
+            if (!loadUrl(created, url)) created.url = ""
         } else if (loadHome) {
             loadHomepage(created)
         }
@@ -686,8 +770,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistTabs()
     }
 
+    /** #30: switch to an existing tab by id (address/home suggestions). */
+    fun selectTabById(id: Long) {
+        val tab = tabs.firstOrNull { it.id == id } ?: return
+        selectTab(tab)
+    }
+
     /** Frees a background tab's session while keeping its place and URL. */
     fun discardTab(tab: BrowserTab) {
+        // H5 snapshot note: tab.savedState is kept current by the engine's
+        // onSessionStateChange callback, so discarding here preserves the
+        // latest serialized state without a synchronous (unavailable) grab.
         if (tab === activeTab || tab.isPrivate || tab.discarded || tab.isLoading) return
         runCatching { tab.session.setActive(false) }
         runCatching { tab.session.close() }
@@ -757,11 +850,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return false
     }
 
+    /** M2/M3: reject permission/media pendings owned by [tabId] (all when null). */
+    private fun rejectPendingsForTab(tabId: Long?) {
+        val androidOwned = pendingAndroidPermissions.filter {
+            tabId == null || it.tabId == tabId || it.tabId == null
+        }
+        // Only untagged entries are rejected on close-all; for a single tab
+        // untagged entries cannot be proven foreign, so keep them unless
+        // tabId is null (close-all / onCleared).
+        val androidToReject = if (tabId == null) androidOwned else androidOwned.filter { it.tabId == tabId }
+        pendingAndroidPermissions.removeAll(androidToReject.toSet())
+        androidToReject.forEach { runCatching { it.callback.reject() } }
+        if (pendingAndroidPermissions.isEmpty()) {
+            sitePermissions = null
+        } else {
+            sitePermissions = pendingAndroidPermissions.flatMap { it.permissions }.distinct().toTypedArray()
+                .takeIf { it.isNotEmpty() }
+        }
+        val mediaOwned = pendingMediaRequests.filter { tabId == null || it.tabId == tabId }
+        pendingMediaRequests.removeAll(mediaOwned.toSet())
+        mediaOwned.forEach { runCatching { it.callback.reject() } }
+        val promptRequest = siteMediaPrompt
+        if (promptRequest != null && (tabId == null || promptRequest.tabId == tabId)) {
+            runCatching { promptRequest.callback.reject() }
+            siteMediaPrompt = null
+            mediaPermissionPromptUri = null
+        }
+    }
+
+    /**
+     * M2/M3: clear global transient UI (prompt/find/reader/PDF/media) that
+     * belonged to the active tab, so a closed tab's dialog never lingers
+     * over its successor. Called for the active tab in closeTab and for
+     * everything in closeAllTabs (tabId = null there).
+     */
+    private fun dismissTransientUiForActiveTab(tab: BrowserTab) {
+        if (activeTab !== tab) return
+        runCatching { prompt?.dismiss() }
+        prompt = null
+        contextLink = null
+        if (findBarVisible) hideFindBar()
+        runCatching { tab.session.exitFullScreen() }
+        isFullscreen = false
+        readerData = null
+        clearEditingPdf()
+        imageViewerUrl = null
+    }
+
     fun closeTab(tab: BrowserTab) {
         if (tab.url.isNotBlank()) {
             closedTabs.add(0, ClosedTab(tab.url, tab.title, tab.isPrivate))
             while (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeLast()
         }
+        dismissTransientUiForActiveTab(tab)
+        rejectPendingsForTab(tab.id)
         val view = activeGeckoViewRef?.get()
         if (view != null && view.session === tab.session) {
             runCatching { view.releaseSession() }
@@ -770,7 +912,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { tab.session.close() }
         tabs.remove(tab)
         if (activeTab == tab) {
-            val next = tabs.lastOrNull()
+            // L4: most-recently-used remaining tab, not simply the last one.
+            val next = tabs.maxByOrNull { it.lastUsedAt }
             activeTab = next
             if (next == null) {
                 newTab()
@@ -811,6 +954,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeAllTabs() {
+        activeTab?.let { dismissTransientUiForActiveTab(it) }
+        rejectPendingsForTab(null)
         tabs.forEach {
             detachIfAttached(it)
             runCatching { it.session.close() }
@@ -832,19 +977,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun persistTabs() {
         val normal = tabs.filter { !it.isPrivate }
         val active = activeTab
-        val index = if (active != null && !active.isPrivate) {
-            normal.indexOf(active).coerceAtLeast(0)
-        } else {
-            0
+        // M1: snapshot synchronously on the calling thread — tab fields are
+        // Compose state mutated from the UI thread, so reading them later
+        // on IO raced navigation. Session-state strings are legitimately
+        // large, so they are no longer truncated to 200k.
+        val snapshot = normal.map {
+            OpenTab(it.url, it.isPrivate, it.savedState.orEmpty())
         }
-        // Serialize the snapshot on the repository dispatcher; never block UI.
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                prefs.saveOpenTabs(
-                    normal.map { OpenTab(it.url, it.isPrivate, it.savedState.orEmpty().take(200_000)) },
-                    index
-                )
-            }.onFailure { Log.w(TAG, "Unable to persist tabs", it) }
+        val index = if (active != null && !active.isPrivate) {
+            normal.indexOf(active).coerceAtLeast(0).also { lastNonPrivateActiveIndex = it }
+        } else {
+            // Active tab is private (or none): keep persisting the last
+            // non-private active position instead of forcing index 0.
+            lastNonPrivateActiveIndex.coerceIn(0, (normal.size - 1).coerceAtLeast(0))
+        }
+        // M1: serialize writes — cancel the queued predecessor and guard the
+        // actual commit with a mutex so snapshots cannot land out of order.
+        persistTabsJob?.cancel()
+        persistTabsJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            persistTabsMutex.withLock {
+                runCatching {
+                    prefs.saveOpenTabs(snapshot, index)
+                }.onFailure { Log.w(TAG, "Unable to persist tabs", it) }
+            }
         }
     }
 
@@ -859,8 +1014,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val url = normalizeInput(trimmed)
+        // M7: only keep the new tab.url if the load guard lets it through.
+        val previousUrl = tab.url
         tab.url = url
-        loadUrl(tab, url)
+        if (!loadUrl(tab, url)) tab.url = previousUrl
+    }
+
+    /**
+     * M17: deep-link entry point. An external VIEW intent must never take
+     * over a private tab — open a fresh normal tab first, then load there.
+     */
+    fun loadAddressFromExternal(input: String) {
+        if (activeTab?.isPrivate == true) {
+            newTab(isPrivate = false, select = true, loadHome = false)
+        }
+        loadAddress(input)
     }
 
     /** Shows a native apex:// page (home/tools/games) in this tab. */
@@ -893,6 +1061,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Restores full session state (history/scroll/forms) when available. */
     private fun loadOrRestore(tab: BrowserTab) {
         if (apexPageFor(tab.url) != ApexPage.NONE) return
+        // C2: a restored .onion tab must not restoreState/load when Tor
+        // routing is not applied in this process — either path would send
+        // the onion name out over direct DNS. Toast once per VM lifetime.
+        if (TorConfig.isOnionUrl(tab.url) && !tor.routingApplied()) {
+            if (!onionRestoreToastShown) {
+                onionRestoreToastShown = true
+                toast(
+                    if (settings.value.torEnabled) {
+                        "Tor is on but not applied yet — restart Apex, then open .onion sites"
+                    } else {
+                        "Turn on Tor in Settings to open .onion sites safely"
+                    }
+                )
+            }
+            return
+        }
+        // H5: a discarded session must be opened before restoreState, unless
+        // Gecko owns the open (awaiting popup) in which case deferred
+        // restore is left to Gecko's own load.
+        if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
+        if (!tab.session.isOpen) {
+            runCatching { engine?.runtime?.let { tab.session.open(it) } }
+        }
         val state = tab.savedState
         if (!state.isNullOrBlank()) {
             val restored = runCatching {
@@ -910,16 +1101,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tab.url.isNotBlank()) loadUrl(tab, tab.url)
     }
 
-    private fun loadUrl(tab: BrowserTab, url: String) {
+    /** H4: positive top-level whitelist — http/https/about:blank only. */
+    private fun isSafeTopLevelUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.equals("about:blank", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+    }
+
+    /**
+     * M13: one guard for every direct (non-Gecko) fetch path — a fetch by
+     * DownloadManager/HttpURLConnection bypasses the Tor proxy, so block
+     * when Tor routing is applied, and block .onion whenever it is not.
+     * Returns true (and toasts) when the fetch must be refused.
+     */
+    private fun isDirectDownloadBlocked(
+        url: String,
+        torMessage: String = "Tor is on: downloads must start from the page itself so they stay on Tor"
+    ): Boolean {
+        if (url.isBlank()) return true
+        if (tor.routingApplied()) {
+            toast(torMessage)
+            return true
+        }
+        if (TorConfig.isOnionUrl(url)) {
+            toast("Turn on Tor in Settings to open .onion sites safely")
+            return true
+        }
+        return false
+    }
+
+    /** Returns true when a load was actually initiated (M7 rollback aid). */
+    private fun loadUrl(tab: BrowserTab, url: String): Boolean {
         // Internal apex:// pages are native Compose screens, never Gecko
-        // loads; file:// is refused outright (local-file disclosure guard).
+        // loads; everything non-http(s)/about:blank is refused outright
+        // (file:/javascript:/data: local-disclosure guard, H4).
         if (url.startsWith("apex://", ignoreCase = true)) {
             runCatching {
                 if (tab.session.isOpen) tab.session.loadUri("about:blank")
             }
-            return
+            return true
         }
-        if (url.startsWith("file:", ignoreCase = true)) return
+        if (!isSafeTopLevelUrl(url)) return false
         // Fail closed for .onion: without Tor routing applied, Gecko would
         // send the name to the local DNS resolver and leak the lookup.
         if (TorConfig.isOnionUrl(url) && !tor.routingApplied()) {
@@ -930,28 +1153,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "Turn on Tor in Settings to open .onion sites safely"
                 }
             )
-            return
+            return false
         }
         // A popup session belongs to Gecko until it opens it.
-        if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
+        if (tab.awaitingGeckoOpen && !tab.session.isOpen) return false
         // Onion services often have no TLS cert (Tor already encrypts the
         // transport), so HTTPS-only upgrades skip them.
         val target = if (settings.value.httpsOnly && !TorConfig.isOnionUrl(url) &&
             url.startsWith("http://", ignoreCase = true)
         ) {
-            prefs.recordHttpsUpgrade()
+            // M14: route through ShieldsManager (single stats owner).
+            shields.recordHttpsUpgrade()
             "https://" + url.substring(7)
         } else {
             url
         }
-        runCatching {
+        val loaded = runCatching {
             if (!tab.session.isOpen) {
-                val runtime = engine?.runtime ?: return@runCatching
+                val runtime = engine?.runtime ?: return@runCatching false
                 tab.session.open(runtime)
             }
             tab.session.setActive(true)
+            // Assign before loadUri (M7/H1): tab.url now reflects the real
+            // target, and the per-host JS setting derives from it.
+            tab.url = target
+            applyJsSetting(tab)
             tab.session.loadUri(target)
-        }.onFailure { Log.e(TAG, "Unable to load $target", it) }
+            true
+        }.onFailure { Log.e(TAG, "Unable to load $target", it) }.getOrDefault(false)
+        return loaded
     }
 
     fun goBack() = runCatching { activeTab?.session?.goBack() }
@@ -1094,8 +1324,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Clear the rendered page so the native new-tab page is shown.
             runCatching { tab.session.loadUri("about:blank") }
         } else {
+            val previousUrl = tab.url
             tab.url = home
-            loadUrl(tab, home)
+            if (!loadUrl(tab, home)) tab.url = previousUrl
         }
     }
 
@@ -1105,7 +1336,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             input.startsWith("https://", true) ||
             input.startsWith("about:", true)
         ) {
-            return input
+            // L3: explicit web URLs with spaces are encoded, never searched
+            // or loaded raw.
+            return input.replace(' ', "%20")
+        }
+        // L6: schemeless .onion BEFORE the foreign-scheme regex — the regex
+        // would otherwise read "abc.onion:8080" as scheme "abc.onion:" and
+        // turn an onion address into a search. Loads over http:// (Tor
+        // encrypts the transport; many onion services have no TLS cert).
+        if (!input.contains(' ') && TorConfig.isOnionUrl(input)) {
+            return TorConfig.withOnionScheme(input)
+        }
+        // L3: schemeless host:port (example.com:8080 / localhost:8080) is a
+        // host, not a scheme — same regex trap as onion above.
+        if (!input.contains(' ')) {
+            val hostPort = input.substringBefore('/').substringBefore('?').substringBefore('#')
+            val colon = hostPort.lastIndexOf(':')
+            if (colon > 0) {
+                val hostPart = hostPort.substring(0, colon)
+                val portPart = hostPort.substring(colon + 1)
+                val port = portPart.toIntOrNull()
+                if (port != null && port in 1..65535 &&
+                    (hostPart.contains('.') || hostPart.equals("localhost", ignoreCase = true))
+                ) {
+                    return "https://$input"
+                }
+            }
         }
         // Local files and non-web schemes are never loaded from typed input
         // or deep links; treat them as search queries instead.
@@ -1116,12 +1372,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?.searchUrl
                 ?: "https://duckduckgo.com/?q=%s"
             return template.replace("%s", Uri.encode(input))
-        }
-
-        // Schemeless .onion addresses load over http:// (Tor encrypts the
-        // transport itself; many onion services have no TLS certificate).
-        if (!input.contains(' ') && TorConfig.isOnionUrl(input)) {
-            return TorConfig.withOnionScheme(input)
         }
 
         val looksLikeHost = !input.contains(' ') &&
@@ -1317,8 +1567,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Android DownloadManager fetches outside GeckoView, so it would
         // bypass the Tor proxy and leak the real IP. Fail closed instead:
         // in-page downloads still stream through Gecko (and therefore Tor).
-        if (tor.routingApplied()) {
-            toast("Tor is on: downloads must start from the page itself so they stay on Tor")
+        if (isDirectDownloadBlocked(link.uri)) {
             contextLink = null
             return
         }
@@ -1326,7 +1575,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             url = link.uri,
             suggestedName = link.uri.substringAfterLast('/'),
             mimeType = null,
-            referer = activeTab?.url
+            // H8: no private-tab referer persistence.
+            referer = if (activeTab?.isPrivate == true) null else activeTab?.url
         )
         if (started != null) {
             toast("Download started")
@@ -1336,6 +1586,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openContextLinkInNewTab() {
         val link = contextLink ?: return
+        // H4: context-menu targets get the same positive whitelist as
+        // typed navigation before a new tab is created for them.
+        if (!isSafeTopLevelUrl(link.uri)) {
+            toast("That link can't be opened here")
+            contextLink = null
+            return
+        }
         newTab(url = link.uri)
         contextLink = null
     }
@@ -1365,6 +1622,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openMediaInTab() {
         val link = contextLink ?: return
+        if (!isSafeTopLevelUrl(link.mediaUri)) {
+            toast("That media link can't be opened here")
+            contextLink = null
+            return
+        }
         newTab(url = link.mediaUri)
         contextLink = null
     }
@@ -1489,22 +1751,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun bookmarkCurrent() {
         val tab = activeTab ?: return
         if (tab.url.isBlank()) return
+        // L13/H8: snapshot title/url synchronously — the tab may navigate
+        // before the async extraction lands. Private tabs store no page
+        // text (text = "") so private content never becomes searchable
+        // persistent bookmark text.
+        val snapshotTitle = tab.title
+        val snapshotUrl = tab.url
+        val snapshotText = { content: String? ->
+            if (tab.isPrivate) "" else content.orEmpty()
+        }
         // Capture the page text so bookmarks stay searchable by content.
         runCatching {
             tab.session.sessionPageExtractor.getPageContent().accept(
                 { content ->
                     viewModelScope.launch {
-                        prefs.addBookmark(tab.title, tab.url, content.orEmpty())
+                        prefs.addBookmark(snapshotTitle, snapshotUrl, snapshotText(content))
                     }
                     toast("Bookmark added")
                 },
                 {
-                    viewModelScope.launch { prefs.addBookmark(tab.title, tab.url) }
+                    viewModelScope.launch {
+                        prefs.addBookmark(snapshotTitle, snapshotUrl, snapshotText(null))
+                    }
                     toast("Bookmark added")
                 }
             )
         }.onFailure {
-            viewModelScope.launch { prefs.addBookmark(tab.title, tab.url) }
+            viewModelScope.launch {
+                prefs.addBookmark(snapshotTitle, snapshotUrl, snapshotText(null))
+            }
             toast("Bookmark added")
         }
     }
@@ -1521,7 +1796,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("Enter a URL")
             return false
         }
-        if (raw.any { it.isWhitespace() }) {
+        // L12: reject whitespace and control characters outright.
+        if (raw.any { it.isWhitespace() || it.code < 32 || it.code == 127 }) {
             toast("Enter a valid URL")
             return false
         }
@@ -1535,8 +1811,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return false
             }
         }
-        val host = runCatching { Uri.parse(normalized).host }.getOrNull()
-        if (host.isNullOrBlank()) {
+        val parsed = runCatching { Uri.parse(normalized) }.getOrNull()
+        val host = parsed?.host
+        // L12: no userinfo smuggling, and the host must be plausible
+        // (dotted labels or localhost — no empty labels / "..").
+        if (host.isNullOrBlank() || parsed?.userInfo != null) {
+            toast("Enter a valid URL")
+            return false
+        }
+        val plausibleHost = host.equals("localhost", ignoreCase = true) ||
+            (host.contains('.') && host.split('.').all { it.isNotBlank() })
+        if (!plausibleHost) {
             toast("Enter a valid URL")
             return false
         }
@@ -1559,7 +1844,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.clearHistory() }
         engine?.clearSiteData()
         shields.reset()
-        toast("Browsing data cleared")
+        // M21: accurate wording — tabs, bookmarks and downloads are retained.
+        toast("Site data and history cleared — tabs, bookmarks and downloads retained")
     }
 
     // ---- Downloads ----
@@ -1569,8 +1855,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
 
     fun retryDownload(entry: DownloadEntry) {
-        if (tor.routingApplied()) {
-            toast("Tor is on: retries would bypass Tor — open the page and download again")
+        if (isDirectDownloadBlocked(
+                entry.url,
+                torMessage = "Tor is on: retries would bypass Tor — open the page and download again"
+            )
+        ) {
             return
         }
         val started = downloads.enqueue(
@@ -1591,26 +1880,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("Open a PDF first")
             return
         }
+        // C4: this is a direct HttpURLConnection fetch outside Gecko — it
+        // must fail closed under Tor (and for onion when Tor is not applied),
+        // exactly like downloadContextLink.
+        if (isDirectDownloadBlocked(url)) return
         viewModelScope.launch {
             val copied = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
                     val dir = java.io.File(app.cacheDir, "pdfs").apply { mkdirs() }
-                    val name = clean.substringAfterLast('/').ifBlank { "document.pdf" }
+                    // M8: unique temp name so concurrent/again opens never
+                    // clobber a copy the editor still has open.
+                    val rawName = clean.substringAfterLast('/').ifBlank { "document.pdf" }
                         .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                    val target = java.io.File(dir, name)
-                    val connection = java.net.URL(url).openConnection()
-                        as java.net.HttpURLConnection
-                    connection.setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"
-                    )
-                    if (tab.url.isNotBlank()) {
-                        connection.setRequestProperty("Referer", tab.url)
+                    val stem = rawName.removeSuffix(".pdf").removeSuffix(".PDF")
+                        .ifBlank { "document" }
+                    val target = java.io.File(dir, "${stem}_${System.currentTimeMillis()}.pdf")
+                    // H8: a private tab's URL is never sent as Referer.
+                    val referer = if (tab.isPrivate) null else tab.url.takeIf { it.isNotBlank() }
+                    if (downloadPdfBounded(url, referer, target)) {
+                        target.absolutePath
+                    } else {
+                        runCatching { target.delete() }
+                        null
                     }
-                    connection.inputStream.use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    target.absolutePath
                 }.getOrNull()
             }
             if (copied != null) {
@@ -1618,6 +1910,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 toast("Couldn't download this PDF for editing")
             }
+        }
+    }
+
+    /**
+     * H10: bounded PDF fetch — 10s connect / 30s read timeouts, 2xx only,
+     * 50 MB cap, %PDF- magic (or a pdf Content-Type) required, and the
+     * connection is always disconnected. Partial files are deleted.
+     */
+    private fun downloadPdfBounded(url: String, referer: String?, target: File): Boolean {
+        var connection: java.net.HttpURLConnection? = null
+        return try {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            connection = conn
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 30_000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"
+            )
+            if (!referer.isNullOrBlank()) {
+                conn.setRequestProperty("Referer", referer)
+            }
+            if (conn.responseCode !in 200..299) return false
+            val contentType = conn.contentType?.lowercase()
+            val input = conn.inputStream ?: return false
+            input.use { inp ->
+                val buffer = ByteArray(32 * 1024)
+                val magic = ByteArray(5)
+                var magicLen = 0
+                var headerVerified = false
+                var total = 0L
+                var oversize = false
+                var badHeader = false
+                target.outputStream().use { out ->
+                    while (true) {
+                        val read = inp.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        total += read
+                        if (total > MAX_PDF_BYTES) {
+                            oversize = true
+                            break
+                        }
+                        if (!headerVerified) {
+                            var offset = 0
+                            while (offset < read && magicLen < magic.size) {
+                                magic[magicLen] = buffer[offset]
+                                magicLen++
+                                offset++
+                            }
+                            if (magicLen == magic.size) {
+                                val isPdfMagic =
+                                    String(magic, Charsets.US_ASCII) == "%PDF-"
+                                val isPdfType = contentType?.contains("pdf") == true
+                                if (!isPdfMagic && !isPdfType) badHeader = true
+                                headerVerified = true
+                            }
+                        }
+                        if (badHeader) break
+                        out.write(buffer, 0, read)
+                    }
+                }
+                if (oversize || badHeader || !headerVerified || total == 0L) {
+                    runCatching { target.delete() }
+                    false
+                } else {
+                    target.length() > 0L
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bounded PDF download failed", t)
+            runCatching { target.delete() }
+            false
+        } finally {
+            runCatching { connection?.disconnect() }
         }
     }
 
@@ -1630,10 +1998,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             ?.getUriForDownloadedFile(entry.systemId)
                         ?: return@runCatching null
                     val dir = java.io.File(app.cacheDir, "pdfs").apply { mkdirs() }
-                    val target = java.io.File(dir, entry.fileName)
-                    app.contentResolver.openInputStream(uri)?.use { input ->
+                    // M8: basename-only + sanitized + unique — a crafted
+                    // entry.fileName like "../../x.pdf" must not escape pdfs/.
+                    val baseName = java.io.File(entry.fileName).name
+                        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        .ifBlank { "document.pdf" }
+                    val ext = baseName.substringAfterLast('.', "")
+                    val stem = if (ext.isEmpty()) baseName else baseName.dropLast(ext.length + 1)
+                    val uniqueName = if (ext.isEmpty()) {
+                        "${stem}_${System.currentTimeMillis()}"
+                    } else {
+                        "${stem}_${System.currentTimeMillis()}.$ext"
+                    }
+                    val target = java.io.File(dir, uniqueName)
+                    val stream = app.contentResolver.openInputStream(uri)
+                    if (stream == null) {
+                        runCatching { target.delete() }
+                        return@runCatching null
+                    }
+                    stream.use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
-                    } ?: return@runCatching null
+                    }
                     target.absolutePath
                 }.getOrNull()
             }
@@ -1645,12 +2030,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun closePdfEditor() {
+    /** M8: clears the editor path and deletes its temp copy (cache/pdfs only). */
+    private fun clearEditingPdf() {
+        pdfEditorSaving = false
+        val path = editingPdfPath ?: return
         editingPdfPath = null
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val file = File(path)
+                if (file.absolutePath.startsWith(File(app.cacheDir, "pdfs").absolutePath)) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    fun closePdfEditor() {
+        // H7: never tear the editor (and its PdfRenderer) down mid-save.
+        if (pdfEditorSaving) return
+        clearEditingPdf()
     }
 
     fun onPdfEditedSaved(name: String) {
-        editingPdfPath = null
+        pdfEditorSaving = false
+        clearEditingPdf()
         toast("Saved to Downloads/$name")
     }
 
@@ -1741,6 +2144,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun installExtension(uri: String, onResult: (Boolean) -> Unit) {
+        // #36: extension installs fetch code — https only (plain http is
+        // allowed solely for a localhost dev server). Anything else is
+        // rejected through the existing result callback.
+        val parsed = runCatching { Uri.parse(uri) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+        val host = parsed?.host?.lowercase()
+        val isLocalhost = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        val allowed = scheme == "https" || (scheme == "http" && isLocalhost)
+        if (!allowed) {
+            onResult(false)
+            return
+        }
         val manager = extensionManager ?: run {
             onResult(false)
             return
@@ -1833,11 +2248,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         readerData = null
     }
 
+    // H1/L16: stop the built-in tor daemon with the VM, dismiss any prompt,
+    // and reject every pending permission callback so Gecko never waits on
+    // a dead owner.
+    override fun onCleared() {
+        runCatching { prompt?.dismiss() }
+        prompt = null
+        rejectPendingsForTab(null)
+        runCatching { tor.stopBuiltinTor() }
+        persistTabsJob?.cancel()
+        super.onCleared()
+    }
+
     companion object {
         private const val TAG = "MainViewModel"
         private const val IDLE_DISCARD_MS = 30 * 60 * 1000L
         private const val CRASH_WINDOW_MS = 60_000L
         private const val MAX_AUTO_CRASH_RELOADS = 2
         private const val MAX_CLOSED_TABS = 10
+        private const val MAX_TABS = 100
+        private const val POPUP_OPEN_TIMEOUT_MS = 30_000L
+        private const val MAX_PDF_BYTES = 50L * 1024L * 1024L
     }
 }

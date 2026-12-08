@@ -17,11 +17,16 @@ object OrbotController {
     const val ACTION_STOP = "org.torproject.android.intent.ACTION_STOP"
     const val ACTION_NEWNYM = "org.torproject.android.intent.ACTION_NEWNYM"
 
-    fun isOrbotInstalled(context: Context): Boolean {
+    fun isOrbotInstalled(context: Context): Boolean =
+        installedPackage(context) != null
+
+    /** The Orbot-family package actually installed (release, else alpha). */
+    fun installedPackage(context: Context): String? {
         val pm = context.packageManager
-        return listOf(TorConfig.ORBOT_PACKAGE, TorConfig.ORBOT_ALPHA_PACKAGE).any { pkg ->
-            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
-        }
+        return listOf(TorConfig.ORBOT_PACKAGE, TorConfig.ORBOT_ALPHA_PACKAGE)
+            .firstOrNull { pkg ->
+                runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
+            }
     }
 
     fun launchIntent(context: Context): Intent? {
@@ -38,9 +43,11 @@ object OrbotController {
      * installed; explicit-package broadcasts reach stopped apps.
      */
     fun sendControlBroadcast(context: Context, action: String): Boolean {
-        if (!isOrbotInstalled(context)) return false
+        // Target the package that is actually installed (alpha-only
+        // installs must not get broadcasts addressed to the release app).
+        val pkg = installedPackage(context) ?: return false
         val intent = Intent(action).apply {
-            setPackage(TorConfig.ORBOT_PACKAGE)
+            setPackage(pkg)
             addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
         }
         return runCatching {
@@ -58,6 +65,7 @@ object OrbotController {
 
     fun openOrbot(context: Context): Boolean {
         val intent = launchIntent(context) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
             true

@@ -3,10 +3,12 @@
 -keep interface org.mozilla.geckoview.** { *; }
 -dontwarn org.mozilla.geckoview.**
 
-# Room
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class *
--keep @androidx.room.Dao interface *
+# Pruned (audit #33): removed -keep rules for libraries that are not
+# declared in gradle/libs.versions.toml and are not imported under
+# app/src/main (grep-verified; HTTP uses java.net.HttpURLConnection).
+# Minify is still disabled in app/build.gradle.kts; before enabling it,
+# re-check transitive requirements (e.g. via GeckoView) and re-add rules
+# as needed.
 
 # Compose
 -keep class androidx.compose.** { *; }
@@ -16,23 +18,6 @@
 -keepclassmembers class * {
     @kotlinx.serialization.Serializable *;
 }
-
-# OkHttp
--keep class okhttp3.** { *; }
--keep interface okhttp3.** { *; }
--dontwarn okhttp3.**
-
-# Coil
--keep class coil3.** { *; }
-
-# WorkManager
--keep class androidx.work.** { *; }
-
-# DataStore
--keep class androidx.datastore.** { *; }
-
-# Media3
--keep class androidx.media3.** { *; }
 
 # Keep public classes and methods for reflection
 -keep public class * {

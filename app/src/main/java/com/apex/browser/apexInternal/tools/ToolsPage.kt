@@ -1,5 +1,6 @@
 package com.apex.browser.apexInternal.tools
 
+import android.net.Uri
 import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -20,7 +22,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,11 +29,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.apex.browser.apexInternal.InternalHeader
 import com.apex.browser.apexInternal.ToolCard
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.UUID
 
 @Composable
@@ -46,6 +47,22 @@ fun ApexToolsPage(
     var jsonOutput by remember { mutableStateOf("") }
     var b64Input by remember { mutableStateOf("") }
     var b64Output by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+
+    // PDF URL: only enable opening once it is a well-formed http(s) URL.
+    val trimmedPdfUrl = pdfUrl.trim()
+    val pdfUri = remember(trimmedPdfUrl) {
+        runCatching { Uri.parse(trimmedPdfUrl) }.getOrNull()
+    }
+    val pdfUrlValid = pdfUri != null &&
+        (pdfUri.scheme?.equals("http", ignoreCase = true) == true ||
+            pdfUri.scheme?.equals("https", ignoreCase = true) == true) &&
+        !pdfUri.host.isNullOrBlank()
+    val pdfUrlError = if (trimmedPdfUrl.isNotEmpty() && !pdfUrlValid) {
+        "Enter a valid http:// or https:// URL"
+    } else {
+        null
+    }
 
     Column(
         modifier = Modifier
@@ -68,18 +85,21 @@ fun ApexToolsPage(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("PDF URL") },
-                placeholder = { Text("https://example.com/file.pdf") }
+                placeholder = { Text("https://example.com/file.pdf") },
+                isError = pdfUrlError != null,
+                supportingText = {
+                    if (pdfUrlError != null) {
+                        Text(pdfUrlError, color = MaterialTheme.colorScheme.error)
+                    }
+                }
             )
             Spacer(Modifier.height(8.dp))
             Button(
-                onClick = { onOpenPdfUrl(pdfUrl) },
-                enabled = pdfUrl.isNotBlank(),
+                onClick = { onOpenPdfUrl(trimmedPdfUrl) },
+                enabled = pdfUrlValid,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Open in PDF editor")
-            }
-            TextButton(onClick = { onNavigate("apex://games") }) {
-                Text("Open games instead")
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -97,12 +117,7 @@ fun ApexToolsPage(
                 Button(
                     onClick = {
                         jsonOutput = runCatching {
-                            val trimmed = jsonInput.trim()
-                            if (trimmed.startsWith("[")) {
-                                JSONArray(trimmed).toString(2)
-                            } else {
-                                JSONObject(trimmed).toString(2)
-                            }
+                            JsonTools.format(jsonInput)
                         }.getOrElse { "Invalid JSON: ${it.message}" }
                     },
                     enabled = jsonInput.isNotBlank()
@@ -112,12 +127,7 @@ fun ApexToolsPage(
                 OutlinedButton(
                     onClick = {
                         jsonOutput = runCatching {
-                            val trimmed = jsonInput.trim()
-                            if (trimmed.startsWith("[")) {
-                                JSONArray(trimmed).toString().replace(", ", ",")
-                            } else {
-                                JSONObject(trimmed).toString().replace(", ", ",")
-                            }
+                            JsonTools.minify(jsonInput)
                         }.getOrElse { "Invalid JSON: ${it.message}" }
                     },
                     enabled = jsonInput.isNotBlank()
@@ -132,12 +142,14 @@ fun ApexToolsPage(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        jsonOutput,
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    SelectionContainer {
+                        Text(
+                            jsonOutput,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -165,12 +177,29 @@ fun ApexToolsPage(
                 OutlinedButton(
                     onClick = {
                         b64Output = runCatching {
-                            String(Base64.decode(b64Input, Base64.NO_WRAP), Charsets.UTF_8)
+                            // Whitespace (e.g. wrapped/pasted lines) and
+                            // URL-safe alphabets are both accepted on decode.
+                            val stripped = b64Input.filterNot { it.isWhitespace() }
+                            val decoded = runCatching {
+                                Base64.decode(stripped, Base64.NO_WRAP)
+                            }.recoverCatching {
+                                Base64.decode(
+                                    stripped,
+                                    Base64.NO_WRAP or Base64.URL_SAFE
+                                )
+                            }.getOrThrow()
+                            String(decoded, Charsets.UTF_8)
                         }.getOrElse { "Invalid Base64: ${it.message}" }
                     },
                     enabled = b64Input.isNotEmpty()
                 ) {
                     Text("Decode")
+                }
+                OutlinedButton(
+                    onClick = { clipboard.setText(AnnotatedString(b64Output)) },
+                    enabled = b64Output.isNotEmpty()
+                ) {
+                    Text("Copy")
                 }
             }
             if (b64Output.isNotEmpty()) {
@@ -180,26 +209,38 @@ fun ApexToolsPage(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        b64Output,
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    SelectionContainer {
+                        Text(
+                            b64Output,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
         ToolCard("UUID generator") {
             var uuid by remember { mutableStateOf(UUID.randomUUID().toString()) }
-            Text(
-                uuid,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            SelectionContainer {
+                Text(
+                    uuid,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
             Spacer(Modifier.height(8.dp))
-            Button(onClick = { uuid = UUID.randomUUID().toString() }) {
-                Text("Generate new")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { uuid = UUID.randomUUID().toString() }) {
+                    Text("Generate new")
+                }
+                OutlinedButton(
+                    onClick = { clipboard.setText(AnnotatedString(uuid)) },
+                    enabled = uuid.isNotEmpty()
+                ) {
+                    Text("Copy")
+                }
             }
         }
         Spacer(Modifier.height(28.dp))

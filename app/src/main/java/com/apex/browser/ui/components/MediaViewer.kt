@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -55,6 +56,11 @@ fun MediaViewer(uri: String, onClose: () -> Unit) {
 
     var image by remember(uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var failed by remember(uri) { mutableStateOf(false) }
+    val videoViewRef = remember { mutableStateOf<VideoView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { videoViewRef.value?.stopPlayback() }
+    }
     var scale by remember(uri) { mutableFloatStateOf(1f) }
     var offset by remember(uri) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
 
@@ -79,10 +85,18 @@ fun MediaViewer(uri: String, onClose: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             when {
+                failed -> Text(
+                    "This media could not be loaded.",
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(32.dp)
+                )
+
                 isVideo -> AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         VideoView(ctx).apply {
+                            videoViewRef.value = this
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -90,6 +104,10 @@ fun MediaViewer(uri: String, onClose: () -> Unit) {
                             setVideoURI(Uri.parse(uri))
                             setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
                             setOnPreparedListener { it.start() }
+                            setOnErrorListener { _, _, _ ->
+                                failed = true
+                                true
+                            }
                         }
                     }
                 )
@@ -98,6 +116,7 @@ fun MediaViewer(uri: String, onClose: () -> Unit) {
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         VideoView(ctx).apply {
+                            videoViewRef.value = this
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -108,18 +127,12 @@ fun MediaViewer(uri: String, onClose: () -> Unit) {
                                 media.isLooping = false
                                 start()
                             }
+                            setOnErrorListener { _, _, _ ->
+                                failed = true
+                                true
+                            }
                         }
-                    },
-                    update = { view ->
-                        if (!view.isPlaying) view.start()
                     }
-                )
-
-                failed -> Text(
-                    "This media could not be loaded.",
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(32.dp)
                 )
 
                 image == null -> CircularProgressIndicator(color = Color.White)

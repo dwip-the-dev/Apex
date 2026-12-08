@@ -19,7 +19,9 @@ import com.apex.browser.MainActivity
 import com.apex.browser.R
 import com.apex.browser.data.DownloadEntry
 import com.apex.browser.data.PreferencesRepository
+import com.apex.browser.tor.TorConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,7 +86,12 @@ class ApexDownloadManager(
         mimeType: String?,
         referer: String? = null
     ): DownloadEntry? {
-        if (!url.startsWith("http", ignoreCase = true)) return null
+        // M12: exact scheme check (a bare startsWith("http") also accepts
+        // "http:evil"-style junk). Non-stream downloads go through
+        // DownloadManager outside Gecko/Tor, so .onion fails closed here too.
+        val scheme = runCatching { Uri.parse(url).scheme }.getOrNull()?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        if (TorConfig.isOnionUrl(url)) return null
         val fileName = uniqueDownloadFileName(
             sanitizeName(
                 suggestedName?.takeIf { it.isNotBlank() } ?: guessFileName(url)
@@ -145,7 +152,8 @@ class ApexDownloadManager(
         input: InputStream,
         referer: String? = null
     ): DownloadEntry? {
-        if (!url.startsWith("http", ignoreCase = true)) {
+        val scheme = runCatching { Uri.parse(url).scheme }.getOrNull()?.lowercase()
+        if (scheme != "http" && scheme != "https") {
             runCatching { input.close() }
             return null
         }
@@ -161,15 +169,18 @@ class ApexDownloadManager(
             mimeType = mimeType,
             referer = referer
         )
+        // M10: register the Job before it can run (LAZY start) — registering
+        // after launch raced a fast finish/cancel against the map write.
+        val job = scope.launch(start = CoroutineStart.LAZY) { streamToDownloads(entry, input) }
         synchronized(activeLock) {
             activeDownloads[entry.id] = entry
             streamInputs[entry.id] = input
+            streamJobs[entry.id] = job
         }
         publishLiveDownloads()
         scope.launch { prefs.addDownload(entry) }
         notifyProgress(entry)
-        val job = scope.launch { streamToDownloads(entry, input) }
-        synchronized(activeLock) { streamJobs[entry.id] = job }
+        job.start()
         return entry
     }
 
@@ -299,6 +310,10 @@ class ApexDownloadManager(
                 )
             }
         } finally {
+            // M10: close the Gecko input even when output creation failed
+            // before the inner use{} block could own it (double-close of an
+            // already-consumed stream is harmless here).
+            runCatching { input.close() }
             synchronized(activeLock) {
                 streamJobs.remove(entry.id)
                 streamInputs.remove(entry.id)
@@ -340,9 +355,12 @@ class ApexDownloadManager(
     }
 
     private fun cancelStreaming(entry: DownloadEntry, persistCancelled: Boolean = true): Boolean {
+        // M10: only mark a streaming id cancelled when a stream job actually
+        // exists — otherwise the id leaked in streamCancelledIds forever.
         val job = synchronized(activeLock) {
-            streamCancelledIds += entry.id
-            streamJobs.remove(entry.id)
+            val existing = streamJobs.remove(entry.id)
+            if (existing != null) streamCancelledIds += entry.id
+            existing
         } ?: return false
         synchronized(activeLock) { streamInputs.remove(entry.id) }
             ?.let { runCatching { it.close() } }
@@ -505,7 +523,9 @@ class ApexDownloadManager(
         }
         if (snapshot.isEmpty()) return
 
-        val rows = queryRows(snapshot.map { it.systemId })
+        // M11: a query exception is "unknown", not "row missing" — skip this
+        // poll entirely instead of counting toward fail-after-3.
+        val rows = queryRows(snapshot.map { it.systemId }) ?: return
         val finished = mutableListOf<DownloadEntry>()
 
         snapshot.forEach { current ->
@@ -546,10 +566,22 @@ class ApexDownloadManager(
             )
 
             if (status == STATUS_COMPLETED || status == STATUS_FAILED) {
-                finished += updated
+                // M11: re-check membership before write-back — the entry may
+                // have been cancelled/removed while the query was in flight.
+                val stillActive = synchronized(activeLock) {
+                    activeDownloads.containsKey(updated.id)
+                }
+                if (stillActive) finished += updated
             } else {
-                synchronized(activeLock) { activeDownloads[updated.id] = updated }
-                notifyProgress(updated)
+                val stillActive = synchronized(activeLock) {
+                    if (activeDownloads.containsKey(updated.id)) {
+                        activeDownloads[updated.id] = updated
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (stillActive) notifyProgress(updated)
             }
         }
 
@@ -573,9 +605,11 @@ class ApexDownloadManager(
         publishLiveDownloads()
     }
 
-    private fun queryRows(systemIds: List<Long>): Map<Long, Row> {
+    /** Null on query failure (unknown), empty/non-empty map on success. */
+    private fun queryRows(systemIds: List<Long>): Map<Long, Row>? {
         if (systemIds.isEmpty()) return emptyMap()
         val rows = mutableMapOf<Long, Row>()
+        var failed = false
         runCatching {
             val query = DownloadManager.Query().setFilterById(*systemIds.toLongArray())
             manager.query(query)?.use { cursor ->
@@ -597,8 +631,11 @@ class ApexDownloadManager(
                     )
                 }
             }
-        }.onFailure { Log.w(TAG, "Unable to query download progress", it) }
-        return rows
+        }.onFailure {
+            failed = true
+            Log.w(TAG, "Unable to query download progress", it)
+        }
+        return if (failed) null else rows
     }
 
     private fun computeSpeed(current: DownloadEntry, downloadedBytes: Long, now: Long): Long {
@@ -682,7 +719,8 @@ class ApexDownloadManager(
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // M12: file names/URLs must not show on the lock screen.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setShowWhen(false)
     }
 
@@ -775,7 +813,18 @@ class ApexDownloadManager(
     }
 
     private fun sanitizeName(name: String): String {
-        return name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120).ifBlank { "download" }
+        // M12: strip control chars, then truncate the stem (not the
+        // extension) so the 120-char cap still yields a usable file type.
+        val cleaned = name
+            .replace(Regex("[\\u0000-\\u001F\\u007F]"), "_")
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .ifBlank { "download" }
+        if (cleaned.length <= 120) return cleaned
+        val extension = cleaned.substringAfterLast('.', "")
+        val suffix = if (extension.isNotEmpty() && extension.length <= 16) ".$extension" else ""
+        val stem = if (suffix.isEmpty()) cleaned else cleaned.dropLast(suffix.length)
+        return (stem.take(120 - suffix.length).trimEnd('.', ' ') + suffix).ifBlank { "download" }
     }
 
     private fun uniqueDownloadFileName(fileName: String): String {

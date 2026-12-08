@@ -15,7 +15,6 @@ geckoview = "161.0.20261130185826"
 torAndroid = "0.4.8.14"
 obfs4Version = "0.0.14-tor2"
 liquidGlass = "2.0.2"
-kyantShapes = "1.2.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -32,6 +31,9 @@ androidx-foundation = { group = "androidx.compose.foundation", name = "foundatio
 androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 
+# Kept despite zero Kotlin imports: res/values/themes.xml parents
+# Theme.Material3.* styles are supplied by this AAR (not by Compose
+# Material3), so removing it breaks resource linking.
 androidx-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
@@ -54,7 +56,6 @@ obfs4proxy-android = { group = "org.briarproject", name = "obfs4proxy-android", 
 
 # Liquid glass
 liquid-glass = { group = "io.github.kyant0", name = "backdrop", version.ref = "liquidGlass" }
-kyant-shapes = { group = "io.github.kyant0", name = "shapes", version.ref = "kyantShapes" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

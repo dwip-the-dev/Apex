@@ -6,13 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.util.UUID
 
 /**
  * Installs the bundled tor binary into internal storage and marks it
  * executable. Sources, in order:
  *  1. app assets `tor/<abi>/tor` (custom/CI-built tor), then
  *  2. the `org.briarproject:tor-android` jar resource
- *     `/<abi>/libtor.so` (Part 2: Guardian Project tor 0.4.8 PIE
+ *     `/<abi>/libtor.so` (Guardian Project tor 0.4.8 PIE
  *     executable, statically linked except system libs).
  */
 object TorBinaryInstaller {
@@ -23,6 +24,74 @@ object TorBinaryInstaller {
     fun isInstalled(filesDir: File): Boolean {
         val binary = TorrcBuilder.binaryFile(filesDir)
         return binary.isFile && binary.length() > 0 && binary.canExecute()
+    }
+
+    /**
+     * True when the installed binary does not match what this build
+     * would install: missing/not executable, a missing or unreadable
+     * marker, a marker byte-size that disagrees with the file on disk,
+     * or a bundled jar-resource/asset length that disagrees with the
+     * marker (a stale binary left over from an older build).
+     */
+    fun isStale(context: Context): Boolean {
+        val filesDir = context.filesDir
+        if (!isInstalled(filesDir)) return true
+        val binary = TorrcBuilder.binaryFile(filesDir)
+        val markerBytes = readMarkerBytes(File(TorrcBuilder.binaryDir(filesDir), MARKER_NAME))
+            ?: return true
+        if (markerBytes != binary.length()) return true
+        val expected = expectedBundledLength(context) ?: return false
+        return expected != markerBytes
+    }
+
+    /** Byte size stored on line 2 of an install marker, or null. */
+    internal fun readMarkerBytes(marker: File): Long? {
+        if (!marker.isFile) return null
+        val lines = runCatching { marker.readLines() }.getOrNull() ?: return null
+        return lines.getOrNull(1)?.trim()?.toLongOrNull()
+    }
+
+    /** ABI recorded on line 1 of an install marker, or null. */
+    internal fun readMarkerAbi(marker: File): String? {
+        if (!marker.isFile) return null
+        val lines = runCatching { marker.readLines() }.getOrNull() ?: return null
+        return lines.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    internal fun writeMarker(marker: File, abi: String, bytes: Long) {
+        marker.parentFile?.mkdirs()
+        marker.writeText("$abi\n$bytes\n${System.currentTimeMillis()}\n")
+    }
+
+    /** Consumes [input] counting its bytes; returns the total length. */
+    internal fun streamLength(input: InputStream): Long {
+        var total = 0L
+        input.use { stream ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                total += read
+            }
+        }
+        return total
+    }
+
+    /** Length of the tor binary this build would install, if bundled. */
+    private fun expectedBundledLength(context: Context): Long? {
+        val assetAbis = context.assets.list(ASSET_ROOT)?.toSet() ?: emptySet()
+        for (abi in Build.SUPPORTED_ABIS) {
+            if (abi in assetAbis) {
+                val fromAssets = runCatching { context.assets.open("$ASSET_ROOT/$abi/tor") }
+                    .getOrNull() ?: continue
+                return streamLength(fromAssets)
+            }
+            if (hasJarBinary(abi)) {
+                val fromJar = openJarBinary(abi) ?: continue
+                return streamLength(fromJar)
+            }
+        }
+        return null
     }
 
     suspend fun install(context: Context): TorInstallResult = withContext(Dispatchers.IO) {
@@ -43,7 +112,7 @@ object TorBinaryInstaller {
                 return@runCatching TorInstallResult.Failed("Could not install tor executable")
             }
             val bytes = target.length()
-            File(dir, MARKER_NAME).writeText("$abi\n$bytes\n${System.currentTimeMillis()}\n")
+            writeMarker(File(dir, MARKER_NAME), abi, bytes)
             TorInstallResult.Installed(target.absolutePath, bytes, abi)
         }.getOrElse { error ->
             TorInstallResult.Failed(error.message ?: error.javaClass.simpleName)
@@ -65,7 +134,8 @@ object TorBinaryInstaller {
      */
     internal fun extractExecutable(input: InputStream, target: File): Boolean {
         val dir = target.parentFile?.apply { mkdirs() } ?: return false
-        val temp = File(dir, target.name + ".tmp")
+        // Unique temp name: concurrent installs must not share a suffix.
+        val temp = File(dir, target.name + ".tmp-" + UUID.randomUUID())
         runCatching {
             input.use { stream ->
                 temp.outputStream().use { output -> stream.copyTo(output) }
@@ -78,10 +148,13 @@ object TorBinaryInstaller {
             temp.delete()
             return false
         }
-        if (target.exists()) target.delete()
+        // No pre-delete: rename atomically replaces the target, so a
+        // failed install never leaves a missing/corrupt binary behind.
         if (!temp.renameTo(target)) {
             runCatching { temp.copyTo(target, overwrite = true) }
                 .onFailure { temp.delete(); return false }
+            // The copy fallback loses the executable bit; restore it.
+            target.setExecutable(true, false)
             temp.delete()
         }
         return target.isFile && target.length() > 0 && target.canExecute()

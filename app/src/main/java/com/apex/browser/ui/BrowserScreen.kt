@@ -59,9 +59,11 @@ import com.apex.browser.apexInternal.ApexPage
 import com.apex.browser.apexInternal.apexPageFor
 import com.apex.browser.apexInternal.games.ApexGamesPage
 import com.apex.browser.apexInternal.tools.ApexToolsPage
+import com.apex.browser.tor.TorConfig
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.AddressSuggestion
 import com.apex.browser.ui.components.AddressSuggestions
+import com.apex.browser.ui.components.SuggestionKind
 import com.apex.browser.ui.components.buildSuggestions
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
@@ -143,14 +145,16 @@ private fun BrowserContent(
     }
 
     // Warm the search-engine connection as soon as the field is focused.
+    // C1/C5: never preconnect for a private tab, under Tor routing, or to
+    // an .onion host — a direct TLS/DNS warmup would bypass Tor entirely.
     LaunchedEffect(addressFocused, active?.isPrivate, settings.defaultSearchEngineId, searchEngines) {
-        if (addressFocused && active?.isPrivate != true) {
+        if (addressFocused && active?.isPrivate != true && !viewModel.tor.routingApplied()) {
             val template = searchEngines
                 .firstOrNull { it.id == settings.defaultSearchEngineId }?.searchUrl
             val host = template?.let {
                 runCatching { android.net.Uri.parse(it).host }.getOrNull()
             }
-            if (!host.isNullOrBlank()) {
+            if (!host.isNullOrBlank() && !TorConfig.isOnionUrl(host)) {
                 withContext(Dispatchers.IO) { preconnectToHost(host) }
             }
         }
@@ -159,8 +163,10 @@ private fun BrowserContent(
     // Warm a typed destination's DNS/TLS while the user is still typing.
     LaunchedEffect(addressText, addressFocused, active?.isPrivate) {
         if (!addressFocused || active?.isPrivate == true) return@LaunchedEffect
+        if (viewModel.tor.routingApplied()) return@LaunchedEffect
         delay(450)
         val host = typedHost(addressText) ?: return@LaunchedEffect
+        if (TorConfig.isOnionUrl(host)) return@LaunchedEffect
         withContext(Dispatchers.IO) { preconnectToHost(host) }
     }
 
@@ -185,6 +191,9 @@ private fun BrowserContent(
         }
     }
 
+    // M5: reader/PDF/media overlays and internal pages are handled BEFORE
+    // any tab-closing logic, so Back never destroys a tab from under an
+    // overlay (or from Tools/Games when "home" was the obvious target).
     BackHandler {
         when {
             showSuggestions || addressFocused -> {
@@ -192,6 +201,9 @@ private fun BrowserContent(
                 addressFocused = false
                 focusManager.clearFocus()
             }
+            viewModel.readerData != null -> viewModel.closeReader()
+            viewModel.editingPdfPath != null -> viewModel.closePdfEditor()
+            viewModel.imageViewerUrl != null -> viewModel.closeImageViewer()
             viewModel.prompt != null -> viewModel.dismissPrompt()
             viewModel.contextLink != null -> viewModel.contextLink = null
             panel != null -> panel = null
@@ -200,11 +212,11 @@ private fun BrowserContent(
             viewModel.findBarVisible -> viewModel.hideFindBar()
             viewModel.mediaPermissionPromptUri != null -> viewModel.resolveMediaPermission(false)
             viewModel.isFullscreen -> viewModel.exitFullscreen()
-            active?.canGoBack == true -> viewModel.goBack()
-            active != null && viewModel.tabs.size > 1 -> viewModel.closeTab(active)
             apexPageFor(active?.url) == ApexPage.TOOLS ||
                 apexPageFor(active?.url) == ApexPage.GAMES -> viewModel.loadAddress("apex://home")
+            active?.canGoBack == true -> viewModel.goBack()
             showPage && apexPageFor(active?.url) == ApexPage.NONE -> viewModel.goHome()
+            active != null && viewModel.tabs.size > 1 -> viewModel.closeTab(active)
             else -> onExit()
         }
     }
@@ -213,7 +225,9 @@ private fun BrowserContent(
         when {
             viewModel.engineError != null -> {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-                EngineError(viewModel.engineError!!)
+                EngineError(viewModel.engineError!!) { ctx ->
+                    viewModel.restartApp(ctx)
+                }
             }
 
             !showPage || apexPageFor(active?.url) != ApexPage.NONE -> {
@@ -226,11 +240,18 @@ private fun BrowserContent(
                     ApexPage.GAMES -> ApexGamesPage()
                     else -> {
                 val blocked = viewModel.shieldsStats.value
-                val wallpaperBitmap = viewModel.wallpapers.image(viewModel.wallpaperVariant)
+                // C1c: no remote wallpaper fetch for a private tab / under Tor.
+                val wallpaperBitmap = viewModel.wallpapers.image(
+                    viewModel.wallpaperVariant,
+                    suppressRemoteFetch = active?.isPrivate == true ||
+                        viewModel.tor.routingApplied()
+                )
                 val wallpaperCredit = viewModel.wallpapers.credit(viewModel.wallpaperVariant)
                 NewTabPage(
-                    bookmarks = bookmarks,
-                    history = history,
+                    // Private home (defense in depth at the caller): a
+                    // private tab's home shows no bookmarks/history at all.
+                    bookmarks = if (active?.isPrivate == true) emptyList() else bookmarks,
+                    history = if (active?.isPrivate == true) emptyList() else history,
                     shieldsEnabled = settings.shieldsEnabled && settings.blockTrackers,
                     trackersBlocked = blocked.trackersBlocked,
                     adsBlocked = blocked.adsBlocked,
@@ -244,10 +265,13 @@ private fun BrowserContent(
                     favicons = viewModel.favicons,
                     openTabs = viewModel.tabs.filter { !it.isPrivate },
                     searchSuggestionsEnabled = settings.searchSuggestions && active?.isPrivate != true,
-                    torActive = settings.torEnabled && viewModel.tor.routingApplied(),
+                    torActive = viewModel.tor.routingApplied(),
                     onSearch = { viewModel.loadAddress(it) },
                     onOpenBookmark = { viewModel.loadAddress(it) },
                     onOpenHistory = { viewModel.loadAddress(it) },
+                    // #30 home side: TAB suggestions on the home search field
+                    // switch tabs via the id the UI agent threads through.
+                    onSwitchTab = { viewModel.selectTabById(it) },
                     onShields = { panel = BrowserPanel.SHIELDS },
                     onHistory = { panel = BrowserPanel.HISTORY },
                     onTabs = { showTabs = true },
@@ -312,7 +336,7 @@ private fun BrowserContent(
                                         panel = BrowserPanel.SHIELDS
                                     },
                                     shieldsEnabled = settings.shieldsEnabled && settings.blockTrackers,
-                                    torActive = settings.torEnabled && viewModel.tor.routingApplied(),
+                                    torActive = viewModel.tor.routingApplied(),
                                     isLoading = active.isLoading,
                                     isSecure = active.isSecure,
                                     progress = active.progress,
@@ -333,7 +357,29 @@ private fun BrowserContent(
                                     showSuggestions = false
                                     addressFocused = false
                                     addressText = suggestion.url
-                                    viewModel.loadAddress(suggestion.url)
+                                    // #30: a TAB suggestion switches to the
+                                    // already-open tab instead of reloading
+                                    // its URL in the current tab. Uses the UI
+                                    // agent's AddressSuggestion.tabId
+                                    // (Long?, populated by buildSuggestions for
+                                    // TAB) when present, URL lookup as fallback.
+                                    if (suggestion.kind == SuggestionKind.TAB) {
+                                        val tabId = suggestion.tabId
+                                        val target = if (tabId != null) {
+                                            viewModel.tabs.firstOrNull { it.id == tabId }
+                                        } else {
+                                            viewModel.tabs.firstOrNull {
+                                                it.url == suggestion.url
+                                            }
+                                        }
+                                        if (target != null) {
+                                            viewModel.selectTabById(target.id)
+                                        } else {
+                                            viewModel.loadAddress(suggestion.url)
+                                        }
+                                    } else {
+                                        viewModel.loadAddress(suggestion.url)
+                                    }
                                 }
                             )
                         }
@@ -474,7 +520,9 @@ private fun BrowserContent(
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             if (message != null) {
-                LaunchedEffect(message) {
+                // L14: key on the toast counter too, so repeating the same
+                // message restarts the auto-dismiss timer.
+                LaunchedEffect(message, viewModel.toastId) {
                     delay(3200)
                     viewModel.clearToast()
                 }
@@ -576,7 +624,8 @@ private fun BrowserContent(
             PdfEditorScreen(
                 filePath = path,
                 onClose = { viewModel.closePdfEditor() },
-                onSaved = { viewModel.onPdfEditedSaved(it) }
+                onSaved = { viewModel.onPdfEditedSaved(it) },
+                onSavingChanged = { viewModel.setPdfEditorSaving(it) }
             )
         }
         viewModel.mediaPermissionPromptUri?.let { uri ->
@@ -627,6 +676,11 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
             }
         },
         onRelease = { view ->
+            // M6 (minimal/safe): deactivate before releasing the session.
+            // Awaiting-popup sessions were never bound (bindSession returns
+            // early for them), so no setSession(null) is attempted here —
+            // releaseSession() is the existing, known-safe detach API.
+            runCatching { tab.session.setActive(false) }
             runCatching { view.releaseSession() }
             viewModel.detachGeckoView(view)
         }
@@ -720,6 +774,9 @@ private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
 
 /** Opens DNS + TLS to [host] ahead of navigation. Best-effort only. */
 private fun preconnectToHost(host: String) {
+    // C5 defense in depth: callers already skip Tor/private/onion, but a
+    // direct connection to an .onion name must never start from here.
+    if (TorConfig.isOnionUrl(host)) return
     var connection: java.net.HttpURLConnection? = null
     try {
         connection = java.net.URL("https://$host/").openConnection() as java.net.HttpURLConnection
@@ -767,7 +824,10 @@ private fun android.content.Context.findActivity(): android.content.Context? {
 }
 
 @Composable
-private fun EngineError(message: String) {
+private fun EngineError(
+    message: String,
+    onRestart: (android.content.Context) -> Unit
+) {
     val context = LocalContext.current
     Column(
         modifier = Modifier
@@ -783,7 +843,9 @@ private fun EngineError(message: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 12.dp)
         )
-        Button(onClick = { (context as? android.app.Activity)?.recreate() }) {
+        // M19: a real process restart (persist tabs + relaunch) — recreating
+        // the activity cannot revive a GeckoRuntime that failed to start.
+        Button(onClick = { onRestart(context) }) {
             Text("Restart the app")
         }
     }

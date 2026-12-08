@@ -52,6 +52,22 @@ class ShieldsManager(private val preferences: PreferencesRepository) {
         }
     }
 
+    /**
+     * M14: single-owner HTTPS-upgrade counting. Going through the manager
+     * (instead of a separate prefs read-modify-write in the VM) keeps the
+     * in-memory [stats] and the persisted snapshot from rolling each other
+     * back when blocked-tracker writes interleave.
+     */
+    fun recordHttpsUpgrade() {
+        val now = System.currentTimeMillis()
+        _stats.value = _stats.value.copy(
+            httpsUpgrades = ShieldStatsWindow.increment(_stats.value.httpsUpgrades),
+            updatedAt = now
+        )
+        preferences.saveShieldsStats(_stats.value)
+        lastPersistedAt = now
+    }
+
     fun reset() {
         buckets.fill(0)
         adBuckets.fill(0)

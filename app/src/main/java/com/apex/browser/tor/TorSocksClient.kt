@@ -1,6 +1,9 @@
 package com.apex.browser.tor
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
@@ -59,6 +62,11 @@ object TorSocksClient {
                     readFully(input, ByteArray((lenBuf[0].toInt() and 0xFF) + 2))
                 }
                 0x04 -> readFully(input, ByteArray(18)) // IPv6 + port
+                else -> return@withContext TorTestResult(
+                    false,
+                    message = "Proxy sent an unknown address type " +
+                        "(${head[3].toInt() and 0xFF}) — not a SOCKS5 reply"
+                )
             }
 
             output.write(
@@ -66,7 +74,10 @@ object TorSocksClient {
                     "User-Agent: ApexTorCheck\r\n\r\n").toByteArray(Charsets.US_ASCII)
             )
             output.flush()
-            val body = readUpTo(input, 32 * 1024).toString(Charsets.UTF_8)
+            val body = readUpTo(
+                input, 32 * 1024,
+                deadlineNanos = System.nanoTime() + READ_DEADLINE_MS * 1_000_000L
+            ).toString(Charsets.UTF_8)
             val exitIp = Regex(""""IP"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
             val isTor = Regex(""""IsTor"\s*:\s*true""").containsMatchIn(body)
             val httpOk = body.startsWith("HTTP/")
@@ -80,6 +91,8 @@ object TorSocksClient {
                     else -> "Proxy connected, but no reply from the Tor check service"
                 }
             )
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
             TorTestResult(
                 reachable = false,
@@ -100,14 +113,22 @@ object TorSocksClient {
         }
     }
 
-    private fun readUpTo(input: InputStream, limit: Int): ByteArray {
+    private suspend fun readUpTo(
+        input: InputStream,
+        limit: Int,
+        deadlineNanos: Long
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         val chunk = ByteArray(4096)
         while (out.size() < limit) {
+            currentCoroutineContext().ensureActive()
+            if (System.nanoTime() >= deadlineNanos) break
             val read = input.read(chunk)
             if (read < 0) break
             out.write(chunk, 0, read)
         }
         return out.toByteArray()
     }
+
+    private const val READ_DEADLINE_MS = 15_000L
 }

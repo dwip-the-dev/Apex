@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Cache directory for temporary files -->
-    <cache-path name="cache" path="." />
-    <!-- Files directory for persistent files -->
-    <files-path name="files" path="." />
-    <!-- Downloads directory -->
-    <external-path name="downloads" path="Download" />
-    <external-files-path name="external_files" path="." />
-    <!-- Media store for images/videos -->
-    <external-media-path name="external_media" path="." />
+    <!-- Only getUriForFile call site (grep-verified, ApexDownloadManager):
+         pre-API-Q downloads are written under
+         getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), with a
+         filesDir fallback that existing code catches (runCatching ->
+         Uri.fromFile). No FileProvider target resolves under cacheDir,
+         filesDir subdirectories, or external media, so the previous
+         broad "." roots for cache/files/external-files/external-media
+         were removed. Public Download/ is kept for legacy public-download
+         sharing (Environment.DIRECTORY_DOWNLOADS existence checks). -->
+    <external-files-path name="external_files_download" path="Download/" />
+    <external-path name="downloads" path="Download/" />
 </paths>

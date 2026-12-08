@@ -12,11 +12,15 @@ import androidx.compose.runtime.setValue
 import com.apex.browser.data.AppSettings
 import com.apex.browser.data.PreferencesRepository
 import com.apex.browser.tor.engine.TorBinaryInstaller
+import com.apex.browser.tor.engine.TorEngineSource
 import com.apex.browser.tor.engine.TorEngineState
 import com.apex.browser.tor.engine.TorInstallResult
 import com.apex.browser.tor.engine.TorProcessSupervisor
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.system.exitProcess
 
 /**
@@ -33,7 +37,7 @@ class TorController(
     private val toast: (String) -> Unit,
     /** Pushes the latest Tor config to the Shield extension (proxy/isolation). */
     private val pushTorConfig: () -> Unit = {},
-    /** Built-in tor daemon host (Part 1); null when unavailable. */
+    /** Built-in tor daemon host; null when unavailable. */
     private val builtinSupervisor: TorProcessSupervisor? = null
 ) {
     var orbotInstalled by mutableStateOf(false)
@@ -46,6 +50,26 @@ class TorController(
         private set
     var confirmed by mutableStateOf(false)
         private set
+
+    /**
+     * Bumped whenever the SOCKS endpoint or engine selection changes
+     * (or a new test starts), so a slow in-flight test for the old
+     * endpoint can never overwrite the status of the new one.
+     */
+    private var testGeneration: Int = 0
+
+    /** " — restart built-in tor to apply" while the daemon is alive. */
+    private fun builtinRestartHint(): String =
+        if (builtinSupervisor?.hasLiveProcess == true) {
+            " — restart built-in tor to apply"
+        } else {
+            ""
+        }
+
+    private fun invalidateTest() {
+        testGeneration++
+        testing = false
+    }
 
     /** True when this process's GeckoView was started with Tor routing. */
     fun routingApplied(): Boolean = appliedSnapshot().enabled
@@ -63,6 +87,7 @@ class TorController(
     }
 
     fun setEnabled(value: Boolean, context: Context) {
+        invalidateTest()
         scope.launch {
             prefs.setTorEnabled(value)
             pushTorConfig()
@@ -73,7 +98,11 @@ class TorController(
         refreshOrbot(context)
         toast(
             if (value) {
-                "Tor engine on — start Orbot, then restart Apex to apply routing"
+                if (currentSettings().torEngineSource == TorEngineSource.BUILTIN) {
+                    "Tor engine on — start built-in tor, then restart Apex to apply routing"
+                } else {
+                    "Tor engine on — start Orbot, then restart Apex to apply routing"
+                }
             } else {
                 "Tor engine off — restart Apex to return to a direct connection"
             }
@@ -87,6 +116,7 @@ class TorController(
             toast("Enter a valid SOCKS host and a port between 1 and 65535")
             return
         }
+        invalidateTest()
         scope.launch {
             prefs.setTorSocks(host, port)
             pushTorConfig()
@@ -107,16 +137,21 @@ class TorController(
         val count = normalized.lines().count { it.isNotBlank() }
         toast(
             if (normalized.isEmpty()) {
-                "Bridge lines cleared"
+                "Bridge lines cleared" + builtinRestartHint()
             } else {
-                "Saved $count bridge line(s) — copy them into Orbot, or use the torrc snippet"
+                "Saved $count bridge line(s) — copy them into Orbot, or use the torrc snippet" +
+                    builtinRestartHint()
             }
         )
     }
 
-    /** Copies the saved bridge lines so they can be pasted into Orbot. */
-    fun copyBridgeLines(context: Context) {
-        val lines = currentSettings().torBridgeLines.trim()
+    /**
+     * Copies bridge lines so they can be pasted into Orbot. Prefers
+     * [text] when given (the settings card passes its unsaved draft),
+     * otherwise the saved lines.
+     */
+    fun copyBridgeLines(context: Context, text: String? = null) {
+        val lines = (text ?: currentSettings().torBridgeLines).trim()
         if (lines.isEmpty()) {
             toast("No bridge lines saved yet — paste some first")
             return
@@ -140,9 +175,9 @@ class TorController(
         }
         toast(
             if (value) {
-                "Per-site circuit isolation on (experimental)"
+                "Per-site circuit isolation on (experimental)" + builtinRestartHint()
             } else {
-                "Per-site circuit isolation off"
+                "Per-site circuit isolation off" + builtinRestartHint()
             }
         )
     }
@@ -157,7 +192,7 @@ class TorController(
 
     fun setEngineSource(value: String, context: Context) {
         scope.launch { prefs.setTorEngineSource(value) }
-        if (value == "builtin") {
+        if (value == TorEngineSource.BUILTIN) {
             builtinSupervisor?.refreshInstalled(context)
             toast("Built-in tor selected — install/start it below (Orbot stays available)")
         } else {
@@ -227,17 +262,25 @@ class TorController(
     /** Rotates to a fresh Tor circuit (new exit node/IP). */
     fun newCircuit(context: Context) {
         // Built-in daemon: NEWNYM goes over its own control port.
-        if (currentSettings().torEngineSource == com.apex.browser.tor.engine.TorEngineSource.BUILTIN) {
+        if (currentSettings().torEngineSource == TorEngineSource.BUILTIN) {
             val supervisor = builtinSupervisor
-            if (supervisor == null || !supervisor.isRunning) {
+            // Allowed while the process is alive, including while it is
+            // still bootstrapping (control port may already answer).
+            if (supervisor == null || !supervisor.hasLiveProcess) {
                 toast("Built-in tor is not running — start it first")
                 return
             }
-            supervisor.newCircuit()
-            confirmed = false
-            exitIp = null
-            statusMessage = "New circuit requested. Test again to see the new exit IP."
-            toast("Requested a new Tor circuit")
+            scope.launch {
+                val ok = supervisor.newCircuit()
+                confirmed = false
+                exitIp = null
+                statusMessage = if (ok) {
+                    "New circuit requested. Test again to see the new exit IP."
+                } else {
+                    "Could not reach the built-in tor control port"
+                }
+                toast(if (ok) "Requested a new Tor circuit" else "Could not reach built-in tor")
+            }
             return
         }
         refreshOrbot(context)
@@ -259,13 +302,21 @@ class TorController(
     fun testConnection() {
         if (testing) return
         val s = currentSettings()
+        // Capture the endpoint + generation this test belongs to; a
+        // completion for a superseded endpoint is dropped, not applied.
+        val host = s.torSocksHost
+        val port = s.torSocksPort
+        val gen = ++testGeneration
         testing = true
         confirmed = false
         exitIp = null
-        statusMessage = "Testing ${s.torSocksHost}:${s.torSocksPort}…"
+        statusMessage = "Testing $host:$port…"
         scope.launch {
-            val result = TorSocksClient.testSocks(s.torSocksHost, s.torSocksPort)
+            val result = TorSocksClient.testSocks(host, port)
+            if (gen != testGeneration) return@launch // stale: endpoint changed mid-test
             testing = false
+            val now = currentSettings()
+            if (now.torSocksHost != host || now.torSocksPort != port) return@launch
             confirmed = result.torConfirmed
             exitIp = result.exitIp
             statusMessage = listOfNotNull(
@@ -283,6 +334,11 @@ class TorController(
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: return
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        // Stop the built-in daemon first so it isn't orphaned holding
+        // SOCKS/control ports across the process restart.
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(3_000) { builtinSupervisor?.shutdownAndWait() }
+        }
         val pending = PendingIntent.getActivity(
             context,
             RESTART_REQUEST_CODE,

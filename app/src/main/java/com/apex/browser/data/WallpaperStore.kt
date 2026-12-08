@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Collections
 import kotlin.math.max
 import kotlin.random.Random
 
@@ -36,7 +37,11 @@ class WallpaperStore(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bitmaps = mutableStateMapOf<Int, ImageBitmap>()
     private val credits = mutableStateMapOf<Int, String>()
-    private val inFlight = mutableSetOf<Int>()
+    // M15: thread-safe in-flight set + session negative cache of failures.
+    private val inFlight: MutableSet<Int> =
+        Collections.synchronizedSet(mutableSetOf<Int>())
+    private val failedAt: MutableMap<Int, Long> =
+        Collections.synchronizedMap(mutableMapOf<Int, Long>())
 
     init {
         runCatching {
@@ -45,10 +50,17 @@ class WallpaperStore(
         scope.launch { prune() }
     }
 
-    /** Null until resolved; the UI shows a bundled fallback meanwhile. */
-    fun image(seed: Int): ImageBitmap? {
+    /**
+     * Null until resolved; the UI shows a bundled fallback meanwhile.
+     * [suppressRemoteFetch] (private tab / Tor routing, threaded from
+     * BrowserScreen) allows memory/disk cache hits only — starting a
+     * Pexels/Picsum fetch for a private tab or under Tor would be a direct
+     * network request outside Gecko (C1c).
+     */
+    fun image(seed: Int, suppressRemoteFetch: Boolean = false): ImageBitmap? {
         bitmaps[seed]?.let { return it }
         if (seed in inFlight) return null
+        if (recentlyFailed(seed)) return null
         val cached = cachedFile(seed)
         if (cached.exists() && cached.length() > 0) {
             inFlight += seed
@@ -64,7 +76,7 @@ class WallpaperStore(
                         }
                     } else {
                         withContext(Dispatchers.IO) { runCatching { cached.delete() } }
-                        fetchAndPublish(seed)
+                        if (!suppressRemoteFetch) fetchAndPublish(seed)
                     }
                 } finally {
                     withContext(Dispatchers.Main) { inFlight.remove(seed) }
@@ -72,13 +84,19 @@ class WallpaperStore(
             }
             return null
         }
-        fetchInBackground(seed)
+        if (!suppressRemoteFetch) fetchInBackground(seed)
         return null
     }
 
     fun credit(seed: Int): String? = credits[seed]
 
+    private fun recentlyFailed(seed: Int): Boolean {
+        val at = failedAt[seed] ?: return false
+        return System.currentTimeMillis() - at < NEGATIVE_CACHE_TTL_MS
+    }
+
     private fun fetchInBackground(seed: Int) {
+        if (recentlyFailed(seed)) return
         if (!inFlight.add(seed)) return
         scope.launch {
             try {
@@ -96,8 +114,15 @@ class WallpaperStore(
         if (fetchedBytes == null && pexels != null) {
             fetchedBytes = fetchBytes(fallbackUrl(seed))
         }
-        val bytes = fetchedBytes ?: return
-        val decoded = withContext(Dispatchers.IO) { decodeSampled(bytes) } ?: return
+        val bytes = fetchedBytes ?: run {
+            failedAt[seed] = System.currentTimeMillis()
+            return
+        }
+        val decoded = withContext(Dispatchers.IO) { decodeSampled(bytes) } ?: run {
+            failedAt[seed] = System.currentTimeMillis()
+            return
+        }
+        failedAt.remove(seed)
         withContext(Dispatchers.IO) {
             runCatching { cachedFile(seed).writeBytes(bytes) }
         }
@@ -157,8 +182,13 @@ class WallpaperStore(
                 var read = 0
                 while (read < buffer.size) {
                     val count = stream.read(buffer, read, buffer.size - read)
-                    if (count <= 0) break
+                    if (count < 0) break
+                    if (count == 0) continue
                     read += count
+                }
+                // L23: full buffer may be truncation — probe one more byte.
+                if (read == buffer.size && stream.read() != -1) {
+                    return@runCatching null
                 }
                 String(buffer, 0, read, Charsets.UTF_8)
             }
@@ -182,8 +212,12 @@ class WallpaperStore(
                 var read = 0
                 while (read < buffer.size) {
                     val count = stream.read(buffer, read, buffer.size - read)
-                    if (count <= 0) break
+                    if (count < 0) break
+                    if (count == 0) continue
                     read += count
+                }
+                if (read == buffer.size && stream.read() != -1) {
+                    return@runCatching null
                 }
                 buffer.copyOf(read)
             }
@@ -237,6 +271,7 @@ class WallpaperStore(
         private const val MAX_DECODED_DIMENSION = 1600
         private const val MAX_MEMORY_BITMAPS = 2
         private const val MAX_CACHED_FILES = 48
+        private const val NEGATIVE_CACHE_TTL_MS = 15 * 60 * 1000L
         private const val USER_AGENT =
             "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"
     }

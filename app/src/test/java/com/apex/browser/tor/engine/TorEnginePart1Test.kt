@@ -1,6 +1,7 @@
 package com.apex.browser.tor.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,9 +25,72 @@ class TorEnginePart1Test {
         assertTrue(torrc.contains("SocksPort 127.0.0.1:9050"))
         assertTrue(torrc.contains("ControlPort 127.0.0.1:9051"))
         assertTrue(torrc.contains("CookieAuthentication 1"))
-        assertTrue(torrc.contains("Log notice file /data/data/app/tor-data/tor.log"))
+        // Logging is a single channel (stdout redirected to the log file
+        // by the supervisor), so no Log-file line in the torrc.
+        assertFalse(torrc.contains("Log notice file"))
+        // Unused DNS listener lines are not emitted.
+        assertFalse(torrc.contains("SocksDNSPort"))
+        assertFalse(torrc.contains("DNSPort"))
         assertTrue(torrc.contains("DisableNetwork 0"))
         assertTrue(!torrc.contains("UseBridges"))
+    }
+
+    @Test
+    fun socksPortAlwaysBindsLoopback() {
+        // Whatever host is configured, the built-in daemon listens on
+        // loopback only.
+        for (host in listOf("203.0.113.9", "192.168.1.20", "::1", "[::1]", "0.0.0.0")) {
+            val torrc = TorrcBuilder.build(
+                TorrcBuilder.Request(
+                    dataDirectory = File("/x"),
+                    socksHost = host,
+                    socksPort = 9050
+                )
+            )
+            assertTrue("host=$host: $torrc", torrc.contains("SocksPort 127.0.0.1:9050"))
+        }
+    }
+
+    @Test
+    fun controlPortAvoidsSocksPortCollision() {
+        assertEquals(9051, TorrcBuilder.controlPortFor(9050))
+        assertEquals(9051, TorrcBuilder.controlPortFor(9052))
+        assertEquals(9052, TorrcBuilder.controlPortFor(9051))
+
+        val torrc = TorrcBuilder.build(
+            TorrcBuilder.Request(
+                dataDirectory = File("/x"),
+                socksHost = "127.0.0.1",
+                socksPort = 9051
+            )
+        )
+        assertTrue(torrc.contains("SocksPort 127.0.0.1:9051"))
+        assertTrue(torrc.contains("ControlPort 127.0.0.1:9052"))
+        assertFalse(torrc.contains("ControlPort 127.0.0.1:9051"))
+    }
+
+    @Test
+    fun ipv6HostsAreBracketedInHostPortFormatting() {
+        assertEquals("[::1]:9050", TorrcBuilder.formatHostPort("::1", 9050))
+        assertEquals("[2001:db8::1]:9050", TorrcBuilder.formatHostPort("[2001:db8::1]", 9050))
+        assertEquals("127.0.0.1:9050", TorrcBuilder.formatHostPort("127.0.0.1", 9050))
+        assertEquals("127.0.0.1:9052", TorrcBuilder.formatHostPort("127.0.0.1", 9052))
+    }
+
+    @Test
+    fun torrcStripsBridgeCommentLines() {
+        val torrc = TorrcBuilder.build(
+            TorrcBuilder.Request(
+                dataDirectory = File("/x"),
+                socksHost = "127.0.0.1",
+                socksPort = 9050,
+                bridgeLines = "# user comment\nobfs4 192.0.2.10:443 ABCDEF0123456789 cert=xyz\n\n# another\nsnowflake 192.0.2.20:443 fingerprint0123456789"
+            )
+        )
+        assertFalse(torrc.contains("# user comment"))
+        assertFalse(torrc.contains("# another"))
+        assertTrue(torrc.contains("Bridge obfs4 192.0.2.10:443 ABCDEF0123456789 cert=xyz"))
+        assertTrue(torrc.contains("Bridge snowflake 192.0.2.20:443 fingerprint0123456789"))
     }
 
     @Test

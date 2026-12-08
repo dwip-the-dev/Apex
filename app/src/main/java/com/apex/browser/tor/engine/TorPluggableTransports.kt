@@ -7,7 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Pluggable transports for the built-in tor daemon (Part 3): obfs4 and
+ * Pluggable transports for the built-in tor daemon: obfs4 and
  * Snowflake binaries that tor spawns via `ClientTransportPlugin`.
  *
  * Sources per transport, in order:
@@ -53,9 +53,45 @@ object TorPluggableTransports {
         result
     }
 
+    /** Per-binary install marker (abi + byte size), next to the binary. */
+    private fun markerFile(filesDir: File, transport: Transport): File =
+        File(TorrcBuilder.binaryDir(filesDir), transport.binaryName + ".version")
+
+    /**
+     * True when [file] disagrees with its marker (missing marker, marker
+     * size != file size) or with the bundled source for the marker's ABI
+     * (asset preferred, then jar) — i.e. a stale binary from an older
+     * build that must be re-extracted.
+     */
+    private fun isStale(context: Context, transport: Transport, file: File): Boolean {
+        val marker = markerFile(context.filesDir, transport)
+        val markerBytes = TorBinaryInstaller.readMarkerBytes(marker) ?: return true
+        if (markerBytes != file.length()) return true
+        val abi = TorBinaryInstaller.readMarkerAbi(marker) ?: return true
+        val expected = bundledLength(context, transport, abi) ?: return false
+        return expected != markerBytes
+    }
+
+    /** Length of the bundled source for [abi] (asset first, then jar). */
+    private fun bundledLength(context: Context, transport: Transport, abi: String): Long? {
+        val assetPath = "$ASSET_ROOT/$abi/${transport.binaryName}"
+        val fromAssets = runCatching { context.assets.open(assetPath) }.getOrNull()
+        if (fromAssets != null) {
+            return TorBinaryInstaller.streamLength(fromAssets)
+        }
+        val jarEntry = transport.jarEntryName ?: return null
+        val fromJar = runCatching {
+            TorPluggableTransports::class.java.getResourceAsStream("/$abi/$jarEntry")
+        }.getOrNull() ?: return null
+        return TorBinaryInstaller.streamLength(fromJar)
+    }
+
     private fun installOne(context: Context, transport: Transport): File? {
         TorrcBuilder.binaryDir(context.filesDir).apply { mkdirs() }
-        installedFile(context.filesDir, transport)?.let { return it }
+        installedFile(context.filesDir, transport)?.let { file ->
+            if (!isStale(context, transport, file)) return file
+            // Stale: fall through and re-extract from the bundled source.
+        }
 
         val target = File(TorrcBuilder.binaryDir(context.filesDir), transport.binaryName)
         for (abi in Build.SUPPORTED_ABIS) {
@@ -64,15 +100,22 @@ object TorPluggableTransports {
             val fromAssets = runCatching { context.assets.open(assetPath) }.getOrNull()
             if (fromAssets != null) {
                 if (TorBinaryInstaller.extractExecutable(fromAssets, target)) {
+                    TorBinaryInstaller.writeMarker(
+                        markerFile(context.filesDir, transport), abi, target.length()
+                    )
                     return target
                 }
-                continue
+                // Asset extraction failed: try the jar for the SAME abi
+                // before moving on to the next ABI.
             }
             val jarEntry = transport.jarEntryName ?: continue
             val fromJar = runCatching {
                 TorPluggableTransports::class.java.getResourceAsStream("/$abi/$jarEntry")
             }.getOrNull() ?: continue
             if (TorBinaryInstaller.extractExecutable(fromJar, target)) {
+                TorBinaryInstaller.writeMarker(
+                    markerFile(context.filesDir, transport), abi, target.length()
+                )
                 return target
             }
         }

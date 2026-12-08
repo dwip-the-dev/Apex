@@ -27,17 +27,30 @@ object TorConfig {
         // Accept a pasted "socks5://host:port" style value.
         host = host.removePrefix("socks5://").removePrefix("socks4://").removePrefix("socks://")
         host = host.substringBefore('/').substringBefore('?').substringBefore('#')
-        // Strip a trailing :port (the port is configured separately),
-        // but leave a bracketed IPv6 literal alone.
-        if (!host.startsWith("[") && host.count { it == ':' } == 1) {
-            host = host.substringBefore(':')
+            .substringBefore('\\')
+        if (host.startsWith("[")) {
+            // Bracketed IPv6 literal: "[::1]" or "[::1]:9050" -> "::1".
+            // Unbalanced brackets (or junk after ']') are rejected.
+            val close = host.indexOf(']')
+            if (close < 0) return null
+            val inside = host.substring(1, close)
+            val rest = host.substring(close + 1)
+            if (rest.isNotEmpty() && !rest.startsWith(":")) return null
+            if (inside.isEmpty()) return null
+            host = inside
+        } else {
+            if (host.contains('[') || host.contains(']')) return null
+            // Strip a trailing :port (the port is configured separately).
+            // Multiple colons mean a bare IPv6 literal, which is kept whole.
+            if (host.count { it == ':' } == 1) {
+                host = host.substringBefore(':')
+            }
         }
         host = host.trimEnd('.')
         if (host.isEmpty() || host.length > 253) return null
         if (host.any { it.isWhitespace() }) return null
         val allowed = host.all { c ->
-            c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '-' || c == '_' ||
-                c == '[' || c == ']' || c == ':'
+            c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '-' || c == '_' || c == ':'
         }
         if (!allowed) return null
         return host
@@ -50,14 +63,40 @@ object TorConfig {
     /** Host part of a URL or bare host[:port][/path], lowercased, no port. */
     fun hostOf(urlOrHost: String): String {
         var s = urlOrHost.trim()
-        val schemeEnd = s.indexOf("://")
-        if (schemeEnd >= 0) s = s.substring(schemeEnd + 3)
+        // Strip a scheme separator ("https://", backslash variants such
+        // as "https:\\", or a protocol-relative leading "//").
+        val schemeColon = s.indexOf(':')
+        if (schemeColon > 0 &&
+            (s.getOrNull(schemeColon + 1) == '/' || s.getOrNull(schemeColon + 1) == '\\')
+        ) {
+            var start = schemeColon + 1
+            while (start < s.length && (s[start] == '/' || s[start] == '\\')) start++
+            s = s.substring(start)
+        } else if (s.startsWith("//") || s.startsWith("\\\\")) {
+            s = s.dropWhile { it == '/' || it == '\\' }
+        }
+        // Isolate the authority FIRST: strip path/query/fragment (and
+        // backslash, which browsers treat as a path separator) before
+        // looking for '@'. Otherwise an '@' in the path/query/fragment
+        // (e.g. "https://example.com/@x.onion") would be mistaken for
+        // userinfo and make the real host look like an onion name (or
+        // hide a real onion host behind a fake one).
+        s = s.substringBefore('/').substringBefore('\\')
+            .substringBefore('?').substringBefore('#')
         val at = s.lastIndexOf('@')
         if (at >= 0) s = s.substring(at + 1)
-        s = s.substringBefore('/').substringBefore('?').substringBefore('#')
-        if (!s.startsWith("[") && s.count { it == ':' } == 1) {
+        if (s.startsWith("[")) {
+            val close = s.indexOf(']')
+            if (close >= 0) s = s.substring(1, close)
+        } else if (s.count { it == ':' } == 1) {
             s = s.substringBefore(':')
         }
+        // Normalize label separators other resolvers accept: percent-encoded
+        // dots (%2E, any case) and the Unicode full stops U+3002/U+FF0E.
+        // Decoding here keeps the fail-closed .onion check from being
+        // bypassed with an encoded dot, e.g. "abc%2Eonion".
+        s = s.replace('。', '.').replace('．', '.') // U+3002, U+FF0E
+        s = Regex("%2[eE]").replace(s, ".")
         return s.trimEnd('.').trim().lowercase()
     }
 
@@ -102,7 +141,10 @@ object TorConfig {
             .filter { it.isNotEmpty() && !it.startsWith("#") }
         if (lines.isEmpty()) return ""
         if (lines.any { !isPlausibleBridgeLine(it) }) return null
-        return lines.joinToString("\n").take(MAX_BRIDGE_LINES_CHARS)
+        // Reject (never silently truncate) oversize bridge blobs.
+        val joined = lines.joinToString("\n")
+        if (joined.length > MAX_BRIDGE_LINES_CHARS) return null
+        return joined
     }
 
     fun isPlausibleBridgeLine(line: String): Boolean {
@@ -110,12 +152,42 @@ object TorConfig {
         if (parts.size < 3) return false
         val transport = parts[0].lowercase()
         if (!transport.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) return false
+        // Third field is the bridge fingerprint/key; real lines carry a
+        // long token there, so a short one is not a plausible bridge.
+        if (parts[2].length < 16) return false
         // Second field is the bridge endpoint host:port.
         val endpoint = parts[1]
-        val colon = endpoint.lastIndexOf(':')
-        val host = endpoint.substring(0, colon.coerceAtLeast(0))
-        val port = endpoint.substring(colon + 1).toIntOrNull()
-        return colon > 0 && host.isNotBlank() && port != null && port in 1..65535
+        val host: String
+        val portText: String
+        if (endpoint.startsWith("[")) {
+            val close = endpoint.indexOf(']')
+            if (close < 0) return false
+            host = endpoint.substring(0, close + 1)
+            val rest = endpoint.substring(close + 1)
+            if (!rest.startsWith(":")) return false
+            portText = rest.substring(1)
+        } else {
+            val colon = endpoint.lastIndexOf(':')
+            if (colon <= 0) return false
+            host = endpoint.substring(0, colon)
+            portText = endpoint.substring(colon + 1)
+        }
+        val hostOk = if (host.startsWith("[")) {
+            val inside = host.removeSurrounding("[", "]")
+            inside.isNotEmpty() && inside.all { c ->
+                c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' ||
+                    c == ':' || c == '.' || c == '-' || c == '_'
+            }
+        } else {
+            host.isNotBlank() && host.all { c ->
+                c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' ||
+                    c == '.' || c == '-' || c == '_'
+            }
+        }
+        // A bare (unbracketed) host with stray colons is not a host token.
+        if (!host.startsWith("[") && host.contains(':')) return false
+        val port = portText.toIntOrNull()
+        return hostOk && port != null && port in 1..65535
     }
 
     /** Transport names used by the given bridge lines (first token each). */
@@ -134,8 +206,13 @@ object TorConfig {
             append("SocksPort ").append(socksPort)
             if (isolatePerSite) append(" IsolateSOCKSAuth")
             append("\n")
-            val lines = bridgeLines.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val lines = bridgeLines.lines().map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
             if (lines.isNotEmpty()) {
+                append("# Bridges need their transport binary installed and a\n")
+                append("# ClientTransportPlugin <name> exec <path> line (obfs4proxy /\n")
+                append("# snowflake-client). Apex's built-in tor installs these;\n")
+                append("# a custom daemon needs them provided separately.\n")
                 append("UseBridges 1\n")
                 lines.forEach { append("Bridge ").append(it).append("\n") }
             } else {
@@ -149,7 +226,10 @@ object TorConfig {
     private val MULTI_LABEL_SUFFIXES = setOf(
         "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au",
         "co.jp", "com.br", "co.nz", "com.cn", "co.kr", "com.tw",
-        "co.in", "com.mx", "com.sg", "com.hk", "co.za", "com.pl", "com.tr"
+        "co.in", "com.mx", "com.sg", "com.hk", "co.za", "com.pl", "com.tr",
+        "gov.uk",
+        // Public-suffix hosting domains: each project site is its own site.
+        "github.io", "gitlab.io", "netlify.app", "vercel.app", "pages.dev"
     )
 
     /**
@@ -203,13 +283,21 @@ object TorConfig {
      */
     fun geckoProxyPrefs(torEnabled: Boolean, socksHost: String, socksPort: Int): String {
         if (!torEnabled) return "  network.proxy.type: 0\n"
+        // YAML-escape the host for its double-quoted slot (backslash first).
+        val escapedHost = socksHost.replace("\\", "\\\\").replace("\"", "\\\"")
         return buildString {
             append("  network.proxy.type: 1\n")
-            append("  network.proxy.socks: \"$socksHost\"\n")
+            append("  network.proxy.socks: \"$escapedHost\"\n")
             append("  network.proxy.socks_port: $socksPort\n")
             append("  network.proxy.socks_version: 5\n")
             append("  network.proxy.socks_remote_dns: true\n")
-            append("  network.proxy.allow_extensions: false\n")
+            // Extensions (the Shield torproxy) must be allowed to set the
+            // per-site proxy; false here would kill extension proxying.
+            append("  network.proxy.allow_extensions: true\n")
+            // WebRTC must not leak the real IP around the proxy.
+            append("  media.peerconnection.ice.proxy_only: true\n")
+            append("  media.peerconnection.ice.default_address_only: true\n")
+            append("  network.connectivity-service.enabled: false\n")
         }
     }
 }

@@ -5,20 +5,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.apex.browser.data.AppSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 
 /**
  * Owns the built-in tor daemon process lifecycle: writes torrc,
  * spawns `<filesDir>/tor/tor`, watches bootstrap progress over the
- * control port, and shuts it down cleanly. Part 1 of the bundled
- * engine — the tor binary asset arrives in Part 2, at which point
- * this supervisor starts it unchanged.
+ * control port, and shuts it down cleanly. The tor binary ships in
+ * the APK (see [TorBinaryInstaller]); this supervisor launches it
+ * and owns every restart/stop generation so stale bootstrap watches
+ * can never resurrect or clobber a newer run.
  *
  * Note: the built-in daemon and Orbot both want SOCKS 9050 /
  * ControlPort 9051. Run one or the other, not both.
@@ -31,15 +35,47 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
     @Volatile
     private var process: Process? = null
 
+    /** The in-flight start (spawn + bootstrap watch) job, if any. */
+    @Volatile
+    private var startJob: Job? = null
+
+    /**
+     * Bumped on every start/stop. Bootstrap-watch completions carrying
+     * an older generation are ignored instead of overwriting the state
+     * of a newer run (or of an explicit stop).
+     */
+    @Volatile
+    private var generation: Int = 0
+
     private var controlClient: TorControlClient? = null
 
     val isRunning: Boolean
         get() = state.phase == TorEnginePhase.RUNNING && process?.isAlive == true
 
+    /** True while a tor process exists and has not exited (any phase). */
+    val hasLiveProcess: Boolean
+        get() = process?.isAlive == true
+
     fun refreshInstalled(context: Context) {
-        if (state.phase == TorEnginePhase.RUNNING || state.phase == TorEnginePhase.BOOTSTRAPPING) {
+        val livePhase = state.phase == TorEnginePhase.RUNNING ||
+            state.phase == TorEnginePhase.BOOTSTRAPPING ||
+            state.phase == TorEnginePhase.STARTING
+        if (livePhase) {
+            // A live phase whose process died (and whose start job is
+            // gone) is a failure, not a silent "installed" reset. While
+            // the start job is still active the process may legitimately
+            // not exist yet (spawn in flight), so leave it alone.
+            if (process?.isAlive != true && startJob?.isActive != true) {
+                state = state.copy(
+                    phase = TorEnginePhase.FAILED,
+                    message = "Built-in tor exited. ${readLogTail(context.filesDir)}".trim()
+                )
+            }
             return
         }
+        // Never clobber a FAILED state with a plain installed/not-installed
+        // reset: the failure message is the useful thing on screen.
+        if (state.phase == TorEnginePhase.FAILED) return
         state = if (TorBinaryInstaller.isInstalled(context.filesDir)) {
             state.copy(phase = TorEnginePhase.STOPPED, message = "Built-in tor installed")
         } else {
@@ -52,6 +88,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
 
     fun start(context: Context, settings: AppSettings) {
         if (process?.isAlive == true) return
+        if (startJob?.isActive == true) return
         val filesDir = context.filesDir
         if (!TorBinaryInstaller.isInstalled(filesDir)) {
             state = TorEngineState(
@@ -60,14 +97,24 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
             )
             return
         }
-        scope.launch {
+        val gen = ++generation
+        state = TorEngineState(
+            phase = TorEnginePhase.STARTING,
+            message = "Starting built-in tor…"
+        )
+        startJob = scope.launch {
             var missingNote = ""
             runCatching {
                 withContext(Dispatchers.IO) {
                     val dataDir = TorrcBuilder.dataDir(filesDir).apply { mkdirs() }
                     val log = TorrcBuilder.logFile(filesDir)
                     log.parentFile?.mkdirs()
-                    // Part 3: install pluggable transports tor will spawn
+                    // Truncate an oversize log before spawn so the tail
+                    // reader (and disk) stay bounded across restarts.
+                    if (log.isFile && log.length() > MAX_LOG_BYTES) {
+                        log.writeText("")
+                    }
+                    // Install pluggable transports tor will spawn
                     // for the configured bridges (obfs4/snowflake).
                     val neededTransports = com.apex.browser.tor.TorConfig
                         .bridgeTransports(settings.torBridgeLines)
@@ -93,6 +140,10 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
                             )
                         )
                     )
+                    if (gen != generation) {
+                        // Stopped (or superseded) while preparing: do not spawn.
+                        throw CancellationException("tor start superseded")
+                    }
                     val builder = ProcessBuilder(
                         TorrcBuilder.binaryFile(filesDir).absolutePath,
                         "-f", torrc.absolutePath
@@ -101,39 +152,47 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
                     builder.redirectErrorStream(true)
                     builder.redirectOutput(log)
                     process = builder.start()
+                    if (gen != generation) {
+                        // Stopped while spawning: don't leave an orphan tor.
+                        process?.destroy()
+                        process = null
+                        throw CancellationException("tor start superseded")
+                    }
                 }
                 controlClient = TorControlClient(
+                    port = TorrcBuilder.controlPortFor(settings.torSocksPort),
                     cookieFile = { TorrcBuilder.controlCookieFile(filesDir) }
                 )
+                if (gen != generation) return@launch
                 state = TorEngineState(
                     phase = TorEnginePhase.BOOTSTRAPPING,
                     bootstrapPercent = 0,
                     message = "Waiting for tor bootstrap…$missingNote",
                     socksEndpoint = "${settings.torSocksHost}:${settings.torSocksPort}"
                 )
-                awaitBootstrap(filesDir, missingNote)
+                awaitBootstrap(filesDir, missingNote, gen)
             }.onFailure { error ->
-                state = TorEngineState(
-                    phase = TorEnginePhase.FAILED,
-                    message = error.message ?: error.javaClass.simpleName
-                )
+                if (error is CancellationException) throw error
+                if (gen == generation) {
+                    state = TorEngineState(
+                        phase = TorEnginePhase.FAILED,
+                        message = error.message ?: error.javaClass.simpleName
+                    )
+                }
             }
         }
     }
 
-    private suspend fun awaitBootstrap(filesDir: File, missingNote: String = "") {
+    private suspend fun awaitBootstrap(filesDir: File, missingNote: String = "", gen: Int) {
         val client = controlClient ?: return
         val deadline = System.nanoTime() + BOOTSTRAP_TIMEOUT_MS * 1_000_000L
         var lastPercent = -1
         while (System.nanoTime() < deadline) {
+            if (gen != generation) return // stale watch: stop() superseded us
             val alive = process?.isAlive == true
             if (!alive) {
-                val tail = runCatching {
-                    TorrcBuilder.logFile(filesDir)
-                        .readLines()
-                        .takeLast(3)
-                        .joinToString(" · ")
-                }.getOrDefault("")
+                if (gen != generation) return
+                val tail = readLogTail(filesDir)
                 state = state.copy(
                     phase = TorEnginePhase.FAILED,
                     message = "tor exited early. $tail".trim()
@@ -141,6 +200,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
                 return
             }
             val progress = client.bootstrapProgress()
+            if (gen != generation) return
             if (progress != null && progress != lastPercent) {
                 lastPercent = progress
                 if (progress >= 100) {
@@ -160,6 +220,10 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
             }
             delay(BOOTSTRAP_POLL_MS)
         }
+        if (gen != generation) return
+        // Bootstrap timed out: kill the process instead of leaving a
+        // half-bootstrapped tor holding the SOCKS/control ports.
+        destroyProcess()
         state = state.copy(
             phase = TorEnginePhase.FAILED,
             bootstrapPercent = lastPercent.coerceAtLeast(0),
@@ -168,42 +232,96 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
     }
 
     /** Rotates to a fresh circuit (new exit) via the control port. */
-    fun newCircuit() {
-        scope.launch {
-            val ok = controlClient?.signalNewNym() ?: false
+    suspend fun newCircuit(): Boolean {
+        val ok = controlClient?.signalNewNym() ?: false
+        if (ok) {
             state = state.copy(
-                message = if (ok) {
-                    "New circuit requested. Test again to see the new exit IP."
-                } else {
-                    "Could not reach the built-in tor control port"
-                }
+                message = "New circuit requested. Test again to see the new exit IP."
             )
         }
+        return ok
     }
 
     fun stop() {
-        val running = process ?: run {
+        generation++
+        val job = startJob
+        startJob = null
+        job?.cancel()
+        if (process == null && job == null) {
             state = state.copy(phase = TorEnginePhase.STOPPED, bootstrapPercent = 0)
             return
         }
-        scope.launch {
-            controlClient?.signalShutdown()
-            delay(300)
-            runCatching { running.destroy() }
-            runCatching { running.waitFor(3, TimeUnit.SECONDS) }
-            if (running.isAlive) {
-                runCatching { running.destroyForcibly() }
-            }
-            process = null
-            state = TorEngineState(
-                phase = TorEnginePhase.STOPPED,
-                message = "Built-in tor stopped"
-            )
+        scope.launch(Dispatchers.IO) {
+            shutdownAndWait()
         }
+    }
+
+    /**
+     * Cleanly shuts the daemon down and waits for it to exit: asks tor
+     * over the control port first, then destroys the process (forcibly
+     * if needed). Runs on Dispatchers.IO; bumps the generation and
+     * cancels any bootstrap watch so nothing resurrects the run.
+     */
+    suspend fun shutdownAndWait() {
+        generation++
+        val job = startJob
+        startJob = null
+        if (job != null && job != kotlinx.coroutines.currentCoroutineContext()[Job]) {
+            job.cancel()
+        }
+        withContext(Dispatchers.IO) {
+            val running = process
+            runCatching { controlClient?.signalShutdown() }
+            if (running != null) {
+                delay(300)
+                runCatching { running.destroy() }
+                runCatching { running.waitFor(3, TimeUnit.SECONDS) }
+                if (running.isAlive) {
+                    runCatching { running.destroyForcibly() }
+                    runCatching { running.waitFor(2, TimeUnit.SECONDS) }
+                }
+            }
+            if (process === running) process = null
+        }
+        state = TorEngineState(
+            phase = TorEnginePhase.STOPPED,
+            message = "Built-in tor stopped"
+        )
+    }
+
+    private fun destroyProcess() {
+        val running = process ?: return
+        runCatching { running.destroy() }
+        if (running.isAlive) {
+            runCatching { running.destroyForcibly() }
+        }
+        if (process === running) process = null
+    }
+
+    /** Last ~3 lines of the tor log, reading only the final 8 KB. */
+    private fun readLogTail(filesDir: File): String {
+        val log = TorrcBuilder.logFile(filesDir)
+        if (!log.isFile) return ""
+        return runCatching {
+            val length = log.length()
+            val toRead = minOf(length, LOG_TAIL_BYTES)
+            val bytes = ByteArray(toRead.toInt())
+            RandomAccessFile(log, "r").use { raf ->
+                raf.seek(length - toRead)
+                raf.readFully(bytes)
+            }
+            bytes.toString(Charsets.UTF_8)
+                .lines()
+                .takeLast(3)
+                .joinToString(" · ")
+                .trim()
+        }.getOrDefault("")
     }
 
     private companion object {
         const val BOOTSTRAP_TIMEOUT_MS = 180_000L
         const val BOOTSTRAP_POLL_MS = 1_500L
+        const val LOG_TAIL_BYTES = 8_192L
+        const val MAX_LOG_BYTES = 2L * 1024 * 1024
     }
 }

@@ -8,6 +8,8 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
@@ -55,6 +57,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,7 +113,8 @@ private val EditorColors = listOf(
 fun PdfEditorScreen(
     filePath: String,
     onClose: () -> Unit,
-    onSaved: (String) -> Unit
+    onSaved: (String) -> Unit,
+    onSavingChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -124,13 +128,30 @@ fun PdfEditorScreen(
         onDispose { runCatching { renderer?.close() } }
     }
 
-    var annotations by remember { mutableStateOf<Map<Int, List<PdfAnnotation>>>(emptyMap()) }
-    var tool by remember { mutableStateOf(PdfTool.DRAW) }
-    var color by remember { mutableStateOf(EditorColors[0]) }
-    var lastTouchedPage by remember { mutableStateOf(0) }
-    var pendingPlacement by remember { mutableStateOf<Pair<Int, Pair<Float, Float>>?>(null) }
-    var pendingText by remember { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
+    // M16: all editor state is keyed by filePath — opening a different PDF
+    // in the same composition must not inherit annotations/tools/save state.
+    var annotations by remember(filePath) { mutableStateOf<Map<Int, List<PdfAnnotation>>>(emptyMap()) }
+    var tool by remember(filePath) { mutableStateOf(PdfTool.DRAW) }
+    var color by remember(filePath) { mutableStateOf(EditorColors[0]) }
+    var lastTouchedPage by remember(filePath) { mutableStateOf(0) }
+    var pendingPlacement by remember(filePath) { mutableStateOf<Pair<Int, Pair<Float, Float>>?>(null) }
+    var pendingText by remember(filePath) { mutableStateOf("") }
+    var saving by remember(filePath) { mutableStateOf(false) }
+    // M9: save failures surface in the UI, not only in logcat.
+    var saveError by remember(filePath) { mutableStateOf<String?>(null) }
+
+    // M5/H7: Back closes the editor (unless a save is in flight, in which
+    // case the close button is disabled for the same reason).
+    BackHandler(enabled = !saving) { onClose() }
+
+    // Report save state to the VM so its global Back/close paths also refuse
+    // to tear the editor down mid-save; reset on dispose.
+    androidx.compose.runtime.LaunchedEffect(saving) {
+        onSavingChanged(saving)
+    }
+    DisposableEffect(filePath) {
+        onDispose { onSavingChanged(false) }
+    }
 
     fun addAnnotation(page: Int, annotation: PdfAnnotation) {
         val current = annotations[page].orEmpty()
@@ -150,6 +171,7 @@ fun PdfEditorScreen(
                     onClick = {
                         if (renderer != null && !saving) {
                             saving = true
+                            saveError = null
                             scope.launch {
                                 try {
                                     val name = withContext(Dispatchers.IO) {
@@ -158,6 +180,7 @@ fun PdfEditorScreen(
                                     onSaved(name)
                                 } catch (t: Throwable) {
                                     saving = false
+                                    saveError = "Save failed — ${t.message ?: "could not write to Downloads"}"
                                     android.util.Log.w("PdfEditor", "Save failed", t)
                                 }
                             }
@@ -167,11 +190,22 @@ fun PdfEditorScreen(
                 ) {
                     Text(if (saving) "Saving…" else "Save")
                 }
-                IconButton(onClick = onClose) {
+                // H7: closing mid-save would tear down the renderer (via
+                // DisposableEffect) under the saving coroutine.
+                IconButton(onClick = onClose, enabled = !saving) {
                     Text("✕", style = MaterialTheme.typography.titleLarge)
                 }
             }
         )
+
+        saveError?.let { errorText ->
+            Text(
+                errorText,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
 
         Row(
             modifier = Modifier
@@ -312,11 +346,11 @@ private fun PdfEditorPage(
     onStroke: (StrokeAnnotation) -> Unit,
     onTapPlace: (Pair<Float, Float>) -> Unit
 ) {
-    val rendered by produceState<Pair<ImageBitmap, Float>?>(null, pageIndex) {
+    val rendered by produceState<Pair<ImageBitmap, Float>?>(null, pageIndex, renderer) {
         value = withContext(Dispatchers.IO) { renderPage(renderer, pageIndex, 1200) }
     }
     val aspect = rendered?.second ?: 0.7071f
-    var currentStroke by remember(pageIndex) { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    var currentStroke by remember(pageIndex, renderer) { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
 
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -340,7 +374,11 @@ private fun PdfEditorPage(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(tool, color, pageIndex) {
+                    .pointerInput(tool, color, pageIndex, rendered != null) {
+                        // M16: no annotation gestures until the page bitmap
+                        // is ready — fractions against aspect-guessed layout
+                        // would land in the wrong place once rendered.
+                        if (rendered == null) return@pointerInput
                         when (tool) {
                             PdfTool.DRAW -> detectDragGestures(
                                 onDragStart = { offset ->
@@ -405,11 +443,15 @@ private fun PdfEditorPage(
                                         Typeface.DEFAULT
                                     }
                                 }
-                                drawText(
-                                    annotation.text,
-                                    annotation.xFrac * width,
-                                    annotation.yFrac * height,
-                                    paint
+                                // M16: multiline via StaticLayout instead of
+                                // a single clipped drawText line.
+                                drawMultilineText(
+                                    canvas = this,
+                                    text = annotation.text,
+                                    x = annotation.xFrac * width,
+                                    y = annotation.yFrac * height,
+                                    availableWidth = width - annotation.xFrac * width,
+                                    paint = paint
                                 )
                             }
                         }
@@ -418,6 +460,31 @@ private fun PdfEditorPage(
                 if (currentStroke.size > 1) drawStroke(currentStroke, color)
             }
         }
+    }
+}
+
+/** M16: wraps [text] into [availableWidth] and draws every line. */
+private fun drawMultilineText(
+    canvas: android.graphics.Canvas,
+    text: String,
+    x: Float,
+    y: Float,
+    availableWidth: Float,
+    paint: Paint
+) {
+    val widthPx = availableWidth.toInt().coerceAtLeast(1)
+    val textPaint = TextPaint(paint)
+    val layout = StaticLayout.Builder.obtain(text, 0, text.length, textPaint, widthPx)
+        .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
+        .setLineSpacing(0f, 1f)
+        .setIncludePad(false)
+        .build()
+    val saveCount = canvas.save()
+    try {
+        canvas.translate(x, y)
+        layout.draw(canvas)
+    } finally {
+        canvas.restoreToCount(saveCount)
     }
 }
 
@@ -448,8 +515,12 @@ private fun saveEditedPdf(
     val outputName = uniqueEditedName(context, source.nameWithoutExtension + "_edited.pdf")
     val document = PdfDocument()
     try {
+        // H7: hold the renderer lock for the WHOLE save (open/render/draw/
+        // close per page). Previously only openPage was synchronized, so a
+        // UI renderPage could interleave and throw "page already open".
+        synchronized(renderer) {
         for (index in 0 until renderer.pageCount) {
-            val page = synchronized(renderer) { renderer.openPage(index) }
+            val page = renderer.openPage(index)
             try {
                 val info = PdfDocument.PageInfo.Builder(page.width, page.height, index + 1).create()
                 val pdfPage = document.startPage(info)
@@ -474,6 +545,7 @@ private fun saveEditedPdf(
                 page.close()
             }
         }
+        } // synchronized(renderer)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
@@ -485,16 +557,38 @@ private fun saveEditedPdf(
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: error("Unable to create PDF in Downloads")
-            resolver.openOutputStream(uri)?.use { out -> document.writeTo(out) }
+            // M9: a null stream is a failure, not a silent empty "success".
+            // Delete the pending row on any failure so no zombie
+            // IS_PENDING=1 entry is left in Downloads.
+            val out = resolver.openOutputStream(uri)
+            if (out == null) {
+                runCatching { resolver.delete(uri, null, null) }
+                error("Unable to open Downloads file for writing")
+            }
+            try {
+                out.use { stream -> document.writeTo(stream) }
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw t
+            }
             val done = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
             }
-            resolver.update(uri, done, null, null)
+            val updatedRows = resolver.update(uri, done, null, null)
+            if (updatedRows <= 0) {
+                runCatching { resolver.delete(uri, null, null) }
+                error("Unable to publish PDF in Downloads")
+            }
         } else {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                 ?: context.filesDir
             val target = File(dir, outputName)
-            target.outputStream().use { out -> document.writeTo(out) }
+            try {
+                target.outputStream().use { out -> document.writeTo(out) }
+            } catch (t: Throwable) {
+                runCatching { target.delete() }
+                throw t
+            }
         }
         return outputName
     } finally {
@@ -538,11 +632,14 @@ private fun drawAnnotations(
                         Typeface.DEFAULT
                     }
                 }
-                canvas.drawText(
-                    annotation.text,
-                    annotation.xFrac * pageWidth,
-                    annotation.yFrac * pageHeight,
-                    paint
+                // M16: same multiline layout as the on-screen preview.
+                drawMultilineText(
+                    canvas = canvas,
+                    text = annotation.text,
+                    x = annotation.xFrac * pageWidth,
+                    y = annotation.yFrac * pageHeight,
+                    availableWidth = pageWidth - annotation.xFrac * pageWidth,
+                    paint = paint
                 )
             }
         }
