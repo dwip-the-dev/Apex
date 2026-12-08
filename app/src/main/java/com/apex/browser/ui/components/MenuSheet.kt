@@ -135,6 +135,10 @@ fun MenuSheet(
             viewModel.openReader()
             onDismiss()
         },
+        RowAction("Hide element", Icons.Default.Close) {
+            viewModel.hideElement()
+            onDismiss()
+        },
         RowAction(
             if (viewModel.isJavaScriptBlockedForActiveTab()) "Allow JavaScript" else "Block JavaScript",
             Icons.Default.Lock

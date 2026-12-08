@@ -2238,6 +2238,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast(if (blocked) "JavaScript blocked for $host" else "JavaScript allowed for $host")
     }
 
+    /** Starts the Shield hide-element picker on the active tab (menu action). */
+    fun hideElement() {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) {
+            toast("Open a website first")
+            return
+        }
+        engine?.sendHideElementRequest()
+        toast("Tap an element to hide it")
+    }
+
     fun openReader() {
         val tab = activeTab ?: return
         if (tab.url.isBlank()) return

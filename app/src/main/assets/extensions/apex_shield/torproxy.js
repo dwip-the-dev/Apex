@@ -142,10 +142,24 @@
   try {
     const port = browser.runtime.connectNative('apex-tor');
     port.onMessage.addListener((message) => {
-      if (message && typeof message === 'object') {
-        config = message;
-        applyListener();
+      if (!message || typeof message !== 'object') return;
+      if (message.type === 'apex-hide-element') {
+        // Forward to the active tab's hideelement.js content script.
+        try {
+          const done = (tabs) => (tabs || []).forEach((tab) => {
+            try {
+              const pending = browser.tabs.sendMessage(tab.id, { type: 'apex-hide-element' });
+              if (pending && pending.catch) pending.catch(() => {});
+            } catch (e) { /* content script not present on this tab */ }
+          });
+          const queried = browser.tabs.query({ active: true, currentWindow: true });
+          if (queried && queried.then) queried.then(done).catch(() => {});
+          else if (Array.isArray(queried)) done(queried);
+        } catch (e) { /* tabs API unavailable */ }
+        return;
       }
+      config = message;
+      applyListener();
     });
     port.onDisconnect.addListener(() => {
       config = null;

@@ -254,6 +254,14 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         }.onFailure { Log.w(TAG, "Unable to send Tor config to extension", it) }
     }
 
+    /** Asks the Shield extension to start the hide-element picker on the active tab. */
+    fun sendHideElementRequest() {
+        val port = torPort ?: return
+        runCatching {
+            port.postMessage(JSONObject().put("type", "apex-hide-element"))
+        }.onFailure { Log.w(TAG, "Unable to send hide-element request", it) }
+    }
+
     fun setShieldEnabled(enabled: Boolean) {
         val extension = shieldExtension ?: return
         runCatching {

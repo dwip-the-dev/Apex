@@ -112,23 +112,34 @@ import kotlinx.coroutines.launch
 /**
  * Staggered fade/rise entrance. Animates only alpha + translation (draw-phase
  * transforms), so it stays on the 120 Hz path without layout relabeling.
+ *
+ * Plays once per process: on activity recreation / resume the items would
+ * otherwise replay mid-animation (perceived as chips "attached" to the
+ * search bar / tiles sliding in), so later compositions start settled.
  */
+private val hasPlayedEnterAnimation =
+    java.util.concurrent.atomic.AtomicBoolean(false)
+
 @Composable
 fun EnterAnimation(
     delayMs: Int = 0,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val progress = remember { Animatable(0f) }
+    val alreadyPlayed = remember { hasPlayedEnterAnimation.get() }
+    val progress = remember { Animatable(if (alreadyPlayed) 1f else 0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = 420,
-                delayMillis = delayMs,
-                easing = FastOutSlowInEasing
+        if (!alreadyPlayed) {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 420,
+                    delayMillis = delayMs,
+                    easing = FastOutSlowInEasing
+                )
             )
-        )
+            hasPlayedEnterAnimation.set(true)
+        }
     }
     Box(
         modifier = modifier.graphicsLayer {

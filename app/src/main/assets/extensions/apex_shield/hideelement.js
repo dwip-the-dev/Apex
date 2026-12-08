@@ -1,6 +1,8 @@
-/* Apex Hide Element: tap "Hide" (bottom-left chip), then tap any element to
- * hide it permanently on this site. Selectors are stored in extension
- * storage and re-applied on every visit via an injected style element.
+/* Apex Hide Element: activated from the browser's 3-dot menu ("Hide
+ * element") — no persistent chip is shown while browsing. Picking shows
+ * a temporary chip (tap again to cancel; after a hide, tap to undo).
+ * Selectors are stored in extension storage and re-applied on every
+ * visit via an injected style element.
  */
 (function () {
   'use strict';
@@ -13,7 +15,9 @@
     'box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer;touch-action:manipulation';
 
   let hiddenByHost = {};
+  let mode = 'idle'; // idle | picking | undo
   let picking = false;
+  let lastToggle = 0;
   let chip = null;
 
   function hostKey() {
@@ -81,8 +85,7 @@
     // Pointerdown fires reliably for touch in GeckoView content scripts
     // (verified on-device: plain click missed taps); click kept for
     // keyboard/mouse, debounced so one tap toggles exactly once.
-    let lastToggle = 0;
-    const togglePicking = (event) => {
+    const toggleFromChip = (event) => {
       const now = Date.now();
       if (now - lastToggle < 600) return;
       lastToggle = now;
@@ -90,11 +93,18 @@
         event.preventDefault();
         event.stopPropagation();
       }
-      try { console.log('[apex-hideelement] chip toggle -> picking=' + !picking); } catch (e) {}
-      setPicking(!picking);
+      try { console.log('[apex-hideelement] chip toggle mode=' + mode); } catch (e) {}
+      if (mode === 'picking') {
+        setMode('idle');
+      } else if (mode === 'undo') {
+        undoLast();
+        setMode('idle');
+      } else {
+        setMode('picking');
+      }
     };
-    chip.addEventListener('pointerdown', togglePicking);
-    chip.addEventListener('click', togglePicking);
+    chip.addEventListener('pointerdown', toggleFromChip);
+    chip.addEventListener('click', toggleFromChip);
     (document.body || document.documentElement).appendChild(chip);
     if (!sticky) {
       setTimeout(hideChip, 4000);
@@ -106,48 +116,69 @@
     chip = null;
   }
 
-  function setPicking(on) {
-    picking = on;
-    document.documentElement.style.cursor = on ? 'crosshair' : '';
-    showChip(on ? 'Tap an element to hide it' : 'Hide element', true);
+  function setMode(next) {
+    mode = next;
+    picking = next === 'picking';
+    document.documentElement.style.cursor = picking ? 'crosshair' : '';
+    if (next === 'idle') {
+      hideChip();
+      return;
+    }
+    showChip(
+      next === 'picking'
+        ? 'Tap an element to hide it · tap again to cancel'
+        : 'Hidden on this site · tap to undo last',
+      true
+    );
   }
 
+  function undoLast() {
+    const host = hostKey();
+    const current = hiddenByHost[host] || [];
+    current.pop();
+    hiddenByHost[host] = current;
+    save();
+    applyStyle();
+  }
+
+  // Activated from the browser 3-dot menu via the Shield background page.
+  try {
+    browser.runtime.onMessage.addListener((message) => {
+      if (message && message.type === 'apex-hide-element') {
+        setMode('picking');
+      }
+    });
+  } catch (e) { /* messaging unavailable: picker simply never opens */ }
+
   document.addEventListener('click', (event) => {
-    if (!picking) return;
+    if (mode !== 'picking') return;
     const target = event.target;
     if (!target || target === chip) return;
     event.preventDefault();
     event.stopPropagation();
     const selector = selectorFor(target);
-    setPicking(false);
     if (!selector) {
-      showChip('Hide element', true);
+      setMode('idle');
       return;
     }
     try { target.style.setProperty('display', 'none', 'important'); } catch (e) { /* ignore */ }
     const host = hostKey();
     const list = hiddenByHost[host] || [];
-    if (!list.includes(selector)) {
+    const added = !list.includes(selector);
+    if (added) {
       list.push(selector);
       hiddenByHost[host] = list;
       save();
       applyStyle();
     }
-    showChip('Hidden on this site · tap to undo last', true);
-    chip.addEventListener('click', () => {
-      const current = hiddenByHost[host] || [];
-      current.pop();
-      hiddenByHost[host] = current;
-      save();
-      applyStyle();
-      showChip('Hide element', true);
-    });
+    setMode(added ? 'undo' : 'idle');
   }, true);
 
   function init() {
+    // No persistent chip while browsing (menu-triggered only); just
+    // re-apply this site's saved hidden selectors.
     const apply = () => {
       applyStyle();
-      showChip('Hide element', true);
     };
     try {
       if (browser.storage && browser.storage.local) {

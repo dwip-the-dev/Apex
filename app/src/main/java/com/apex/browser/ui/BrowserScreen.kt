@@ -655,6 +655,19 @@ private fun BrowserContent(
 
 @Composable
 private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
+    // Force a session re-attach on resume: after backgrounding, the
+    // GeckoView surface is destroyed, and the equality guard in update
+    // would otherwise leave a blank/black page until next navigation.
+    var resumeTick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var lastResumeTick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -673,6 +686,10 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         update = { view ->
             if (view.session !== tab.session) {
                 view.bindSession(tab)
+                lastResumeTick = resumeTick
+            } else if (resumeTick != lastResumeTick) {
+                lastResumeTick = resumeTick
+                view.rebindSession(tab)
             }
         },
         onRelease = { view ->
@@ -797,6 +814,24 @@ private fun typedHost(text: String): String? {
     val candidate = if (trimmed.contains("://")) trimmed else "https://$trimmed"
     val host = runCatching { android.net.Uri.parse(candidate).host }.getOrNull() ?: return null
     return host.takeIf { it.contains('.') || it.equals("localhost", ignoreCase = true) }
+}
+
+private fun GeckoView.rebindSession(tab: BrowserTab) {
+    if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
+    runCatching {
+        // Detach + re-attach the same session so GeckoView recreates its
+        // surface after backgrounding destroyed it (blank/black page fix).
+        setSession(null)
+        if (!tab.session.isOpen) {
+            val runtime = ApexApplication.instance.engine?.runtime
+            if (runtime != null) tab.session.open(runtime)
+        }
+        setSession(tab.session)
+        tab.session.setActive(true)
+        requestLayout()
+    }.onFailure {
+        android.util.Log.w("BrowserScreen", "Unable to rebind GeckoSession on resume", it)
+    }
 }
 
 private fun GeckoView.bindSession(tab: BrowserTab) {
