@@ -17,6 +17,7 @@ class ShieldsManager(private val preferences: PreferencesRepository) {
     private val initial = ShieldStatsWindow.age(preferences.readShieldsStats(), System.currentTimeMillis())
     private val _stats = mutableStateOf(initial)
     private val buckets = initial.series.toMutableList()
+    private val adBuckets = initial.adSeries.toMutableList()
     private var bucketStart = initial.bucketStartedAt
     private var lastPersistedAt = 0L
     val stats: State<ShieldsStats> get() = _stats
@@ -26,18 +27,22 @@ class ShieldsManager(private val preferences: PreferencesRepository) {
         val now = System.currentTimeMillis()
         advanceBuckets(now)
         buckets[buckets.lastIndex] = buckets[buckets.lastIndex] + 1
+        val isAd = isAdHost(host)
+        if (isAd) adBuckets[adBuckets.lastIndex] = adBuckets[adBuckets.lastIndex] + 1
 
         val current = _stats.value
-        _stats.value = (if (isAdHost(host)) {
+        _stats.value = (if (isAd) {
             current.copy(
                 adsBlocked = ShieldStatsWindow.increment(current.adsBlocked),
                 series = buckets.toList(),
+                adSeries = adBuckets.toList(),
                 bucketStartedAt = bucketStart
             )
         } else {
             current.copy(
                 trackersBlocked = ShieldStatsWindow.increment(current.trackersBlocked),
                 series = buckets.toList(),
+                adSeries = adBuckets.toList(),
                 bucketStartedAt = bucketStart
             )
         }).copy(updatedAt = now)
@@ -49,6 +54,7 @@ class ShieldsManager(private val preferences: PreferencesRepository) {
 
     fun reset() {
         buckets.fill(0)
+        adBuckets.fill(0)
         bucketStart = System.currentTimeMillis()
         _stats.value = ShieldsStats(bucketStartedAt = bucketStart, updatedAt = bucketStart)
         preferences.clearShieldsStats()
@@ -58,10 +64,14 @@ class ShieldsManager(private val preferences: PreferencesRepository) {
     private fun advanceBuckets(now: Long) {
         val elapsedBuckets = ((now - bucketStart) / BUCKET_DURATION_MS).toInt()
         if (elapsedBuckets <= 0) return
-        if (elapsedBuckets >= BUCKET_COUNT) buckets.fill(0)
-        else repeat(elapsedBuckets) {
+        if (elapsedBuckets >= BUCKET_COUNT) {
+            buckets.fill(0)
+            adBuckets.fill(0)
+        } else repeat(elapsedBuckets) {
             buckets.removeAt(0)
             buckets.add(0)
+            adBuckets.removeAt(0)
+            adBuckets.add(0)
         }
         bucketStart += elapsedBuckets * BUCKET_DURATION_MS
     }

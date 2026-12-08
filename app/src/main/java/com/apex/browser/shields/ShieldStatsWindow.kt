@@ -16,19 +16,27 @@ internal object ShieldStatsWindow {
         if (timestampInvalid || expired) {
             return normalized(stats.copy(
                 series = List(BUCKET_COUNT) { 0 },
+                adSeries = List(BUCKET_COUNT) { 0 },
                 bucketStartedAt = now,
                 updatedAt = now
             ))
         }
 
         val elapsed = ((now - stats.bucketStartedAt) / BUCKET_MS).coerceAtLeast(0L)
-        val agedSeries = when {
+        val agedSeries = shift(series, elapsed)
+        val agedAds = shift(normalize(stats.adSeries), elapsed)
+        val normalizedStart = stats.bucketStartedAt + elapsed * BUCKET_MS
+        return normalized(stats.copy(
+            series = agedSeries,
+            adSeries = agedAds,
+            bucketStartedAt = normalizedStart
+        ))
+    }
+
+    private fun shift(series: List<Int>, elapsed: Long): List<Int> = when {
             elapsed >= BUCKET_COUNT -> List(BUCKET_COUNT) { 0 }
             elapsed > 0L -> series.drop(elapsed.toInt()) + List(elapsed.toInt()) { 0 }
             else -> series
-        }
-        val normalizedStart = stats.bucketStartedAt + elapsed * BUCKET_MS
-        return normalized(stats.copy(series = agedSeries, bucketStartedAt = normalizedStart))
     }
 
     fun normalize(values: List<Int>): List<Int> {
@@ -44,6 +52,7 @@ internal object ShieldStatsWindow {
         adsBlocked = stats.adsBlocked.coerceAtLeast(0),
         httpsUpgrades = stats.httpsUpgrades.coerceAtLeast(0),
         series = normalize(stats.series),
+        adSeries = normalize(stats.adSeries),
         bucketStartedAt = stats.bucketStartedAt.coerceAtLeast(0L),
         updatedAt = stats.updatedAt.coerceAtLeast(0L)
     )

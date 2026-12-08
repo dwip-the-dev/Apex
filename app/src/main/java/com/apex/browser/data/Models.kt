@@ -61,6 +61,8 @@ data class ShieldsStats(
     val httpsUpgrades: Int = 0,
     /** Blocked requests per time bucket, oldest first (real dashboard data). */
     val series: List<Int> = List(24) { 0 },
+    /** Ads blocked per time bucket, aligned with [series]. */
+    val adSeries: List<Int> = List(24) { 0 },
     val bucketStartedAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

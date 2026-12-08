@@ -161,10 +161,14 @@ private fun BrowserContent(
                     bookmarks = bookmarks,
                     history = history,
                     shieldsEnabled = settings.shieldsEnabled && settings.blockTrackers,
-                    blockedCount = blocked.trackersBlocked + blocked.adsBlocked,
+                    trackersBlocked = blocked.trackersBlocked,
+                    adsBlocked = blocked.adsBlocked,
                     blockedSeries = blocked.series,
+                    adSeries = blocked.adSeries,
                     tabCount = viewModel.tabs.size,
                     isPrivate = active?.isPrivate == true,
+                    wallpaperVariant = viewModel.wallpaperVariant,
+                    favicons = viewModel.favicons,
                     onSearch = { viewModel.loadAddress(it) },
                     onOpenBookmark = { viewModel.loadAddress(it) },
                     onOpenHistory = { viewModel.loadAddress(it) },
@@ -173,7 +177,8 @@ private fun BrowserContent(
                     onTabs = { showTabs = true },
                     onMenu = { showMenu = true },
                     onAddShortcut = { panel = BrowserPanel.BOOKMARKS },
-                    onRemoveBookmark = { viewModel.removeBookmark(it) }
+                    onRemoveBookmark = { viewModel.removeBookmark(it) },
+                    onRefreshHome = { viewModel.rotateWallpaper() }
                 )
             }
 
@@ -221,6 +226,12 @@ private fun BrowserContent(
                                     onClear = { addressText = "" },
                                     onReload = { viewModel.reload() },
                                     onStop = { viewModel.stop() },
+                                    onShieldsClick = {
+                                        showSuggestions = false
+                                        addressFocused = false
+                                        focusManager.clearFocus()
+                                        panel = BrowserPanel.SHIELDS
+                                    },
                                     isLoading = active.isLoading,
                                     isSecure = active.isSecure,
                                     progress = active.progress,
@@ -235,6 +246,7 @@ private fun BrowserContent(
                             AddressSuggestions(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                                 suggestions = suggestions,
+                                favicons = viewModel.favicons,
                                 onSelect = { suggestion ->
                                     showSuggestions = false
                                     addressFocused = false

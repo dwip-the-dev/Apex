@@ -103,9 +103,8 @@ fun MenuSheet(
             viewModel.showFindBar()
             onDismiss()
         },
-        RowAction("Bookmark this page", Icons.Default.Star) {
-            viewModel.bookmarkCurrent()
-            onDismiss()
+        RowAction("Add bookmark", Icons.Default.Star) {
+            onOpenPanel(BrowserPanel.BOOKMARKS)
         },
         RowAction("Save as PDF", Icons.Default.KeyboardArrowDown) {
             viewModel.savePageAsPdf(context)

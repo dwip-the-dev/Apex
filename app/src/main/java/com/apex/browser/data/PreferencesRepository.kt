@@ -103,7 +103,8 @@ class PreferencesRepository(context: Context) {
             httpsUpgrades = stats.httpsUpgrades.coerceAtLeast(0),
             bucketStartedAt = stats.bucketStartedAt.coerceAtLeast(0L),
             updatedAt = stats.updatedAt.coerceAtLeast(0L),
-            series = ShieldStatsWindow.normalize(stats.series)
+            series = ShieldStatsWindow.normalize(stats.series),
+            adSeries = ShieldStatsWindow.normalize(stats.adSeries)
         )
         prefs.edit()
             .putString(Keys.SHIELDS_STATS, json.encodeToString(ShieldsStats.serializer(), bounded))

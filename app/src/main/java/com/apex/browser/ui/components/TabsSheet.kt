@@ -108,7 +108,8 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                             viewModel.selectTab(tab)
                             onDismiss()
                         },
-                        onClose = { viewModel.closeTab(tab) }
+                        onClose = { viewModel.closeTab(tab) },
+                        favicons = viewModel.favicons
                     )
                 }
             }

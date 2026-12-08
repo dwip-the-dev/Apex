@@ -7,9 +7,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Environment
+import android.os.Build
+import android.provider.MediaStore
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -102,6 +105,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val shieldsStats = shields.stats
+    val favicons = app.favicons
     /** GeckoView prompt waiting for user input (JS dialogs, uploads, popups…). */
     var prompt by mutableStateOf<PromptRequest?>(null)
         private set
@@ -113,7 +117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /** Rotates on every new tab so the new tab page never looks identical. */
-    var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt(3))
+    var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt(WALLPAPER_COUNT))
         private set
 
     /** Remote image/video/audio being viewed full-screen by the user. */
@@ -201,6 +205,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toastMessage = null
     }
 
+    /** Picks the next home wallpaper, always different from the one on screen. */
+    fun rotateWallpaper() {
+        wallpaperVariant = nextWallpaperVariant()
+    }
+
+    private fun nextWallpaperVariant(): Int {
+        if (WALLPAPER_COUNT <= 1) return 0
+        var next = wallpaperVariant
+        while (next == wallpaperVariant) {
+            next = kotlin.random.Random.nextInt(WALLPAPER_COUNT)
+        }
+        return next
+    }
+
     // ---- Tabs ----
 
     fun newTab(
@@ -212,7 +230,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val eng = engine ?: return
         val id = ++nextTabId
-        wallpaperVariant = kotlin.random.Random.nextInt(3)
+        wallpaperVariant = nextWallpaperVariant()
         var tab: BrowserTab? = null
 
         val session = eng.createSession(
@@ -673,11 +691,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching {
                     val base = tab.title.ifBlank { "page" }
                         .replace(Regex("[^A-Za-z0-9._-]"), "_").take(60)
-                    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                        ?: context.filesDir
-                    val file = File(dir, "$base.pdf")
-                    file.outputStream().use { out -> stream.copyTo(out) }
-                    toast("PDF saved to ${file.absolutePath}")
+                    val name = "$base.pdf"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val resolver = context.contentResolver
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, name)
+                            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        val target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        if (target == null) {
+                            toast("Unable to create PDF in Downloads")
+                            return@accept
+                        }
+                        val output = resolver.openOutputStream(target)
+                        if (output == null) {
+                            resolver.delete(target, null, null)
+                            toast("Unable to write PDF")
+                            return@accept
+                        }
+                        output.use { out -> stream.copyTo(out) }
+                        runCatching { stream.close() }
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        resolver.update(target, values, null, null)
+                        toast("PDF saved to Downloads/$name")
+                    } else {
+                        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                            ?: context.filesDir
+                        val file = File(dir, name)
+                        file.outputStream().use { out -> stream.copyTo(out) }
+                        runCatching { stream.close() }
+                        toast("PDF saved to ${file.absolutePath}")
+                    }
                 }.onFailure { toast("Unable to write PDF") }
             }, {
                 toast("Unable to save PDF")
@@ -851,6 +898,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Bookmark added")
     }
 
+    /**
+     * Saves a bookmark the user typed in manually.
+     *
+     * Returns true only when a usable web address was accepted, so the form
+     * can clear itself without losing an invalid entry.
+     */
+    fun addBookmark(title: String, url: String): Boolean {
+        val raw = url.trim()
+        if (raw.isEmpty()) {
+            toast("Enter a URL")
+            return false
+        }
+        if (raw.any { it.isWhitespace() }) {
+            toast("Enter a valid URL")
+            return false
+        }
+        val normalized = when {
+            raw.startsWith("http://", ignoreCase = true) ||
+                raw.startsWith("https://", ignoreCase = true) -> raw
+            raw.contains('.') || raw.startsWith("localhost", ignoreCase = true) -> "https://$raw"
+            else -> {
+                toast("Enter a valid URL")
+                return false
+            }
+        }
+        val host = runCatching { Uri.parse(normalized).host }.getOrNull()
+        if (host.isNullOrBlank()) {
+            toast("Enter a valid URL")
+            return false
+        }
+        val finalTitle = title.trim().ifBlank { host }
+        viewModelScope.launch { prefs.addBookmark(finalTitle, normalized) }
+        toast("Bookmark added")
+        return true
+    }
+
     fun isCurrentPageBookmarked(): Boolean {
         val url = activeTab?.url ?: return false
         return bookmarks.value.any { it.url == url }
@@ -977,5 +1060,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "MainViewModel"
+        const val WALLPAPER_COUNT = 3
     }
 }

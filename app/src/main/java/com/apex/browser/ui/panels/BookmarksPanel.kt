@@ -6,12 +6,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.apex.browser.ui.MainViewModel
 import com.apex.browser.ui.components.EmptyState
@@ -25,16 +34,58 @@ fun BookmarksPanel(
     onOpenUrl: (String) -> Unit
 ) {
     val bookmarks by viewModel.bookmarks.collectAsState()
+    var title by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+
+    fun submit() {
+        if (viewModel.addBookmark(title, url)) {
+            title = ""
+            url = ""
+            focusManager.clearFocus()
+        }
+    }
 
     PanelScaffold(title = "Bookmarks", onClose = onClose) {
+        Text(
+            "Add bookmark",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Website URL") },
+            placeholder = { Text("https://example.com") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(
+                onNext = { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }
+            )
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Name") },
+            placeholder = { Text("Optional") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() })
+        )
+        Spacer(Modifier.height(10.dp))
         Button(
-            onClick = { viewModel.bookmarkCurrent() },
-            modifier = Modifier.fillMaxWidth()
+            onClick = { submit() },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = url.isNotBlank()
         ) {
-            Text("Bookmark current page")
+            Text("Add bookmark")
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(16.dp))
 
         if (bookmarks.isEmpty()) {
             EmptyState("No bookmarks yet")
@@ -51,7 +102,9 @@ fun BookmarksPanel(
                             onOpenUrl(bookmark.url)
                             onClose()
                         },
-                        onDelete = { viewModel.removeBookmark(bookmark.id) }
+                        onDelete = { viewModel.removeBookmark(bookmark.id) },
+                        url = bookmark.url,
+                        favicons = viewModel.favicons
                     )
                 }
             }

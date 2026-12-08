@@ -81,4 +81,29 @@ class ShieldStatsWindowTest {
         assertEquals((2..23).toList() + listOf(0, 0), aged.series)
         assertEquals(1L + 2 * ShieldStatsWindow.BUCKET_MS, aged.bucketStartedAt)
     }
+
+    @Test
+    fun agesAdSeriesAlongsideTotalSeries() {
+        val stats = ShieldsStats(
+            series = List(24) { it },
+            adSeries = List(24) { it * 2 },
+            bucketStartedAt = 1L,
+            updatedAt = 1L
+        )
+
+        val aged = ShieldStatsWindow.age(stats, now = 1L + ShieldStatsWindow.BUCKET_MS)
+
+        assertEquals((1..23).toList() + listOf(0), aged.series)
+        assertEquals((2..46 step 2).toList() + listOf(0), aged.adSeries)
+    }
+
+    @Test
+    fun missingAdSeriesFromOlderStorageIsPaddedAndReset() {
+        val aged = ShieldStatsWindow.age(
+            ShieldsStats(series = listOf(1, 2, 3), bucketStartedAt = 1L, updatedAt = 1L),
+            now = 2L
+        )
+
+        assertEquals(List(24) { 0 }, aged.adSeries)
+    }
 }

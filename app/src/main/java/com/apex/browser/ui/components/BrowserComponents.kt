@@ -1,6 +1,7 @@
 package com.apex.browser.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,18 +32,19 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -51,16 +53,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalFocusManager
@@ -68,9 +72,52 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apex.browser.R
 import com.apex.browser.data.Bookmark
+import com.apex.browser.data.FaviconStore
 import com.apex.browser.data.HistoryEntry
 import com.apex.browser.ui.theme.ApexSemanticColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun SiteIcon(
+    url: String,
+    title: String,
+    favicons: FaviconStore?,
+    modifier: Modifier = Modifier
+) {
+    val icon = favicons?.icon(url)
+    val fallback = title.ifBlank {
+        runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrNull().orEmpty()
+    }.trim()
+    val initial = fallback.firstOrNull()?.uppercase() ?: "•"
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (icon == null) MaterialTheme.colorScheme.surfaceContainerHighest
+                else Color.White.copy(alpha = 0.94f)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().padding(5.dp),
+                contentScale = ContentScale.Fit
+            )
+        } else {
+            Text(
+                initial,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
 
 @Composable
 fun AddressBar(
@@ -81,6 +128,7 @@ fun AddressBar(
     onClear: () -> Unit,
     onReload: () -> Unit,
     onStop: () -> Unit,
+    onShieldsClick: () -> Unit,
     isLoading: Boolean,
     isSecure: Boolean,
     progress: Int,
@@ -126,12 +174,23 @@ fun AddressBar(
                         },
                     singleLine = true,
                     leadingIcon = {
-                        Icon(
-                            imageVector = if (isSecure) Icons.Default.Lock else Icons.Default.Search,
-                            contentDescription = if (isSecure) "Secure connection" else "Search or address",
-                            tint = if (isSecure) ApexSemanticColors.shieldsUp else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (isSecure) {
+                            IconButton(onClick = onShieldsClick, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    "Privacy and security",
+                                    tint = ApexSemanticColors.shieldsUp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                Icons.Default.Search,
+                                "Search or address",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     },
                     placeholder = {
                         Text(
@@ -212,14 +271,114 @@ fun AddressBar(
 }
 
 @Composable
+private fun BlockedBarChart(
+    totalSeries: List<Int>,
+    adSeries: List<Int>,
+    trackersBlocked: Int,
+    adsBlocked: Int
+) {
+    val trackerColor = ApexSemanticColors.privateAccent
+    val adColor = ApexSemanticColors.warning
+    val baselineColor = Color.White.copy(alpha = 0.18f)
+    val count = maxOf(totalSeries.size, adSeries.size, 24).coerceAtLeast(1)
+    val totals = List(count) { index -> totalSeries.getOrElse(index) { 0 }.coerceAtLeast(0) }
+    val ads = List(count) { index ->
+        minOf(adSeries.getOrElse(index) { 0 }.coerceAtLeast(0), totals[index])
+    }
+    val maxValue = (totals.maxOrNull() ?: 0).coerceAtLeast(1)
+    val hasData = totals.any { it > 0 }
+
+    Column {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(76.dp)
+        ) {
+            val slot = size.width / count.toFloat()
+            val barWidth = (slot * 0.62f).coerceAtLeast(2.dp.toPx())
+            drawRect(
+                color = baselineColor,
+                topLeft = Offset(0f, size.height - 1.dp.toPx()),
+                size = Size(size.width, 1.dp.toPx())
+            )
+            totals.forEachIndexed { index, total ->
+                if (total <= 0) return@forEachIndexed
+                val x = index * slot + (slot - barWidth) / 2f
+                val trackerHeight = size.height * ((total - ads[index]).toFloat() / maxValue.toFloat())
+                val adHeight = size.height * (ads[index].toFloat() / maxValue.toFloat())
+                var bottom = size.height
+                if (trackerHeight > 0f) {
+                    val top = bottom - trackerHeight
+                    drawRect(
+                        color = trackerColor,
+                        topLeft = Offset(x, top),
+                        size = Size(barWidth, trackerHeight)
+                    )
+                    bottom = top
+                }
+                if (adHeight > 0f) {
+                    val top = bottom - adHeight
+                    drawRect(
+                        color = adColor,
+                        topLeft = Offset(x, top),
+                        size = Size(barWidth, adHeight)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(trackerColor)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Trackers · $trackersBlocked",
+                color = Color.White.copy(alpha = 0.82f),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.width(16.dp))
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(adColor)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Ads · $adsBlocked",
+                color = Color.White.copy(alpha = 0.82f),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        if (!hasData) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "No requests blocked in the last 6 hours yet",
+                color = Color.White.copy(alpha = 0.62f),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun NewTabPage(
     bookmarks: List<Bookmark>,
     history: List<HistoryEntry>,
     shieldsEnabled: Boolean,
-    blockedCount: Int,
+    trackersBlocked: Int,
+    adsBlocked: Int,
     blockedSeries: List<Int>,
+    adSeries: List<Int>,
     tabCount: Int,
     isPrivate: Boolean,
+    wallpaperVariant: Int,
+    favicons: FaviconStore?,
     onSearch: (String) -> Unit,
     onOpenBookmark: (String) -> Unit,
     onOpenHistory: (String) -> Unit,
@@ -229,19 +388,63 @@ fun NewTabPage(
     onMenu: () -> Unit,
     onAddShortcut: () -> Unit,
     onRemoveBookmark: (Long) -> Unit,
+    onRefreshHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pageBackground = MaterialTheme.colorScheme.background
-    val textColor = MaterialTheme.colorScheme.onBackground
-    val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
-    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val textColor = Color.White
+    val secondaryText = Color.White.copy(alpha = 0.74f)
+    val surfaceColor = Color(0xD9111318)
+    val fieldColor = Color(0xE61B1E24)
+    val accentOnPhoto = ApexSemanticColors.privateAccent
     var query by remember { mutableStateOf("") }
+    var refreshing by remember { mutableStateOf(false) }
+    val refreshScope = rememberCoroutineScope()
     val destinations = bookmarks.take(8)
     val recentHistory = history.take(5)
+    val blockedCount = trackersBlocked + adsBlocked
+    val wallpaperRes = listOf(
+        R.drawable.wallpaper_earth,
+        R.drawable.wallpaper_nebula,
+        R.drawable.wallpaper_stars
+    )[wallpaperVariant.mod(3)]
 
-    Column(modifier = modifier.fillMaxSize().background(pageBackground)) {
+    Box(modifier = modifier.fillMaxSize().background(pageBackground)) {
+        Image(
+            painter = painterResource(wallpaperRes),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0x99000000),
+                            Color(0x66000000),
+                            Color(0xD9000000)
+                        )
+                    )
+                )
+        )
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                if (!refreshing) {
+                    refreshing = true
+                    onRefreshHome()
+                    refreshScope.launch {
+                        delay(650)
+                        refreshing = false
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 top = 12.dp,
                 bottom = 24.dp
@@ -249,9 +452,19 @@ fun NewTabPage(
         ) {
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(38.dp)) {
+                    Surface(
+                        onClick = onShields,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+                            Icon(
+                                Icons.Default.Lock,
+                                "Privacy and security",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                     Spacer(Modifier.width(10.dp))
@@ -265,7 +478,7 @@ fun NewTabPage(
                     Spacer(Modifier.weight(1f))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        color = Color.White.copy(alpha = 0.16f),
                         modifier = Modifier.clickable(onClick = onTabs).defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -291,18 +504,18 @@ fun NewTabPage(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(60.dp),
                     singleLine = true,
                     placeholder = { Text("Search or enter address", color = secondaryText) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accentOnPhoto) },
                     trailingIcon = {
                         IconButton(onClick = { if (query.isNotBlank()) onSearch(query) }, enabled = query.isNotBlank()) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Search", tint = if (query.isNotBlank()) MaterialTheme.colorScheme.primary else secondaryText)
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Search", tint = if (query.isNotBlank()) accentOnPhoto else secondaryText)
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) onSearch(query) }),
                     shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = surfaceColor,
-                        unfocusedContainerColor = surfaceColor,
+                        focusedContainerColor = fieldColor,
+                        unfocusedContainerColor = fieldColor,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
                         focusedTextColor = textColor,
@@ -315,7 +528,7 @@ fun NewTabPage(
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Saved places", style = MaterialTheme.typography.titleMedium, color = textColor, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onAddShortcut) { Text("Add", color = MaterialTheme.colorScheme.primary) }
+                    TextButton(onClick = onAddShortcut) { Text("Add", color = accentOnPhoto) }
                 }
             }
 
@@ -345,11 +558,12 @@ fun NewTabPage(
                                 color = surfaceColor
                             ) {
                                 Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.size(34.dp)) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(bookmark.title.firstOrNull()?.uppercase() ?: "•", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
-                                        }
-                                    }
+                                    SiteIcon(
+                                        url = bookmark.url,
+                                        title = bookmark.title,
+                                        favicons = favicons,
+                                        modifier = Modifier.size(36.dp)
+                                    )
                                     Spacer(Modifier.width(8.dp))
                                     Text(bookmark.title.ifBlank { bookmark.url }, modifier = Modifier.weight(1f), color = textColor, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     IconButton(onClick = { onRemoveBookmark(bookmark.id) }, modifier = Modifier.size(44.dp)) {
@@ -364,31 +578,42 @@ fun NewTabPage(
             }
 
             item {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp).clickable(onClick = onShields),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = onShields,
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = surfaceColor
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = null, tint = if (shieldsEnabled) MaterialTheme.colorScheme.primary else secondaryText)
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (shieldsEnabled) "Protection on" else "Protection off", color = textColor, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.weight(1f))
-                    Text("$blockedCount blocked", color = secondaryText, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-
-            if (blockedSeries.any { it > 0 }) {
-                item {
-                    val chartColor = MaterialTheme.colorScheme.primary
-                    Canvas(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(28.dp)) {
-                        val maxValue = (blockedSeries.maxOrNull() ?: 1).coerceAtLeast(1)
-                        val step = if (blockedSeries.size > 1) size.width / (blockedSeries.size - 1) else 0f
-                        val path = Path()
-                        blockedSeries.forEachIndexed { index, value ->
-                            val x = step * index
-                            val y = size.height - (value.toFloat() / maxValue) * size.height
-                            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.Lock,
+                                "Privacy and security",
+                                tint = if (shieldsEnabled) accentOnPhoto else secondaryText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (shieldsEnabled) "Protection on" else "Protection off",
+                                    color = textColor,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    "Blocked in the last 6 hours",
+                                    color = secondaryText,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Text("$blockedCount blocked", color = secondaryText, style = MaterialTheme.typography.bodySmall)
                         }
-                        drawPath(path, chartColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                        Spacer(Modifier.height(14.dp))
+                        BlockedBarChart(
+                            totalSeries = blockedSeries,
+                            adSeries = adSeries,
+                            trackersBlocked = trackersBlocked,
+                            adsBlocked = adsBlocked
+                        )
                     }
                 }
             }
@@ -397,7 +622,7 @@ fun NewTabPage(
                 item {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Recent", style = MaterialTheme.typography.titleMedium, color = textColor, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onHistory) { Text("See all", color = MaterialTheme.colorScheme.primary) }
+                        TextButton(onClick = onHistory) { Text("See all", color = accentOnPhoto) }
                     }
                 }
                 items(recentHistory) { entry ->
@@ -405,7 +630,12 @@ fun NewTabPage(
                         Modifier.fillMaxWidth().clickable { onOpenHistory(entry.url) }.padding(horizontal = 20.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.DateRange, contentDescription = null, tint = secondaryText)
+                        SiteIcon(
+                            url = entry.url,
+                            title = entry.title,
+                            favicons = favicons,
+                            modifier = Modifier.size(38.dp)
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(entry.title.ifBlank { entry.url }, color = textColor, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -414,6 +644,7 @@ fun NewTabPage(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -424,7 +655,8 @@ data class AddressSuggestion(val title: String, val url: String)
 fun AddressSuggestions(
     suggestions: List<AddressSuggestion>,
     onSelect: (AddressSuggestion) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favicons: FaviconStore? = null
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -441,13 +673,13 @@ fun AddressSuggestions(
                         .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Default.Star,
-                        null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                    SiteIcon(
+                        url = suggestion.url,
+                        title = suggestion.title,
+                        favicons = favicons,
+                        modifier = Modifier.size(32.dp)
                     )
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(suggestion.title, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
@@ -579,12 +811,23 @@ fun ListItemRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    url: String? = null,
+    favicons: FaviconStore? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (url != null) {
+            SiteIcon(
+                url = url,
+                title = title,
+                favicons = favicons,
+                modifier = Modifier.size(40.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(title, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -611,7 +854,8 @@ fun TabCard(
     isPrivate: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favicons: FaviconStore? = null
 ) {
     Surface(
         onClick = onSelect,
@@ -621,6 +865,15 @@ fun TabCard(
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (url.isNotBlank()) {
+                    SiteIcon(
+                        url = url,
+                        title = title,
+                        favicons = favicons,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
                 Text(
                     title.ifBlank { "New Tab" },
                     color = MaterialTheme.colorScheme.onSurface,

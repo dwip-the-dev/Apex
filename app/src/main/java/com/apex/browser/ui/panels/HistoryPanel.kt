@@ -51,7 +51,9 @@ fun HistoryPanel(
                             onOpenUrl(entry.url)
                             onClose()
                         },
-                        onDelete = { viewModel.removeHistory(entry.id) }
+                        onDelete = { viewModel.removeHistory(entry.id) },
+                        url = entry.url,
+                        favicons = viewModel.favicons
                     )
                 }
             }

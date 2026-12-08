@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.apex.browser.data.PreferencesRepository
+import com.apex.browser.data.FaviconStore
 import com.apex.browser.download.ApexDownloadManager
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.engine.ExtensionManager
@@ -35,6 +36,8 @@ class ApexApplication : Application() {
         private set
 
     val shields: ShieldsManager by lazy { ShieldsManager(preferences) }
+
+    val favicons: FaviconStore by lazy { FaviconStore(java.io.File(cacheDir, "favicons")) }
 
     val extensions: ExtensionManager? by lazy<ExtensionManager?> {
         val runtime = engine?.runtime
