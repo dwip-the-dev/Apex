@@ -159,10 +159,10 @@ private fun BrowserContent(
         } else {
             buildSuggestions(
                 queryRaw = addressText,
-                openTabs = viewModel.tabs,
+                openTabs = viewModel.tabs.filter { !it.isPrivate },
                 bookmarks = bookmarks,
                 history = history,
-                enabled = settings.searchSuggestions
+                enabled = settings.searchSuggestions && active?.isPrivate != true
             )
         }
     }
@@ -214,8 +214,8 @@ private fun BrowserContent(
                     wallpaperBitmap = wallpaperBitmap,
                     wallpaperCredit = wallpaperCredit,
                     favicons = viewModel.favicons,
-                    openTabs = viewModel.tabs,
-                    searchSuggestionsEnabled = settings.searchSuggestions,
+                    openTabs = viewModel.tabs.filter { !it.isPrivate },
+                    searchSuggestionsEnabled = settings.searchSuggestions && active?.isPrivate != true,
                     onSearch = { viewModel.loadAddress(it) },
                     onOpenBookmark = { viewModel.loadAddress(it) },
                     onOpenHistory = { viewModel.loadAddress(it) },
