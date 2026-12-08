@@ -1,18 +1,31 @@
 {
   "manifest_version": 2,
   "name": "Apex Shield",
-  "version": "1.0.0",
-  "description": "Blocks ads, trackers, analytics and fingerprinting endpoints using EasyList, EasyPrivacy and Apex custom rules.",
+  "version": "2.0.0",
+  "description": "Blocks ads, trackers and annoyances with EasyList + EasyPrivacy network, exception and cosmetic rules.",
   "permissions": [
     "webRequest",
     "webRequestBlocking",
+    "webNavigation",
+    "tabs",
     "geckoViewAddons",
     "<all_urls>"
   ],
   "background": {
-    "scripts": ["domains.js", "background.js"],
+    "scripts": ["rules.js", "background.js"],
     "persistent": true
   },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["cosmetic.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    "resources/*"
+  ],
   "browser_specific_settings": {
     "gecko": {
       "id": "shield@apex.browser",
