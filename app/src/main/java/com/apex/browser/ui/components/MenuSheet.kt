@@ -289,7 +289,7 @@ fun MenuSheet(
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(10.dp))
                 }
 
                 item {
@@ -299,9 +299,10 @@ fun MenuSheet(
                             .padding(horizontal = 12.dp)
                     ) {
                         repeat(2) { row ->
+                            if (row > 0) Spacer(Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
                             ) {
                                 quick.drop(row * 3).take(3).forEach { action ->
                                     MenuTile(action, Modifier.weight(1f))
@@ -309,7 +310,7 @@ fun MenuSheet(
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
 
                 item {

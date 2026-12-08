@@ -43,8 +43,8 @@ fun HomeShortcuts(
         Triple("Games", Icons.Default.PlayArrow, "apex://games")
     )
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         shortcuts.forEach { (label, icon, url) ->
             Surface(

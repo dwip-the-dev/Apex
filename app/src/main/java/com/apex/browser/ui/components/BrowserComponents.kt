@@ -827,7 +827,7 @@ fun NewTabPage(
                         }
                     )
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(32.dp))
                 }
             }
 
