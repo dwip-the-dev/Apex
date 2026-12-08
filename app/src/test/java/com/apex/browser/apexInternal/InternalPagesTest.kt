@@ -1,5 +1,6 @@
-package com.apex.browser.ui
+package com.apex.browser.apexInternal
 
+import com.apex.browser.apexInternal.tools.CalculatorEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows

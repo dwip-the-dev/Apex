@@ -55,6 +55,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import android.view.MotionEvent
 import com.apex.browser.ApexApplication
+import com.apex.browser.apexInternal.ApexPage
+import com.apex.browser.apexInternal.apexPageFor
+import com.apex.browser.apexInternal.games.ApexGamesPage
+import com.apex.browser.apexInternal.tools.ApexToolsPage
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.AddressSuggestion
 import com.apex.browser.ui.components.AddressSuggestions

@@ -47,14 +47,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -105,6 +102,7 @@ import com.apex.browser.R
 import com.apex.browser.data.Bookmark
 import com.apex.browser.data.FaviconStore
 import com.apex.browser.data.HistoryEntry
+import com.apex.browser.apexInternal.home.HomeShortcuts
 import com.apex.browser.ui.theme.ApexSemanticColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -792,42 +790,12 @@ fun NewTabPage(
 
             item {
                 EnterAnimation(delayMs = 175) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            Triple("Home", Icons.Default.Home, "apex://home"),
-                            Triple("Tools", Icons.Default.Build, "apex://tools"),
-                            Triple("Games", Icons.Default.PlayArrow, "apex://games")
-                        ).forEach { (label, icon, url) ->
-                            Surface(
-                                onClick = { onOpenInternal(url) },
-                                modifier = Modifier.weight(1f).height(52.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                color = surfaceColor
-                            ) {
-                                Row(
-                                    Modifier.fillMaxSize(),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        icon,
-                                        null,
-                                        tint = accentOnPhoto,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        label,
-                                        color = textColor,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    HomeShortcuts(
+                        onOpenInternal = onOpenInternal,
+                        containerColor = surfaceColor,
+                        contentColor = textColor,
+                        accentColor = accentOnPhoto
+                    )
                 }
             }
 

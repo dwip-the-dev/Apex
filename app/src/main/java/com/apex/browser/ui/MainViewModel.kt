@@ -26,6 +26,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.apex.browser.ApexApplication
 import com.apex.browser.MainActivity
+import com.apex.browser.apexInternal.ApexPage
+import com.apex.browser.apexInternal.apexPageFor
+import com.apex.browser.apexInternal.canonicalApexUrl
 import com.apex.browser.R
 import com.apex.browser.data.AppSettings
 import com.apex.browser.data.DEFAULT_SEARCH_ENGINES

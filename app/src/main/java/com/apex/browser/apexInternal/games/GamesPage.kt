@@ -1,0 +1,304 @@
+package com.apex.browser.apexInternal.games
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import com.apex.browser.apexInternal.InternalHeader
+import com.apex.browser.apexInternal.ToolCard
+import kotlinx.coroutines.delay
+import kotlin.random.Random
+
+@Composable
+fun ApexGamesPage() {
+    var game by remember { mutableStateOf("dino") }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+    ) {
+        InternalHeader("Games", "apex://games · tiny games that run offline")
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(onClick = { game = "dino" }, enabled = game != "dino") { Text("Dino Runner") }
+            OutlinedButton(onClick = { game = "aim" }, enabled = game != "aim") { Text("Aim Trainer") }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (game == "dino") {
+            DinoGame()
+        } else {
+            AimTrainerGame()
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+private fun DinoGame() {
+    var started by remember { mutableStateOf(false) }
+    var gameOver by remember { mutableStateOf(false) }
+    var airborneHeight by remember { mutableFloatStateOf(0f) }
+    var velocity by remember { mutableFloatStateOf(0f) }
+    var obstacles by remember { mutableStateOf(listOf(0.85f, 1.25f, 1.7f)) }
+    var distance by remember { mutableFloatStateOf(0f) }
+    var lastFrame by remember { mutableStateOf(0L) }
+
+    fun reset() {
+        airborneHeight = 0f
+        velocity = 0f
+        obstacles = listOf(0.85f, 1.25f, 1.7f)
+        distance = 0f
+        gameOver = false
+        started = true
+    }
+
+    fun jump() {
+        if (!started || gameOver) {
+            reset()
+        } else if (airborneHeight <= 0.001f) {
+            velocity = 1.45f
+        }
+    }
+
+    LaunchedEffect(started, gameOver) {
+        if (started && !gameOver) {
+            lastFrame = withFrameMillis { it }
+            while (started && !gameOver) {
+                withFrameMillis { frame ->
+                    val dt = ((frame - lastFrame) / 1000f).coerceIn(0f, 0.05f)
+                    lastFrame = frame
+                    velocity -= 3.4f * dt
+                    airborneHeight += velocity * dt
+                    if (airborneHeight <= 0f) {
+                        airborneHeight = 0f
+                        velocity = 0f
+                    }
+                    val speed = 0.38f + distance * 0.004f
+                    distance += speed * dt
+                    obstacles = obstacles.map { x ->
+                        val moved = x - speed * dt
+                        if (moved < -0.08f) 1.05f + Random.nextFloat() * 0.45f else moved
+                    }
+                    val hit = obstacles.any { x -> x in 0.10f..0.20f && airborneHeight < 0.10f }
+                    if (hit) gameOver = true
+                }
+            }
+        }
+    }
+
+    ToolCard("Dino Runner") {
+        Text(
+            "Score: ${(distance * 10).toInt()} · tap to jump",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(240.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFFBFE3F2), Color(0xFFF6E7C8))
+                        )
+                    )
+                    .pointerInput(started, gameOver) {
+                        detectTapGestures { jump() }
+                    }
+            ) {
+                val groundY = size.height * 0.84f
+                drawRect(
+                    color = Color(0xFF8A6D4B),
+                    topLeft = Offset(0f, groundY),
+                    size = Size(size.width, size.height - groundY)
+                )
+                obstacles.forEach { xFrac ->
+                    val w = size.width * 0.035f
+                    val h = size.height * 0.16f
+                    drawRoundRect(
+                        color = Color(0xFF2E7D32),
+                        topLeft = Offset(xFrac * size.width, groundY - h),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFF2E7D32),
+                        topLeft = Offset(xFrac * size.width - w * 0.35f, groundY - h * 0.7f),
+                        size = Size(w * 0.7f, h * 0.45f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                }
+                val dinoW = size.width * 0.075f
+                val dinoH = size.height * 0.14f
+                val dinoX = size.width * 0.12f
+                val dinoY = groundY - dinoH - airborneHeight * size.height * 0.5f
+                drawRoundRect(
+                    color = Color(0xFF455A64),
+                    topLeft = Offset(dinoX, dinoY),
+                    size = Size(dinoW, dinoH),
+                    cornerRadius = CornerRadius(10f, 10f)
+                )
+                drawCircle(
+                    color = Color(0xFF455A64),
+                    radius = dinoH * 0.32f,
+                    center = Offset(dinoX + dinoW * 0.85f, dinoY + dinoH * 0.15f)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = dinoH * 0.09f,
+                    center = Offset(dinoX + dinoW * 0.95f, dinoY + dinoH * 0.08f)
+                )
+            }
+            if (!started) {
+                Text(
+                    "Tap to start",
+                    modifier = Modifier.align(Alignment.Center),
+                    color = Color(0xFF263238),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            if (gameOver) {
+                Text(
+                    "Game over · ${(distance * 10).toInt()} · tap to restart",
+                    modifier = Modifier.align(Alignment.Center),
+                    color = Color(0xFFB3261E),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = { reset() },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (started && !gameOver) "Restart" else "Start")
+        }
+    }
+}
+
+@Composable
+private fun AimTrainerGame() {
+    var target by remember { mutableStateOf(0.5f to 0.5f) }
+    var score by remember { mutableIntStateOf(0) }
+    var timeLeft by remember { mutableFloatStateOf(15f) }
+    var running by remember { mutableStateOf(false) }
+
+    LaunchedEffect(running) {
+        if (running) {
+            while (running && timeLeft > 0f) {
+                delay(100)
+                timeLeft = (timeLeft - 0.1f).coerceAtLeast(0f)
+                if (timeLeft <= 0f) running = false
+            }
+        }
+    }
+
+    fun newTarget() {
+        target = (0.12f + Random.nextFloat() * 0.76f) to (0.15f + Random.nextFloat() * 0.7f)
+    }
+
+    ToolCard("Aim Trainer") {
+        Text(
+            if (running) "Score: $score · ${"%.1f".format(timeLeft)}s"
+            else "Score: $score · tap Start, then tap the target",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(running, target) {
+                        detectTapGestures { offset ->
+                            if (!running) return@detectTapGestures
+                            val dx = offset.x / size.width - target.first
+                            val dy = offset.y / size.height - target.second
+                            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                            if (dist < 0.09f) {
+                                score++
+                                newTarget()
+                            }
+                        }
+                    }
+            ) {
+                if (running) {
+                    drawCircle(
+                        color = Color(0xFFB3261E),
+                        radius = size.width * 0.045f,
+                        center = Offset(target.first * size.width, target.second * size.height)
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = size.width * 0.02f,
+                        center = Offset(target.first * size.width, target.second * size.height)
+                    )
+                }
+            }
+            if (!running) {
+                Text(
+                    "Tap Start",
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = {
+                score = 0
+                timeLeft = 15f
+                newTarget()
+                running = true
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Start 15s round")
+        }
+    }
+}
