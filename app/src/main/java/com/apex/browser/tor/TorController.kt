@@ -376,12 +376,12 @@ class TorController(
             // set() is inexact/batched and may not fire for minutes on
             // this device (verified); prefer exact-and-allow-while-idle
             // when permitted, else allow-while-idle inexact.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            val exactAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 alarm?.canScheduleExactAlarms() == true
-            ) {
-                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
+            if (exactAllowed) {
+                alarm!!.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
             } else {
-                alarm.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
+                alarm?.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
             }
         } catch (e: SecurityException) {
             alarm?.set(AlarmManager.RTC, triggerAt, pending)
