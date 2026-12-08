@@ -655,11 +655,13 @@ private fun BrowserContent(
 
 @Composable
 private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
-    // Force a session re-attach on resume: after backgrounding, the
-    // GeckoView surface is destroyed, and the equality guard in update
-    // would otherwise leave a blank/black page until next navigation.
+    // Recreate the GeckoView on resume: after backgrounding, the old
+    // SurfaceView surface is destroyed and Gecko never repaints into it
+    // (blank/black page until next navigation — verified on device).
+    // Keying AndroidView by the resume tick discards the stale view and
+    // binds the same session to a fresh surface. The tick is read during
+    // composition so resume actually recomposes this host.
     var resumeTick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var lastResumeTick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -668,9 +670,8 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    // Read during composition so a resume tick actually recomposes this
-    // host (and therefore runs AndroidView's update block below).
     val currentResumeTick = resumeTick
+    androidx.compose.runtime.key(currentResumeTick) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -689,22 +690,17 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
         update = { view ->
             if (view.session !== tab.session) {
                 view.bindSession(tab)
-                lastResumeTick = currentResumeTick
-            } else if (currentResumeTick != lastResumeTick) {
-                lastResumeTick = currentResumeTick
-                view.rebindSession(tab)
             }
         },
         onRelease = { view ->
-            // M6 (minimal/safe): deactivate before releasing the session.
-            // Awaiting-popup sessions were never bound (bindSession returns
-            // early for them), so no setSession(null) is attempted here —
-            // releaseSession() is the existing, known-safe detach API.
+            // Deactivate before releasing the session; releaseSession()
+            // is the detach API (setSession(null) is not accepted).
             runCatching { tab.session.setActive(false) }
             runCatching { view.releaseSession() }
             viewModel.detachGeckoView(view)
         }
     )
+    }
 }
 
 /**
@@ -817,29 +813,6 @@ private fun typedHost(text: String): String? {
     val candidate = if (trimmed.contains("://")) trimmed else "https://$trimmed"
     val host = runCatching { android.net.Uri.parse(candidate).host }.getOrNull() ?: return null
     return host.takeIf { it.contains('.') || it.equals("localhost", ignoreCase = true) }
-}
-
-private fun GeckoView.rebindSession(tab: BrowserTab) {
-    if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
-    runCatching {
-        // Detach + re-attach the same session so GeckoView recreates its
-        // surface after backgrounding destroyed it (blank/black page fix).
-        // GeckoView 161 requires releaseSession() before setSession().
-        releaseSession()
-        if (!tab.session.isOpen) {
-            val runtime = ApexApplication.instance.engine?.runtime
-            if (runtime != null) tab.session.open(runtime)
-        }
-        setSession(tab.session)
-        tab.session.setActive(true)
-        // The pre-background surface is gone; ask Gecko for a fresh one
-        // instead of waiting for it to notice the invalid surface.
-        requestNewSurface()
-        invalidate()
-        requestLayout()
-    }.onFailure {
-        android.util.Log.w("BrowserScreen", "Unable to rebind GeckoSession on resume", it)
-    }
 }
 
 private fun GeckoView.bindSession(tab: BrowserTab) {

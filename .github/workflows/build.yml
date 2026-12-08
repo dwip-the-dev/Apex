@@ -74,10 +74,11 @@ jobs:
           LIBS="$GITHUB_WORKSPACE/app/src/main/jniLibs"
           mkdir -p "$LIBS/arm64-v8a" "$LIBS/x86_64"
           build_client() {
-            # $1 = output path, $2 = GOARCH
-            if CGO_ENABLED=0 GOOS=android GOARCH="$2" go build -trimpath -o "$1" ./client 2>/dev/null; then
+            # $1 = output path, $2 = GOARCH (errors intentionally visible)
+            if CGO_ENABLED=0 GOOS=android GOARCH="$2" go build -trimpath -o "$1" ./client; then
               return 0
             fi
+            echo "::warning::snowflake ./client build failed for $2; trying package at repo root"
             CGO_ENABLED=0 GOOS=android GOARCH="$2" go build -trimpath -o "$1" . || true
           }
           build_client "$LIBS/arm64-v8a/libsnowflake.so" arm64
