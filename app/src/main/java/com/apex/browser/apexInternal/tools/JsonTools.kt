@@ -47,17 +47,21 @@ object JsonTools {
     }
 
     private fun ensureNoTrailingContent(tokener: JSONTokener) {
-        // End-of-input conventions differ by platform: Android's org.json
-        // throws from next() at EOF; the JVM build returns '\u0000'.
-        // next() skips whitespace, so either outcome with no character
-        // means the value was the whole input.
-        val extra = try {
-            tokener.next()
-        } catch (e: JSONException) {
-            return
+        // Walk any remaining characters: whitespace is fine, anything
+        // else means the input held more than one JSON value. End-of-input
+        // conventions differ by platform (Android throws from next(),
+        // the JVM build returns '\u0000'); tokener.more() bounds the loop
+        // either way, and more() exists in both implementations.
+        while (tokener.more()) {
+            val c = try {
+                tokener.next()
+            } catch (e: JSONException) {
+                return
+            }
+            if (c == '\u0000') return
+            if (c == ' ' || c == '\n' || c == '\r' || c == '\t') continue
+            throw JSONException("Trailing content after JSON value at character '$c'")
         }
-        if (extra == '\u0000') return
-        throw JSONException("Trailing content after JSON value at character '$extra'")
     }
 
     private fun isNullValue(value: Any?): Boolean =
