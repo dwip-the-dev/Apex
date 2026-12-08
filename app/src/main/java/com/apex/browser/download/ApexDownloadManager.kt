@@ -57,6 +57,7 @@ class ApexDownloadManager(
     init {
         createNotificationChannel()
         scope.launch {
+            restoreActiveDownloads()
             while (isActive) {
                 pollActiveDownloads()
                 val hasActive = synchronized(activeLock) { activeDownloads.isNotEmpty() }
@@ -168,6 +169,27 @@ class ApexDownloadManager(
             val system = context.getSystemService(NotificationManager::class.java)
             system?.createNotificationChannel(channel)
         }.onFailure { Log.w(TAG, "Unable to create download channel", it) }
+    }
+
+    /**
+     * Reattaches to downloads that were still running when the process died.
+     * DownloadManager keeps those transfers alive, so the first poll after a
+     * restart resumes their notifications and settles any that finished (or
+     * failed) while Apex was away. Entries saved before progress tracking
+     * existed decode as queued and are settled by the same query.
+     */
+    private fun restoreActiveDownloads() {
+        val restored = prefs.downloads.value.filter { entry ->
+            entry.systemId > 0L &&
+                (entry.status == STATUS_QUEUED ||
+                    entry.status == STATUS_DOWNLOADING ||
+                    entry.status == STATUS_PAUSED)
+        }
+        if (restored.isEmpty()) return
+        synchronized(activeLock) {
+            restored.forEach { activeDownloads[it.id] = it }
+        }
+        publishLiveDownloads()
     }
 
     private fun pollActiveDownloads() {
