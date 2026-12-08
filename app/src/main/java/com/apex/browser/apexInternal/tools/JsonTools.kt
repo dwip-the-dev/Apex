@@ -47,13 +47,16 @@ object JsonTools {
     }
 
     private fun ensureNoTrailingContent(tokener: JSONTokener) {
-        // next() skips whitespace and throws at end of input; reaching
-        // end of input is the only acceptable outcome here.
+        // End-of-input conventions differ by platform: Android's org.json
+        // throws from next() at EOF; the JVM build returns '\u0000'.
+        // next() skips whitespace, so either outcome with no character
+        // means the value was the whole input.
         val extra = try {
             tokener.next()
         } catch (e: JSONException) {
             return
         }
+        if (extra == '\u0000') return
         throw JSONException("Trailing content after JSON value at character '$extra'")
     }
 
