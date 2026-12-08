@@ -176,6 +176,13 @@ fun SettingsPanel(
                 ) {
                     viewModel.setDohEnabled(it)
                 }
+                SettingToggleRow(
+                    "Force dark mode for sites",
+                    "Darken pages that have no dark theme; applies after restarting Apex",
+                    settings.forceDarkSites
+                ) {
+                    viewModel.setForceDarkSites(it)
+                }
             }
 
             SectionTitle("Performance")

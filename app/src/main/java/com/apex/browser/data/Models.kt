@@ -59,13 +59,16 @@ data class AppSettings(
     val blockFingerprinting: Boolean = true,
     val httpsOnly: Boolean = false,
     val webFontsEnabled: Boolean = true,
-    val dohEnabled: Boolean = false
+    val dohEnabled: Boolean = false,
+    val forceDarkSites: Boolean = false
 )
 
 @Serializable
 data class OpenTab(
     val url: String = "",
-    val isPrivate: Boolean = false
+    val isPrivate: Boolean = false,
+    /** Serialized GeckoSession.SessionState for full history restore. */
+    val state: String = ""
 )
 
 @Serializable

@@ -77,6 +77,8 @@ class BrowserTab(
     var isTranslated by mutableStateOf(false)
     var detectedLanguage: String? = null
     var userLanguage: String? = null
+    /** Latest serialized Gecko session state (history, scroll, forms). */
+    var savedState: String? = null
 }
 
 /** A recently closed tab that can be reopened. */
@@ -202,9 +204,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     val created = tabs.lastOrNull() ?: return@forEachIndexed
                     created.url = savedTab.url
+                    created.savedState = savedTab.state.takeIf { it.isNotBlank() }
                     created.title = savedTab.url.substringAfter("://").substringBefore('/').ifBlank { "New Tab" }
-                    if (index == activeIndex && savedTab.url.isNotBlank()) {
-                        loadUrl(created, savedTab.url)
+                    if (index == activeIndex && (savedTab.url.isNotBlank() || created.savedState != null)) {
+                        loadOrRestore(created)
                     }
                 }
                 if (tabs.isEmpty()) newTab()
@@ -321,6 +324,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!docLang.isNullOrBlank()) it.detectedLanguage = docLang
                     if (!userLang.isNullOrBlank()) it.userLanguage = userLang
                 }
+            }
+
+            override fun onSessionState(state: String?) {
+                if (!state.isNullOrBlank()) tab?.savedState = state
             }
 
             override fun onProgress(progress: Int) {
@@ -537,9 +544,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tab.lastUsedAt = System.currentTimeMillis()
         runCatching { tab.session.setActive(true) }
         // Restored/discarded tabs only (re)load when first selected.
-        if ((tab.discarded || !tab.loadedOnce) && tab.url.isNotBlank()) {
+        if ((tab.discarded || !tab.loadedOnce) &&
+            (tab.url.isNotBlank() || !tab.savedState.isNullOrBlank())
+        ) {
             tab.discarded = false
-            loadUrl(tab, tab.url)
+            loadOrRestore(tab)
         } else {
             tab.discarded = false
         }
@@ -637,9 +646,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 next.lastUsedAt = System.currentTimeMillis()
                 runCatching { next.session.setActive(true) }
-                if ((next.discarded || !next.loadedOnce) && next.url.isNotBlank()) {
+                if ((next.discarded || !next.loadedOnce) &&
+                    (next.url.isNotBlank() || !next.savedState.isNullOrBlank())
+                ) {
                     next.discarded = false
-                    loadUrl(next, next.url)
+                    loadOrRestore(next)
                 } else {
                     next.discarded = false
                 }
@@ -657,9 +668,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeTab = tab
         tab.lastUsedAt = System.currentTimeMillis()
         runCatching { tab.session.setActive(true) }
-        if ((tab.discarded || !tab.loadedOnce) && tab.url.isNotBlank()) {
+        if ((tab.discarded || !tab.loadedOnce) &&
+            (tab.url.isNotBlank() || !tab.savedState.isNullOrBlank())
+        ) {
             tab.discarded = false
-            loadUrl(tab, tab.url)
+            loadOrRestore(tab)
         } else {
             tab.discarded = false
         }
@@ -696,7 +709,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Serialize the snapshot on the repository dispatcher; never block UI.
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                prefs.saveOpenTabs(normal.map { OpenTab(it.url, it.isPrivate) }, index)
+                prefs.saveOpenTabs(
+                    normal.map { OpenTab(it.url, it.isPrivate, it.savedState.orEmpty().take(200_000)) },
+                    index
+                )
             }.onFailure { Log.w(TAG, "Unable to persist tabs", it) }
         }
     }
@@ -714,6 +730,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val url = normalizeInput(trimmed)
         tab.url = url
         loadUrl(tab, url)
+    }
+
+    /** Restores full session state (history/scroll/forms) when available. */
+    private fun loadOrRestore(tab: BrowserTab) {
+        val state = tab.savedState
+        if (!state.isNullOrBlank()) {
+            val restored = runCatching {
+                val parsed = GeckoSession.SessionState.fromString(state)
+                    ?: return@runCatching false
+                tab.session.restoreState(parsed)
+                true
+            }.getOrDefault(false)
+            if (restored) {
+                tab.loadedOnce = true
+                tab.discarded = false
+                return
+            }
+        }
+        if (tab.url.isNotBlank()) loadUrl(tab, tab.url)
     }
 
     private fun loadUrl(tab: BrowserTab, url: String) {
@@ -962,6 +997,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val pinned = ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
             toast(if (pinned) "Added to home screen" else "Shortcut not supported")
         }.onFailure { toast("Unable to add shortcut") }
+    }
+
+    /** Places a typed signature in the native PDF viewer (Gecko PDF.js). */
+    fun addPdfSignature(text: String) {
+        val tab = activeTab ?: return
+        val signature = text.trim()
+        if (signature.isEmpty()) return
+        runCatching {
+            tab.session.pdfViewerEditor.addSignature(signature).accept(
+                { toast("Signature placed in PDF") },
+                { toast("Open a PDF to sign it") }
+            )
+        }.onFailure { toast("Open a PDF to sign it") }
     }
 
     fun savePageAsPdf(context: Context) {
@@ -1328,6 +1376,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDohEnabled(value: Boolean) {
         updatePrivacy { prefs.setDohEnabled(value) }
         toast("Encrypted DNS applies after restarting Apex")
+    }
+
+    fun setForceDarkSites(value: Boolean) {
+        updatePrivacy { prefs.setForceDarkSites(value) }
+        toast("Force dark for sites applies after restarting Apex")
     }
 
     fun resetShieldsStatistics() = shields.reset()

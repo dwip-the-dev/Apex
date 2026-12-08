@@ -32,6 +32,7 @@ interface SessionListener {
         docLang: String?,
         userLang: String?
     ) {}
+    fun onSessionState(state: String?) {}
     fun onTrackerBlocked(url: String) {}
     fun onDownload(response: WebResponse) {}
     fun onFullscreen(fullscreen: Boolean) {}
@@ -113,6 +114,13 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             .forceUserScalableEnabled(true)
             .extensionsProcessEnabled(true)
             .globalPrivacyControlEnabled(true)
+            .preferredColorScheme(
+                if (initial.forceDarkSites) {
+                    GeckoRuntimeSettings.COLOR_SCHEME_DARK
+                } else {
+                    GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM
+                }
+            )
             .configFilePath(configFile.absolutePath)
             .contentBlocking(contentBlocking)
             .build()
@@ -189,6 +197,16 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
                 listener.onProgress(progress)
+            }
+
+            override fun onSessionStateChange(
+                session: GeckoSession,
+                state: GeckoSession.SessionState?
+            ) {
+                // Serialized history/scroll/form state for full tab restore.
+                runCatching { state?.toString() }
+                    .getOrNull()
+                    ?.let { listener.onSessionState(it) }
             }
         }
 
@@ -457,6 +475,7 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             append("  network.trr.mode: ${if (s.dohEnabled) 2 else 0}\n")
             append("  network.trr.uri: https://cloudflare-dns.com/dns-query\n")
             append("  network.trr.bootstrapAddress: 1.1.1.1\n")
+            append("  ui.systemUsesDarkTheme: ${s.forceDarkSites}\n")
             // Bundled unsigned Apex Shield extension
             append("  xpinstall.signatures.required: false\n")
         }
