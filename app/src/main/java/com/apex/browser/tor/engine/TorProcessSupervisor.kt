@@ -76,7 +76,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
         // Never clobber a FAILED state with a plain installed/not-installed
         // reset: the failure message is the useful thing on screen.
         if (state.phase == TorEnginePhase.FAILED) return
-        state = if (TorBinaryInstaller.isInstalled(context.filesDir)) {
+        state = if (TorBinaryInstaller.resolveBinary(context) != null) {
             state.copy(phase = TorEnginePhase.STOPPED, message = "Built-in tor installed")
         } else {
             state.copy(
@@ -90,7 +90,10 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
         if (process?.isAlive == true) return
         if (startJob?.isActive == true) return
         val filesDir = context.filesDir
-        if (!TorBinaryInstaller.isInstalled(filesDir)) {
+        // Resolve the exec-allowed binary (nativeLibraryDir preferred;
+        // exec from filesDir is denied on modern Android, error=13).
+        val torBinary = TorBinaryInstaller.resolveBinary(context)
+        if (torBinary == null) {
             state = TorEngineState(
                 phase = TorEnginePhase.NOT_INSTALLED,
                 message = "Built-in tor not installed yet — tap Install built-in tor"
@@ -145,7 +148,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
                         throw CancellationException("tor start superseded")
                     }
                     val builder = ProcessBuilder(
-                        TorrcBuilder.binaryFile(filesDir).absolutePath,
+                        torBinary.absolutePath,
                         "-f", torrc.absolutePath
                     )
                     builder.directory(dataDir)

@@ -151,7 +151,11 @@ separate Orbot app. The pieces (in `tor/engine/`):
 - **`TorBinaryInstaller`** — extracts the tor binary to internal
   storage atomically (unique temp file + rename, executable bit set,
   copy fallback re-chmodded), from `assets/tor/<abi>/tor` first, then
-  a classpath jar resource `/<abi>/libtor.so` if present. A
+  a classpath jar resource `/<abi>/libtor.so` if present. Preferred
+  source is `<nativeLibraryDir>/libtor.so` (jniLibs): Android denies
+  execve() from app-writable filesDir (W^X error=13, verified on
+  device), so the supervisor executes the APK-bundled library
+  directly — the same approach Orbot uses. A
   `tor.version` marker records ABI + byte size; `isStale()` compares
   the bundled source length against the marker so an older build's
   binary is re-extracted. tor 0.4.8 from Guardian Project/Briar

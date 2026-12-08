@@ -66,8 +66,13 @@ jobs:
           set -x
           git clone --depth 1 https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/snowflake.git "$RUNNER_TEMP/snowflake" || exit 0
           cd "$RUNNER_TEMP/snowflake"
-          ASSETS="$GITHUB_WORKSPACE/app/src/main/assets/tor-pt"
-          mkdir -p "$ASSETS/arm64-v8a" "$ASSETS/x86_64"
+          ls -la
+          go version
+          # Binaries land in jniLibs: Android denies execve() from
+          # app-writable filesDir (W^X, error=13 on device), while the
+          # APK native library dir is exec-allowed (how Orbot runs tor).
+          LIBS="$GITHUB_WORKSPACE/app/src/main/jniLibs"
+          mkdir -p "$LIBS/arm64-v8a" "$LIBS/x86_64"
           build_client() {
             # $1 = output path, $2 = GOARCH
             if CGO_ENABLED=0 GOOS=android GOARCH="$2" go build -trimpath -o "$1" ./client 2>/dev/null; then
@@ -75,21 +80,21 @@ jobs:
             fi
             CGO_ENABLED=0 GOOS=android GOARCH="$2" go build -trimpath -o "$1" . || true
           }
-          build_client "$ASSETS/arm64-v8a/snowflake-client" arm64
-          build_client "$ASSETS/x86_64/snowflake-client" amd64
-          ls -laR "$ASSETS" || true
-          if [ ! -s "$ASSETS/arm64-v8a/snowflake-client" ] || [ ! -s "$ASSETS/x86_64/snowflake-client" ]; then
+          build_client "$LIBS/arm64-v8a/libsnowflake.so" arm64
+          build_client "$LIBS/x86_64/libsnowflake.so" amd64
+          ls -laR "$LIBS" || true
+          if [ ! -s "$LIBS/arm64-v8a/libsnowflake.so" ] || [ ! -s "$LIBS/x86_64/libsnowflake.so" ]; then
             echo "::warning::Snowflake client binary missing for one or more ABIs; continuing without it (obfs4 ships via the fetch step below)"
           fi
 
       # Plain-JAR dependencies do not package their .so resources into the
       # APK with this AGP version, so extract the tor/obfs4 PIE binaries
-      # from the Maven jars into assets (the installer reads
-      # assets/tor/<abi>/tor and assets/tor-pt/<abi>/obfs4proxy).
-      - name: Fetch bundled tor + obfs4 binaries (Maven jars to assets)
+      # from the Maven jars into jniLibs (exec-allowed nativeLibraryDir;
+      # the installer/supervisor resolve libtor.so from there first).
+      - name: Fetch bundled tor + obfs4 binaries (Maven jars to jniLibs)
         run: |
           set -euo pipefail
-          A="$GITHUB_WORKSPACE/app/src/main/assets"
+          A="$GITHUB_WORKSPACE/app/src/main/jniLibs"
           fetch_bin() {
             mkdir -p "$(dirname "$3")"
             curl -fsSL --retry 3 -o "$RUNNER_TEMP/pkg.jar" "$1"
@@ -98,11 +103,11 @@ jobs:
           }
           TOR_JAR="https://repo1.maven.org/maven2/org/briarproject/tor-android/0.4.8.14/tor-android-0.4.8.14.jar"
           OBFS4_JAR="https://repo1.maven.org/maven2/org/briarproject/obfs4proxy-android/0.0.14-tor2/obfs4proxy-android-0.0.14-tor2.jar"
-          fetch_bin "$TOR_JAR" "arm64-v8a/libtor.so" "$A/tor/arm64-v8a/tor"
-          fetch_bin "$TOR_JAR" "x86_64/libtor.so" "$A/tor/x86_64/tor"
-          fetch_bin "$OBFS4_JAR" "arm64-v8a/libobfs4proxy.so" "$A/tor-pt/arm64-v8a/obfs4proxy"
-          fetch_bin "$OBFS4_JAR" "x86_64/libobfs4proxy.so" "$A/tor-pt/x86_64/obfs4proxy"
-          ls -la "$A/tor/arm64-v8a" "$A/tor/x86_64" "$A/tor-pt/arm64-v8a" "$A/tor-pt/x86_64"
+          fetch_bin "$TOR_JAR" "arm64-v8a/libtor.so" "$A/arm64-v8a/libtor.so"
+          fetch_bin "$TOR_JAR" "x86_64/libtor.so" "$A/x86_64/libtor.so"
+          fetch_bin "$OBFS4_JAR" "arm64-v8a/libobfs4proxy.so" "$A/arm64-v8a/libobfs4proxy.so"
+          fetch_bin "$OBFS4_JAR" "x86_64/libobfs4proxy.so" "$A/x86_64/libobfs4proxy.so"
+          ls -la "$A/arm64-v8a" "$A/x86_64"
 
       - name: Build Debug APK
         id: build_apk

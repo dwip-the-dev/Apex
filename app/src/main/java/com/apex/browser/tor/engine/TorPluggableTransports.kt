@@ -26,12 +26,14 @@ object TorPluggableTransports {
         val name: String,
         val binaryName: String,
         /** Jar resource file name under `/<abi>/`, or null for asset-only. */
-        val jarEntryName: String?
+        val jarEntryName: String?,
+        /** jniLibs file name in nativeLibraryDir (exec-allowed location). */
+        val nativeLibName: String
     )
 
     val REGISTRY = listOf(
-        Transport("obfs4", "obfs4proxy", "libobfs4proxy.so"),
-        Transport("snowflake", "snowflake-client", null)
+        Transport("obfs4", "obfs4proxy", "libobfs4proxy.so", "libobfs4proxy.so"),
+        Transport("snowflake", "snowflake-client", null, "libsnowflake.so")
     )
 
     private const val ASSET_ROOT = "tor-pt"
@@ -87,6 +89,10 @@ object TorPluggableTransports {
     }
 
     private fun installOne(context: Context, transport: Transport): File? {
+        // Preferred: jniLibs binary in nativeLibraryDir (exec-allowed;
+        // filesDir copies can be denied execve on modern Android).
+        TorBinaryInstaller.bundledNativeLib(context, transport.nativeLibName)
+            ?.let { return it }
         TorrcBuilder.binaryDir(context.filesDir).apply { mkdirs() }
         installedFile(context.filesDir, transport)?.let { file ->
             if (!isStale(context, transport, file)) return file

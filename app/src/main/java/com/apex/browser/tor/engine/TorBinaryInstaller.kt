@@ -9,22 +9,41 @@ import java.io.InputStream
 import java.util.UUID
 
 /**
- * Installs the bundled tor binary into internal storage and marks it
- * executable. Sources, in order:
- *  1. app assets `tor/<abi>/tor` (custom/CI-built tor), then
- *  2. the `org.briarproject:tor-android` jar resource
- *     `/<abi>/libtor.so` (Guardian Project tor 0.4.8 PIE
- *     executable, statically linked except system libs).
+ * Resolves the bundled tor binary. Android denies execve() from
+ * app-writable storage (filesDir) for modern targetSdk (W^X,
+ * error=13 Permission denied on-device), so the executable must run
+ * from the APK's native library directory — the same way Orbot does.
+ * Sources, in order:
+ *  1. `<nativeLibraryDir>/libtor.so` (jniLibs in the APK, CI-fetched),
+ *  2. app assets `tor/<abi>/tor` extracted to filesDir (fallback;
+ *     exec may be denied on newer Android), then
+ *  3. a classpath jar resource `/<abi>/libtor.so` if present.
  */
 object TorBinaryInstaller {
 
     private const val ASSET_ROOT = "tor"
     private const val MARKER_NAME = "tor.version"
+    private const val NATIVE_LIB_NAME = "libtor.so"
 
     fun isInstalled(filesDir: File): Boolean {
         val binary = TorrcBuilder.binaryFile(filesDir)
         return binary.isFile && binary.length() > 0 && binary.canExecute()
     }
+
+    /** The jniLibs-bundled binary in the APK install dir, if present. */
+    fun bundledNativeLib(context: Context, fileName: String): File? {
+        val dir = context.applicationInfo.nativeLibraryDir ?: return null
+        return File(dir, fileName).takeIf { it.isFile && it.length() > 0 }
+    }
+
+    /**
+     * The tor executable to actually run: nativeLibraryDir first
+     * (exec-allowed), then the extracted filesDir copy.
+     */
+    fun resolveBinary(context: Context): File? =
+        bundledNativeLib(context, NATIVE_LIB_NAME)
+            ?: TorrcBuilder.binaryFile(context.filesDir)
+                .takeIf { it.isFile && it.length() > 0 }
 
     /**
      * True when the installed binary does not match what this build
@@ -34,6 +53,9 @@ object TorBinaryInstaller {
      * marker (a stale binary left over from an older build).
      */
     fun isStale(context: Context): Boolean {
+        // jniLibs binaries are replaced atomically with every APK
+        // update by the package manager — never stale.
+        if (bundledNativeLib(context, NATIVE_LIB_NAME) != null) return false
         val filesDir = context.filesDir
         if (!isInstalled(filesDir)) return true
         val binary = TorrcBuilder.binaryFile(filesDir)
@@ -96,6 +118,15 @@ object TorBinaryInstaller {
 
     suspend fun install(context: Context): TorInstallResult = withContext(Dispatchers.IO) {
         runCatching {
+            // Preferred: already bundled as a jniLib — nothing to copy,
+            // and it is the only location execve() reliably allows.
+            bundledNativeLib(context, NATIVE_LIB_NAME)?.let { native ->
+                return@runCatching TorInstallResult.Installed(
+                    native.absolutePath,
+                    native.length(),
+                    Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+                )
+            }
             val assetAbis = context.assets.list(ASSET_ROOT)?.toSet() ?: emptySet()
             val abi = Build.SUPPORTED_ABIS.firstOrNull { candidate ->
                 candidate in assetAbis || hasJarBinary(candidate)
