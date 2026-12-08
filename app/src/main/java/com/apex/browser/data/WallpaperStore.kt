@@ -92,9 +92,11 @@ class WallpaperStore(
     private suspend fun fetchAndPublish(seed: Int) {
         val pexels = if (apiKey.isNotBlank()) fetchPexelsPhoto(seed) else null
         val url = pexels?.first ?: fallbackUrl(seed)
-        val bytes = fetchBytes(url)
-            ?: if (pexels != null) fetchBytes(fallbackUrl(seed)) else null
-            ?: return
+        var fetchedBytes = fetchBytes(url)
+        if (fetchedBytes == null && pexels != null) {
+            fetchedBytes = fetchBytes(fallbackUrl(seed))
+        }
+        val bytes = fetchedBytes ?: return
         val decoded = withContext(Dispatchers.IO) { decodeSampled(bytes) } ?: return
         withContext(Dispatchers.IO) {
             runCatching { cachedFile(seed).writeBytes(bytes) }
