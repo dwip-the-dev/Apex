@@ -36,6 +36,19 @@ fun BookmarksPanel(
     val bookmarks by viewModel.bookmarks.collectAsState()
     var title by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
+    val visibleBookmarks = remember(bookmarks, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            bookmarks
+        } else {
+            bookmarks.filter { bookmark ->
+                bookmark.title.contains(q, ignoreCase = true) ||
+                    bookmark.url.contains(q, ignoreCase = true) ||
+                    bookmark.text.contains(q, ignoreCase = true)
+            }
+        }
+    }
     val focusManager = LocalFocusManager.current
 
     fun submit() {
@@ -87,14 +100,27 @@ fun BookmarksPanel(
 
         Spacer(Modifier.height(16.dp))
 
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Search bookmarks") },
+            placeholder = { Text("Titles, URLs or page text") }
+        )
+
+        Spacer(Modifier.height(10.dp))
+
         if (bookmarks.isEmpty()) {
             EmptyState("No bookmarks yet")
+        } else if (visibleBookmarks.isEmpty()) {
+            EmptyState("No bookmarks match your search")
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                items(bookmarks, key = { it.id }) { bookmark ->
+                items(visibleBookmarks, key = { it.id }) { bookmark ->
                     ListItemRow(
                         title = bookmark.title,
                         subtitle = bookmark.url,

@@ -74,6 +74,9 @@ class BrowserTab(
     var lastUsedAt: Long = System.currentTimeMillis()
     var crashCount: Int = 0
     var lastCrashAt: Long = 0L
+    var isTranslated by mutableStateOf(false)
+    var detectedLanguage: String? = null
+    var userLanguage: String? = null
 }
 
 /** A recently closed tab that can be reopened. */
@@ -296,6 +299,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.scrollY = 0
                         it.pullRefreshProgress = 0f
                         it.isPullRefreshing = false
+                        it.isTranslated = false
+                        it.detectedLanguage = null
                     }
                     it.url = if (location == "about:blank") "" else location
                     it.isSecure = location.startsWith("https://")
@@ -304,6 +309,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onScrollChanged(scrollX: Int, scrollY: Int) {
                 tab?.scrollY = scrollY.coerceAtLeast(0)
+            }
+
+            override fun onTranslationStateChanged(
+                translated: Boolean,
+                docLang: String?,
+                userLang: String?
+            ) {
+                tab?.let {
+                    it.isTranslated = translated
+                    if (!docLang.isNullOrBlank()) it.detectedLanguage = docLang
+                    if (!userLang.isNullOrBlank()) it.userLanguage = userLang
+                }
             }
 
             override fun onProgress(progress: Int) {
@@ -556,6 +573,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         newTab(isPrivate = tab.isPrivate, url = tab.url.takeIf { it.isNotBlank() })
     }
 
+    /** Closes tabs whose URL is already open elsewhere (keeps the active
+     *  tab and the first copy of each URL). Returns how many were closed. */
+    fun closeDuplicateTabs(): Int {
+        val seen = mutableSetOf<String>()
+        val duplicates = mutableListOf<BrowserTab>()
+        val ordered = listOfNotNull(activeTab) + tabs.filter { it !== activeTab }
+        for (tab in ordered) {
+            val key = tab.url.trim()
+            if (key.isEmpty()) continue
+            if (!seen.add(key)) duplicates += tab
+        }
+        duplicates.forEach { closeTab(it) }
+        if (duplicates.isNotEmpty()) {
+            toast(
+                if (duplicates.size == 1) "Closed 1 duplicate tab"
+                else "Closed ${duplicates.size} duplicate tabs"
+            )
+        } else {
+            toast("No duplicate tabs")
+        }
+        return duplicates.size
+    }
+
+    /** Switches to the next/previous tab (address-bar swipe gesture). */
+    fun switchTabByOffset(offset: Int) {
+        if (tabs.size < 2) return
+        val index = tabs.indexOf(activeTab)
+        if (index < 0) return
+        selectTab(tabs[(index + offset).mod(tabs.size)])
+    }
+
     fun closeActiveTabOrGoBack(): Boolean {
         val tab = activeTab ?: return false
         if (tab.canGoBack) {
@@ -729,6 +777,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun goHome() {
         activeTab?.let { loadHomepage(it) }
+    }
+
+    /** On-device page translation via GeckoView; toggles back to original. */
+    fun toggleTranslatePage() {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) return
+        val translation = runCatching { tab.session.sessionTranslation }.getOrNull()
+            ?: org.mozilla.geckoview.TranslationsController.SessionTranslation(tab.session)
+        if (tab.isTranslated) {
+            translation.restoreOriginalPage().accept(
+                { tab.isTranslated = false },
+                { toast("Couldn't show the original page") }
+            )
+            return
+        }
+        val from = tab.detectedLanguage?.takeIf { it.isNotBlank() }
+        if (from == null) {
+            toast("Page language not detected yet — try again in a moment")
+            return
+        }
+        val to = tab.userLanguage?.takeIf { it.isNotBlank() }
+            ?: java.util.Locale.getDefault().toLanguageTag()
+        if (from.substringBefore('-').equals(to.substringBefore('-'), ignoreCase = true)) {
+            toast("This page is already in your language")
+            return
+        }
+        translation.translate(from, to, null).accept(
+            {
+                tab.isTranslated = true
+                toast("Translating page…")
+            },
+            { error ->
+                Log.w(TAG, "Translation failed", error)
+                toast("Translation isn't available for this page")
+            }
+        )
     }
 
     fun toggleDesktopMode() {
@@ -1103,8 +1187,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun bookmarkCurrent() {
         val tab = activeTab ?: return
         if (tab.url.isBlank()) return
-        viewModelScope.launch { prefs.addBookmark(tab.title, tab.url) }
-        toast("Bookmark added")
+        // Capture the page text so bookmarks stay searchable by content.
+        runCatching {
+            tab.session.sessionPageExtractor.getPageContent().accept(
+                { content ->
+                    viewModelScope.launch {
+                        prefs.addBookmark(tab.title, tab.url, content.orEmpty())
+                    }
+                    toast("Bookmark added")
+                },
+                {
+                    viewModelScope.launch { prefs.addBookmark(tab.title, tab.url) }
+                    toast("Bookmark added")
+                }
+            )
+        }.onFailure {
+            viewModelScope.launch { prefs.addBookmark(tab.title, tab.url) }
+            toast("Bookmark added")
+        }
     }
 
     /**

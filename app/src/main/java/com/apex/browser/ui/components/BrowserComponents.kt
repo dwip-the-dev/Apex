@@ -76,7 +76,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -171,6 +177,50 @@ fun SiteIcon(
     }
 }
 
+/**
+ * Swipe gestures on the (unfocused) address bar: swipe down focuses the
+ * field for search, swipe sideways switches tabs. Events are observed in
+ * the Initial pass and never consumed, so buttons and typing still work.
+ */
+private fun Modifier.addressBarGestures(
+    editing: Boolean,
+    focusRequester: FocusRequester,
+    onSwipeTab: (Int) -> Unit
+): Modifier = pointerInput(editing, focusRequester, onSwipeTab) {
+    if (editing) return@pointerInput
+    awaitPointerEventScope {
+        var downId: PointerId? = null
+        var downPos = Offset.Zero
+        val threshold = 72.dp.toPx()
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull() ?: continue
+            when (event.type) {
+                PointerEventType.Down -> {
+                    downId = change.id
+                    downPos = change.position
+                }
+                PointerEventType.Up -> {
+                    if (change.id == downId) {
+                        val dx = change.position.x - downPos.x
+                        val dy = change.position.y - downPos.y
+                        val absDx = if (dx < 0f) -dx else dx
+                        val absDy = if (dy < 0f) -dy else dy
+                        when {
+                            dy > threshold && dy > absDx -> focusRequester.requestFocus()
+                            absDx > threshold && absDx > absDy ->
+                                onSwipeTab(if (dx < 0f) 1 else -1)
+                        }
+                    }
+                    downId = null
+                }
+                PointerEventType.Cancel -> downId = null
+                else -> Unit
+            }
+        }
+    }
+}
+
 @Composable
 fun AddressBar(
     text: String,
@@ -189,8 +239,10 @@ fun AddressBar(
     onBack: () -> Unit,
     onTabs: () -> Unit,
     onMenu: () -> Unit,
+    onSwipeTab: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var addressHasFocus by remember { mutableStateOf(false) }
@@ -207,7 +259,10 @@ fun AddressBar(
 
     Column(modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         Surface(
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .addressBarGestures(addressHasFocus, focusRequester, onSwipeTab),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 2.dp
@@ -231,6 +286,7 @@ fun AddressBar(
                         .weight(1f)
                         .fillMaxHeight()
                         .widthIn(min = 80.dp)
+                        .focusRequester(focusRequester)
                         .onFocusChanged {
                             addressHasFocus = it.isFocused
                             onFocusChanged(it.isFocused)
@@ -491,6 +547,8 @@ fun NewTabPage(
     wallpaperBitmap: ImageBitmap?,
     wallpaperCredit: String?,
     favicons: FaviconStore?,
+    openTabs: List<com.apex.browser.ui.BrowserTab>,
+    searchSuggestionsEnabled: Boolean,
     onSearch: (String) -> Unit,
     onOpenBookmark: (String) -> Unit,
     onOpenHistory: (String) -> Unit,
@@ -524,6 +582,9 @@ fun NewTabPage(
     val destinations = bookmarks.take(8)
     val recentHistory = history.take(5)
     val blockedCount = trackersBlocked + adsBlocked
+    val homeSuggestions = remember(query, bookmarks, history, openTabs, searchSuggestionsEnabled) {
+        buildSuggestions(query, openTabs, bookmarks, history, searchSuggestionsEnabled)
+    }
     val wallpaperRes = listOf(
         R.drawable.wallpaper_earth,
         R.drawable.wallpaper_nebula,
@@ -709,6 +770,23 @@ fun NewTabPage(
                         unfocusedTextColor = textColor
                     )
                 )
+                if (homeSuggestions.isNotEmpty()) {
+                    AddressSuggestions(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 8.dp),
+                        suggestions = homeSuggestions,
+                        favicons = favicons,
+                        onSelect = { suggestion ->
+                            if (suggestion.kind == SuggestionKind.SEARCH) {
+                                onSearch(suggestion.url)
+                            } else {
+                                onOpenBookmark(suggestion.url)
+                            }
+                        }
+                    )
+                }
                 Spacer(Modifier.height(24.dp))
                 }
             }
@@ -871,7 +949,70 @@ fun NewTabPage(
     }
 }
 
-data class AddressSuggestion(val title: String, val url: String)
+enum class SuggestionKind { SEARCH, TAB, BOOKMARK, HISTORY }
+
+data class AddressSuggestion(
+    val title: String,
+    val url: String,
+    val kind: SuggestionKind = SuggestionKind.HISTORY,
+    val subtitle: String = ""
+)
+
+/**
+ * Unified suggestions for the address bar and the home search field:
+ * a search-the-web action first, then matches from open tabs, bookmarks
+ * and history, de-duplicated by URL.
+ */
+fun buildSuggestions(
+    queryRaw: String,
+    openTabs: List<com.apex.browser.ui.BrowserTab>,
+    bookmarks: List<Bookmark>,
+    history: List<HistoryEntry>,
+    enabled: Boolean
+): List<AddressSuggestion> {
+    val query = queryRaw.trim()
+    if (!enabled || query.isEmpty()) return emptyList()
+    val lower = query.lowercase()
+    fun matches(title: String, url: String): Boolean =
+        title.contains(lower, ignoreCase = true) || url.contains(lower, ignoreCase = true)
+
+    val tabMatches = openTabs
+        .filter { it.url.isNotBlank() && matches(it.title, it.url) }
+        .take(3)
+        .map {
+            AddressSuggestion(
+                title = it.title.ifBlank { it.url },
+                url = it.url,
+                kind = SuggestionKind.TAB
+            )
+        }
+    val saved = (
+        bookmarks.map { Triple(it.title, it.url, SuggestionKind.BOOKMARK) } +
+            history.map { Triple(it.title, it.url, SuggestionKind.HISTORY) }
+        )
+        .filter { matches(it.first, it.second) }
+        .distinctBy { it.second }
+        .take(5)
+        .map {
+            AddressSuggestion(
+                title = it.first.ifBlank { it.second },
+                url = it.second,
+                kind = it.third
+            )
+        }
+    val matchesAll = (tabMatches + saved).distinctBy { it.url }
+    val results = mutableListOf<AddressSuggestion>()
+    if (matchesAll.none { it.url.equals(query, ignoreCase = true) }) {
+        results += AddressSuggestion(
+            title = "Search \"$query\"",
+            url = query,
+            kind = SuggestionKind.SEARCH,
+            subtitle = "Search"
+        )
+    }
+    results += matchesAll
+    return results.take(7)
+}
 
 @Composable
 fun AddressSuggestions(
@@ -887,7 +1028,7 @@ fun AddressSuggestions(
         tonalElevation = 6.dp
     ) {
         Column(modifier = Modifier.padding(vertical = 6.dp)) {
-            suggestions.take(5).forEach { suggestion ->
+            suggestions.take(7).forEach { suggestion ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -895,17 +1036,36 @@ fun AddressSuggestions(
                         .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SiteIcon(
-                        url = suggestion.url,
-                        title = suggestion.title,
-                        favicons = favicons,
-                        modifier = Modifier.size(32.dp)
-                    )
+                    if (suggestion.kind == SuggestionKind.SEARCH) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    } else {
+                        SiteIcon(
+                            url = suggestion.url,
+                            title = suggestion.title,
+                            favicons = favicons,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(suggestion.title, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            android.net.Uri.parse(suggestion.url).host.orEmpty(),
+                            suggestion.subtitle.ifBlank {
+                                android.net.Uri.parse(suggestion.url).host.orEmpty()
+                            },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,

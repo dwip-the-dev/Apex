@@ -21,10 +21,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,6 +41,18 @@ import com.apex.browser.ui.MainViewModel
 @Composable
 fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var tabQuery by remember { mutableStateOf("") }
+    val visibleTabs = remember(viewModel.tabs.toList(), tabQuery) {
+        val q = tabQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            viewModel.tabs.toList()
+        } else {
+            viewModel.tabs.filter { tab ->
+                tab.title.contains(q, ignoreCase = true) ||
+                    tab.url.contains(q, ignoreCase = true)
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -63,6 +80,13 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                         Text("Reopen closed")
                     }
                 }
+                if (viewModel.tabs.size > 1) {
+                    TextButton(onClick = {
+                        viewModel.closeDuplicateTabs()
+                    }) {
+                        Text("Close duplicates")
+                    }
+                }
                 TextButton(onClick = {
                     viewModel.closeAllTabs()
                     onDismiss()
@@ -70,6 +94,17 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                     Text("Close all")
                 }
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = tabQuery,
+                onValueChange = { tabQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Search tabs") },
+                placeholder = { Text("Titles or URLs") }
+            )
 
             Spacer(Modifier.height(12.dp))
 
@@ -106,7 +141,7 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(viewModel.tabs, key = { it.id }) { tab ->
+                items(visibleTabs, key = { it.id }) { tab ->
                     TabCard(
                         title = tab.title,
                         url = tab.url,

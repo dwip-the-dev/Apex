@@ -12,6 +12,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.TranslationsController
 import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebResponse
 import java.io.File
@@ -26,6 +27,11 @@ interface SessionListener {
     fun onCanGoBack(value: Boolean) {}
     fun onCanGoForward(value: Boolean) {}
     fun onScrollChanged(scrollX: Int, scrollY: Int) {}
+    fun onTranslationStateChanged(
+        translated: Boolean,
+        docLang: String?,
+        userLang: String?
+    ) {}
     fun onTrackerBlocked(url: String) {}
     fun onDownload(response: WebResponse) {}
     fun onFullscreen(fullscreen: Boolean) {}
@@ -191,6 +197,22 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                 listener.onScrollChanged(scrollX, scrollY)
             }
         }
+
+        session.setTranslationsSessionDelegate(
+            object : TranslationsController.SessionTranslation.Delegate {
+                override fun onTranslationStateChange(
+                    session: GeckoSession,
+                    translationState: TranslationsController.SessionTranslation.TranslationState?
+                ) {
+                    val detected = translationState?.detectedLanguages
+                    listener.onTranslationStateChanged(
+                        translated = translationState?.hasVisibleChange == true,
+                        docLang = detected?.docLangTag,
+                        userLang = detected?.userLangTag
+                    )
+                }
+            }
+        )
 
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(

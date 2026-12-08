@@ -160,13 +160,14 @@ class PreferencesRepository(context: Context) {
 
     // ---- Bookmarks ----
 
-    suspend fun addBookmark(title: String, url: String) {
+    suspend fun addBookmark(title: String, url: String, text: String = "") {
         if (url.isBlank()) return
         val current = _bookmarks.value.filterNot { it.url == url }
         val bookmark = Bookmark(
             id = nextId(),
             title = title.ifBlank { url },
-            url = url
+            url = url,
+            text = text.take(20_000)
         )
         val updated = (listOf(bookmark) + current).sortedByDescending { it.createdAt }
         _bookmarks.value = updated

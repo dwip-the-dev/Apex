@@ -2,6 +2,8 @@ package com.apex.browser.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -42,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apex.browser.ui.BrowserPanel
@@ -83,7 +87,7 @@ fun MenuSheet(
         }
     )
 
-    val tabActions = listOf(
+    val tabActions = mutableListOf(
         RowAction("New tab", Icons.Default.Add) {
             viewModel.newTab()
             onDismiss()
@@ -92,23 +96,40 @@ fun MenuSheet(
             viewModel.newTab(isPrivate = true)
             onDismiss()
         },
-        RowAction("Close this tab", Icons.Default.Delete) {
-            viewModel.activeTab?.let { viewModel.closeTab(it) }
+        RowAction("Duplicate tab", Icons.Default.Add) {
+            viewModel.activeTab?.let { viewModel.duplicateTab(it) }
             onDismiss()
         }
-    )
+    ).apply {
+        if (viewModel.closedTabs.isNotEmpty()) {
+            add(
+                RowAction("Reopen closed tab", Icons.Default.DateRange) {
+                    viewModel.reopenClosedTab()
+                    onDismiss()
+                }
+            )
+        }
+        add(
+            RowAction("Close this tab", Icons.Default.Delete) {
+                viewModel.activeTab?.let { viewModel.closeTab(it) }
+                onDismiss()
+            }
+        )
+    }
 
+    val translated = viewModel.activeTab?.isTranslated == true
     val pageActions = listOf(
+        RowAction(if (translated) "Show original" else "Translate page", Icons.Default.Language) {
+            viewModel.toggleTranslatePage()
+            onDismiss()
+        },
         RowAction("Find in page", Icons.Default.Search) {
             viewModel.showFindBar()
             onDismiss()
         },
-        RowAction("Duplicate tab", Icons.Default.Add) {
-            viewModel.activeTab?.let { viewModel.duplicateTab(it) }
+        RowAction("Bookmark this page", Icons.Default.Star) {
+            viewModel.bookmarkCurrent()
             onDismiss()
-        },
-        RowAction("Add bookmark", Icons.Default.Star) {
-            onOpenPanel(BrowserPanel.BOOKMARKS)
         },
         RowAction("Save as PDF", Icons.Default.KeyboardArrowDown) {
             viewModel.savePageAsPdf(context)
@@ -124,16 +145,24 @@ fun MenuSheet(
         }
     )
 
-    val browserActions = listOf(
-        RowAction("Shields", Icons.Default.Lock) { onOpenPanel(BrowserPanel.SHIELDS) },
-        RowAction("Search engines", Icons.Default.Search) {
-            onOpenPanel(BrowserPanel.SEARCH_ENGINES)
+    val libraryActions = listOf(
+        RowAction("Bookmarks", Icons.Default.Star) { onOpenPanel(BrowserPanel.BOOKMARKS) },
+        RowAction("History", Icons.Default.DateRange) { onOpenPanel(BrowserPanel.HISTORY) },
+        RowAction("Downloads", Icons.Default.KeyboardArrowDown) {
+            onOpenPanel(BrowserPanel.DOWNLOADS)
         },
         RowAction("Extensions", Icons.Default.Build) {
             onOpenPanel(BrowserPanel.EXTENSIONS)
         },
         RowAction("Site permissions", Icons.Default.Lock) {
             onOpenPanel(BrowserPanel.SITE_PERMISSIONS)
+        }
+    )
+
+    val browserActions = listOf(
+        RowAction("Shields", Icons.Default.Lock) { onOpenPanel(BrowserPanel.SHIELDS) },
+        RowAction("Search engines", Icons.Default.Search) {
+            onOpenPanel(BrowserPanel.SEARCH_ENGINES)
         },
         RowAction("Settings", Icons.Default.Settings) { onOpenPanel(BrowserPanel.SETTINGS) },
         RowAction("Clear browsing data", Icons.Default.Delete) {
@@ -155,19 +184,75 @@ fun MenuSheet(
         Column(modifier = Modifier.fillMaxWidth()) {
             LazyColumn(modifier = Modifier.padding(bottom = 28.dp)) {
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                        Text(
-                            "Apex",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold
+                    val activeTab = viewModel.activeTab
+                    val protectionOn = settings.shieldsEnabled && settings.blockTrackers
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SiteIcon(
+                            url = activeTab?.url.orEmpty(),
+                            title = activeTab?.title.orEmpty(),
+                            favicons = viewModel.favicons,
+                            modifier = Modifier.size(40.dp)
                         )
-                        Text(
-                            viewModel.activeTab?.url?.ifBlank { "New tab" } ?: "New tab",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                activeTab?.title?.ifBlank { "New tab" } ?: "Apex",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                activeTab?.url?.ifBlank { "New tab" } ?: "New tab",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (protectionOn) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    }
+                                )
+                                .clickable { onOpenPanel(BrowserPanel.SHIELDS) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (protectionOn) {
+                                            ApexSemanticColors.shieldsUp
+                                        } else {
+                                            ApexSemanticColors.shieldsDown
+                                        }
+                                    )
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (protectionOn) "Protected" else "Unprotected",
+                                color = if (protectionOn) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                 }
@@ -199,6 +284,10 @@ fun MenuSheet(
                 item {
                     MenuSectionTitle("Page")
                     MenuGroup(pageActions)
+                }
+                item {
+                    MenuSectionTitle("Library")
+                    MenuGroup(libraryActions)
                 }
                 item {
                     MenuSectionTitle("Preferences")
@@ -289,13 +378,21 @@ private fun MenuGroup(
                     .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    action.icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(16.dp))
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        action.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
                 Text(action.label, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
             }
         }
@@ -309,8 +406,10 @@ private fun MenuTile(action: QuickAction, modifier: Modifier) {
             .clickable(onClick = action.onClick)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .height(78.dp)
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             action.icon,

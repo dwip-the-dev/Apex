@@ -50,6 +50,7 @@ import com.apex.browser.ApexApplication
 import com.apex.browser.ui.components.AddressBar
 import com.apex.browser.ui.components.AddressSuggestion
 import com.apex.browser.ui.components.AddressSuggestions
+import com.apex.browser.ui.components.buildSuggestions
 import com.apex.browser.ui.components.ContextLinkDialog
 import com.apex.browser.ui.components.FindInPageBar
 import com.apex.browser.ui.components.MediaViewer
@@ -150,21 +151,19 @@ private fun BrowserContent(
         active?.url,
         bookmarks,
         history,
+        viewModel.tabs.toList(),
         settings.searchSuggestions
     ) {
-        val query = addressText.trim()
-        if (!settings.searchSuggestions || query.isEmpty() || query == active?.url) {
+        if (addressText.trim() == active?.url) {
             emptyList()
         } else {
-            val lower = query.lowercase()
-            (bookmarks.map { it.title to it.url } + history.map { it.title to it.url })
-                .filter {
-                    it.second.contains(lower, ignoreCase = true) ||
-                        it.first.contains(lower, ignoreCase = true)
-                }
-                .distinctBy { it.second }
-                .take(5)
-                .map { AddressSuggestion(it.first.ifBlank { it.second }, it.second) }
+            buildSuggestions(
+                queryRaw = addressText,
+                openTabs = viewModel.tabs,
+                bookmarks = bookmarks,
+                history = history,
+                enabled = settings.searchSuggestions
+            )
         }
     }
 
@@ -215,6 +214,8 @@ private fun BrowserContent(
                     wallpaperBitmap = wallpaperBitmap,
                     wallpaperCredit = wallpaperCredit,
                     favicons = viewModel.favicons,
+                    openTabs = viewModel.tabs,
+                    searchSuggestionsEnabled = settings.searchSuggestions,
                     onSearch = { viewModel.loadAddress(it) },
                     onOpenBookmark = { viewModel.loadAddress(it) },
                     onOpenHistory = { viewModel.loadAddress(it) },
@@ -285,7 +286,8 @@ private fun BrowserContent(
                                     tabCount = viewModel.tabs.size,
                                     onBack = { viewModel.goBackOrHome() },
                                     onTabs = { showTabs = true },
-                                    onMenu = { showMenu = true }
+                                    onMenu = { showMenu = true },
+                                    onSwipeTab = { direction -> viewModel.switchTabByOffset(direction) }
                                 )
                             }
                         }
@@ -512,14 +514,19 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
  */
 private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
     var tracking = false
+    var directionLocked = false
     var startX = 0f
     var startY = 0f
+    var lastDy = 0f
     setOnTouchListener { view, event ->
-        val threshold = 96f * view.resources.displayMetrics.density
+        val density = view.resources.displayMetrics.density
+        val threshold = 130f * density
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 startX = event.x
                 startY = event.y
+                lastDy = 0f
+                directionLocked = false
                 val tab = viewModel.activeTab
                 tracking = tab != null &&
                     tab.scrollY == 0 &&
@@ -538,9 +545,21 @@ private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
                         val dy = event.y - startY
                         val dx = event.x - startX
                         val absDx = if (dx < 0f) -dx else dx
-                        viewModel.setPullRefreshProgress(
-                            if (dy > 0f && dy > absDx) dy / threshold else 0f
-                        )
+                        if (!directionLocked) {
+                            // Lock onto a clearly downward pull early; any
+                            // other gesture (scroll up, sideways) disarms.
+                            if (maxOf(dy, absDx) > 24f * density) {
+                                directionLocked = dy > 0f && dy > absDx
+                                if (!directionLocked) {
+                                    tracking = false
+                                    viewModel.clearPullRefreshProgress()
+                                }
+                            }
+                        }
+                        if (tracking && directionLocked) {
+                            viewModel.setPullRefreshProgress(dy / threshold)
+                            lastDy = dy
+                        }
                     }
                 }
             }
@@ -550,7 +569,12 @@ private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
                     val dy = event.y - startY
                     val dx = event.x - startX
                     val absDx = if (dx < 0f) -dx else dx
-                    if (tab != null && tab.scrollY == 0 && dy >= threshold && dy > absDx) {
+                    // Only fire if the finger is still pulling outward at
+                    // release — pushing back up (scrolling up) cancels.
+                    val stillPullingOut = dy >= lastDy - 12f * density
+                    if (tab != null && tab.scrollY == 0 && directionLocked &&
+                        dy >= threshold && dy > absDx && stillPullingOut
+                    ) {
                         viewModel.beginPullRefresh()
                     } else {
                         viewModel.clearPullRefreshProgress()

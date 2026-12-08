@@ -7,7 +7,9 @@ data class Bookmark(
     val id: Long = 0L,
     val title: String,
     val url: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Extracted page text captured when the bookmark was saved. */
+    val text: String = ""
 )
 
 @Serializable
