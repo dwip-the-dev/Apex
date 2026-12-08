@@ -1338,7 +1338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             // L3: explicit web URLs with spaces are encoded, never searched
             // or loaded raw.
-            return input.replace(' ', "%20")
+            return input.replace(" ", "%20")
         }
         // L6: schemeless .onion BEFORE the foreign-scheme regex — the regex
         // would otherwise read "abc.onion:8080" as scheme "abc.onion:" and
