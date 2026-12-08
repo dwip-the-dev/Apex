@@ -6,6 +6,12 @@ plugins {
 
 val signingFile = System.getenv("KEYSTORE_FILE")
 
+// Provided via local gradle.properties or CI environment (GitHub secret).
+// Never hardcode the key in source control.
+val pexelsApiKey = providers.gradleProperty("PEXELS_API_KEY").orNull
+    ?: System.getenv("PEXELS_API_KEY")
+    ?: ""
+
 android {
     namespace = "com.apex.browser"
     compileSdk {
@@ -21,6 +27,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
+        buildConfigField("String", "PEXELS_API_KEY", "\"$pexelsApiKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

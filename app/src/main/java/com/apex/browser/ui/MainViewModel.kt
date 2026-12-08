@@ -31,7 +31,6 @@ import com.apex.browser.data.AppSettings
 import com.apex.browser.data.DEFAULT_SEARCH_ENGINES
 import com.apex.browser.data.DownloadEntry
 import com.apex.browser.data.OpenTab
-import com.apex.browser.data.WallpaperStore
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
@@ -131,7 +130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /** Rotates on every new tab so the new tab page never looks identical. */
-    var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt(WallpaperStore.WALLPAPER_COUNT))
+    var wallpaperVariant by mutableStateOf(kotlin.random.Random.nextInt())
         private set
 
     /** Remote image/video/audio being viewed full-screen by the user. */
@@ -225,11 +224,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun nextWallpaperVariant(): Int {
-        val count = WallpaperStore.WALLPAPER_COUNT
-        if (count <= 1) return 0
         var next = wallpaperVariant
         while (next == wallpaperVariant) {
-            next = kotlin.random.Random.nextInt(count)
+            next = kotlin.random.Random.nextInt()
         }
         return next
     }
@@ -307,11 +304,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onDownload(response: WebResponse) {
-                val name = response.uri
+                // Stream the body Gecko already fetched: re-requesting the URL
+                // bare loses cookies/headers and one-time signed links, which
+                // is why downloads used to die after the first burst.
+                fun header(name: String): String? = response.headers.entries
+                    .firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                val mimeType = header("Content-Type")?.substringBefore(';')?.trim()
+                val totalBytes = header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                val disposition = header("Content-Disposition").orEmpty()
+                val dispositionName = Regex("""filename\*=(?:UTF-8'')?([^;]+)""", RegexOption.IGNORE_CASE)
+                    .find(disposition)?.groupValues?.getOrNull(1)
+                    ?.trim()?.trim('"')
+                    ?.let { runCatching { Uri.decode(it) }.getOrNull() }
+                val plainName = Regex("""filename="([^"]+)"""", RegexOption.IGNORE_CASE)
+                    .find(disposition)?.groupValues?.getOrNull(1)
+                val urlName = response.uri
                     .substringAfterLast('/')
                     .substringBefore('?')
+                    .substringBefore('#')
+                    .let { runCatching { Uri.decode(it) }.getOrNull() ?: it }
                     .ifBlank { null }
-                if (downloads.enqueue(response.uri, name, null) != null) {
+                val fileName = dispositionName ?: plainName ?: urlName
+                val body = response.body
+                val started = if (body != null) {
+                    response.setReadTimeoutMillis(0L)
+                    downloads.enqueueStream(
+                        url = response.uri,
+                        suggestedName = fileName,
+                        mimeType = mimeType,
+                        totalBytes = totalBytes,
+                        input = body,
+                        referer = tab?.url
+                    )
+                } else {
+                    downloads.enqueue(
+                        url = response.uri,
+                        suggestedName = fileName,
+                        mimeType = mimeType,
+                        referer = tab?.url
+                    )
+                }
+                if (started != null) {
                     toast("Download started")
                 }
             }
@@ -783,7 +816,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadContextLink(context: Context) {
         val link = contextLink ?: return
-        if (downloads.enqueue(link.uri, link.uri.substringAfterLast('/'), null) != null) {
+        val started = downloads.enqueue(
+            url = link.uri,
+            suggestedName = link.uri.substringAfterLast('/'),
+            mimeType = null,
+            referer = activeTab?.url
+        )
+        if (started != null) {
             toast("Download started")
         }
         contextLink = null
@@ -1007,7 +1046,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
 
     fun retryDownload(entry: DownloadEntry) {
-        if (downloads.enqueue(entry.url, entry.fileName, entry.mimeType) != null) {
+        val started = downloads.enqueue(
+            url = entry.url,
+            suggestedName = entry.fileName,
+            mimeType = entry.mimeType,
+            referer = entry.referer
+        )
+        if (started != null) {
             toast("Download restarted")
         }
     }

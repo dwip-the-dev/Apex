@@ -385,6 +385,7 @@ fun NewTabPage(
     isPrivate: Boolean,
     wallpaperVariant: Int,
     wallpaperBitmap: ImageBitmap?,
+    wallpaperCredit: String?,
     favicons: FaviconStore?,
     onSearch: (String) -> Unit,
     onOpenBookmark: (String) -> Unit,
@@ -665,6 +666,22 @@ fun NewTabPage(
                             Text(entry.title.ifBlank { entry.url }, color = textColor, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(android.net.Uri.parse(entry.url).host.orEmpty(), color = secondaryText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
+            }
+
+            if (!wallpaperCredit.isNullOrBlank()) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "Photo by $wallpaperCredit · Pexels",
+                            color = Color.White.copy(alpha = 0.62f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             }

@@ -1,6 +1,7 @@
 package com.apex.browser.data
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -9,22 +10,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.max
+import kotlin.random.Random
 
 /**
- * Random Unsplash home wallpapers, fetched from the Unsplash CDN and cached
- * on disk. Images are decoded downsampled to keep memory bounded, and only
- * the two most recent bitmaps are held in memory. When a fetch fails the UI
- * falls back to a bundled wallpaper, so the home page always has art behind
- * it, including offline.
+ * Unlimited random home wallpapers from Pexels.
+ *
+ * Each seed deterministically derives a search query, page and photo index,
+ * so revisiting a seed shows the same photo, while new random seeds keep
+ * drawing from Pexels' full library instead of a fixed bundled set. The key
+ * arrives via BuildConfig (CI secret / local gradle property); it is never
+ * stored in source control. Without a key — or if Pexels fails — a seeded
+ * Picsum URL keeps the home page random and working offline-first via the
+ * bundled fallback in the UI.
  */
-class WallpaperStore(private val cacheDir: File) {
+class WallpaperStore(
+    private val cacheDir: File,
+    private val apiKey: String
+) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bitmaps = mutableStateMapOf<Int, ImageBitmap>()
+    private val credits = mutableStateMapOf<Int, String>()
     private val inFlight = mutableSetOf<Int>()
 
     init {
@@ -35,68 +46,126 @@ class WallpaperStore(private val cacheDir: File) {
     }
 
     /** Null until resolved; the UI shows a bundled fallback meanwhile. */
-    fun image(index: Int): ImageBitmap? {
-        val normalized = normalize(index)
-        bitmaps[normalized]?.let { return it }
-        if (normalized in inFlight) return null
-        val cached = cachedFile(normalized)
+    fun image(seed: Int): ImageBitmap? {
+        bitmaps[seed]?.let { return it }
+        if (seed in inFlight) return null
+        val cached = cachedFile(seed)
         if (cached.exists() && cached.length() > 0) {
-            inFlight += normalized
+            inFlight += seed
             scope.launch {
                 try {
                     val decoded = withContext(Dispatchers.IO) {
                         runCatching { decodeSampled(cached.readBytes()) }.getOrNull()
                     }
                     if (decoded != null) {
-                        publish(normalized, decoded)
+                        publish(seed, decoded, credit = null)
                         withContext(Dispatchers.IO) {
                             runCatching { cached.setLastModified(System.currentTimeMillis()) }
                         }
                     } else {
                         withContext(Dispatchers.IO) { runCatching { cached.delete() } }
-                        fetchAndPublish(normalized)
+                        fetchAndPublish(seed)
                     }
                 } finally {
-                    withContext(Dispatchers.Main) { inFlight.remove(normalized) }
+                    withContext(Dispatchers.Main) { inFlight.remove(seed) }
                 }
             }
             return null
         }
-        fetchInBackground(normalized)
+        fetchInBackground(seed)
         return null
     }
 
-    private fun fetchInBackground(index: Int) {
-        if (!inFlight.add(index)) return
+    fun credit(seed: Int): String? = credits[seed]
+
+    private fun fetchInBackground(seed: Int) {
+        if (!inFlight.add(seed)) return
         scope.launch {
             try {
-                fetchAndPublish(index)
+                fetchAndPublish(seed)
             } finally {
-                withContext(Dispatchers.Main) { inFlight.remove(index) }
+                withContext(Dispatchers.Main) { inFlight.remove(seed) }
             }
         }
     }
 
-    private suspend fun fetchAndPublish(index: Int) {
-        val bytes = fetch(WALLPAPER_URLS[index]) ?: return
+    private suspend fun fetchAndPublish(seed: Int) {
+        val pexels = if (apiKey.isNotBlank()) fetchPexelsPhoto(seed) else null
+        val url = pexels?.first ?: fallbackUrl(seed)
+        val bytes = fetchBytes(url)
+            ?: if (pexels != null) fetchBytes(fallbackUrl(seed)) else null
+            ?: return
         val decoded = withContext(Dispatchers.IO) { decodeSampled(bytes) } ?: return
         withContext(Dispatchers.IO) {
-            runCatching { cachedFile(index).writeBytes(bytes) }
+            runCatching { cachedFile(seed).writeBytes(bytes) }
         }
-        publish(index, decoded)
+        publish(seed, decoded, credit = pexels?.second)
     }
 
-    private suspend fun publish(index: Int, bitmap: ImageBitmap) {
+    private suspend fun publish(seed: Int, bitmap: ImageBitmap, credit: String?) {
         withContext(Dispatchers.Main) {
-            bitmaps[index] = bitmap
+            bitmaps[seed] = bitmap
+            if (!credit.isNullOrBlank()) credits[seed] = credit
             while (bitmaps.size > MAX_MEMORY_BITMAPS) {
-                val oldest = bitmaps.keys.firstOrNull { it != index } ?: break
+                val oldest = bitmaps.keys.firstOrNull { it != seed } ?: break
                 bitmaps.remove(oldest)
+                credits.remove(oldest)
             }
         }
     }
 
-    private fun fetch(url: String): ByteArray? = runCatching {
+    /** Returns the photo image URL and photographer name for [seed]. */
+    private fun fetchPexelsPhoto(seed: Int): Pair<String, String>? {
+        val random = Random(seed.toLong())
+        repeat(3) {
+            val query = QUERIES[random.nextInt(QUERIES.size)]
+            val page = 1 + random.nextInt(MAX_PAGE)
+            val apiUrl = "https://api.pexels.com/v1/search?query=${Uri.encode(query)}" +
+                "&orientation=portrait&per_page=80&page=$page"
+            val text = fetchText(apiUrl) ?: return null
+            val photos = runCatching { JSONObject(text).optJSONArray("photos") }.getOrNull()
+            if (photos != null && photos.length() > 0) {
+                val photo = photos.optJSONObject(random.nextInt(photos.length())) ?: return@repeat
+                val src = photo.optJSONObject("src") ?: return@repeat
+                val imageUrl = listOf("portrait", "large2x", "large", "original")
+                    .firstNotNullOfOrNull { key ->
+                        src.optString(key).takeIf { it.isNotBlank() }
+                    } ?: return@repeat
+                val photographer = photo.optString("photographer").takeIf { it.isNotBlank() }
+                return imageUrl to (photographer ?: "Pexels")
+            }
+        }
+        return null
+    }
+
+    private fun fallbackUrl(seed: Int): String =
+        "https://picsum.photos/seed/apex-$seed/1440/2560"
+
+    private fun fetchText(url: String): String? = runCatching {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = TIMEOUT_MS
+        connection.readTimeout = TIMEOUT_MS
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("Authorization", apiKey)
+        connection.setRequestProperty("Accept", "application/json")
+        try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+            connection.inputStream.use { stream ->
+                val buffer = ByteArray(MAX_TEXT_BYTES)
+                var read = 0
+                while (read < buffer.size) {
+                    val count = stream.read(buffer, read, buffer.size - read)
+                    if (count <= 0) break
+                    read += count
+                }
+                String(buffer, 0, read, Charsets.UTF_8)
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }.getOrNull()
+
+    private fun fetchBytes(url: String): ByteArray? = runCatching {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
@@ -130,9 +199,7 @@ class WallpaperStore(private val cacheDir: File) {
         while (longest / (sampleSize * 2) >= MAX_DECODED_DIMENSION) {
             sampleSize *= 2
         }
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
     }
 
@@ -143,52 +210,32 @@ class WallpaperStore(private val cacheDir: File) {
         }
     }
 
-    private fun cachedFile(index: Int): File = File(cacheDir, "wallpaper_$index.img")
-
-    private fun normalize(index: Int): Int =
-        floorMod(index, WALLPAPER_URLS.size)
-
-    private fun floorMod(value: Int, modulo: Int): Int {
-        val result = value % modulo
-        return if (result < 0) result + modulo else result
-    }
+    private fun cachedFile(seed: Int): File =
+        File(cacheDir, "wallpaper_${seed.toUInt()}.img")
 
     companion object {
-        val WALLPAPER_URLS: List<String> = listOf(
-            "1506905925346-21bda4d32df4",
-            "1469474968028-56623f02e42e",
-            "1441974231531-c6227db76b6e",
-            "1470071459604-3b5ec3a7fe05",
-            "1519681393784-d120267933ba",
-            "1501785888041-af3ef285b470",
-            "1472214103451-9374bd1c798e",
-            "1507525428034-b723cf961d3e",
-            "1518837695005-2083093ee35b",
-            "1439405326854-014607f694d7",
-            "1493246507139-91e80dad9974",
-            "1476514525535-07fb3b4ae5f1",
-            "1500530855697-b586d89ba3ee",
-            "1499002238440-d264edd596ec",
-            "1518495973542-4542c06a5843",
-            "1447752875215-b2761acb3c5d",
-            "1433086966358-54859d0ed716",
-            "1501594907352-04cda38ebc29",
-            "1483728642387-6c3bdd6c93e5",
-            "1454496522488-7a8e488e8606",
-            "1465146344425-f00d5f5c8f07",
-            "1470252649378-9c29740c9fa8",
-            "1419242902214-272b3f66ee7a",
-            "1531366936337-7c912a4589a7"
-        ).map { id -> "https://images.unsplash.com/photo-$id?auto=format&fit=crop&w=1440&q=80" }
-
-        val WALLPAPER_COUNT: Int = WALLPAPER_URLS.size
-
+        private val QUERIES = listOf(
+            "nature landscape",
+            "mountains",
+            "ocean beach",
+            "forest",
+            "desert",
+            "waterfall",
+            "sunset sky",
+            "city night",
+            "snow mountains",
+            "lake reflection",
+            "dark moody nature",
+            "wildflowers field"
+        )
+        private const val MAX_PAGE = 400
         private const val TIMEOUT_MS = 10_000
-        private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+        private const val MAX_TEXT_BYTES = 1024 * 1024
+        private const val MAX_IMAGE_BYTES = 6 * 1024 * 1024
         private const val MAX_DECODED_DIMENSION = 1600
         private const val MAX_MEMORY_BITMAPS = 2
-        private const val MAX_CACHED_FILES = 36
+        private const val MAX_CACHED_FILES = 48
         private const val USER_AGENT =
-            "Mozilla/5.0 (Android 14; Mobile; rv:126.0) Gecko/126.0 Firefox/126.0"
+            "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"
     }
 }

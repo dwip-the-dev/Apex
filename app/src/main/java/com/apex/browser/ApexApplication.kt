@@ -40,7 +40,9 @@ class ApexApplication : Application() {
 
     val favicons: FaviconStore by lazy { FaviconStore(java.io.File(cacheDir, "favicons")) }
 
-    val wallpapers: WallpaperStore by lazy { WallpaperStore(java.io.File(cacheDir, "wallpapers")) }
+    val wallpapers: WallpaperStore by lazy {
+        WallpaperStore(java.io.File(cacheDir, "wallpapers"), BuildConfig.PEXELS_API_KEY)
+    }
 
     val extensions: ExtensionManager? by lazy<ExtensionManager?> {
         val runtime = engine?.runtime

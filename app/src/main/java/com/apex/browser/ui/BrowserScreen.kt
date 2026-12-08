@@ -169,6 +169,7 @@ private fun BrowserContent(
             !showPage -> {
                 val blocked = viewModel.shieldsStats.value
                 val wallpaperBitmap = viewModel.wallpapers.image(viewModel.wallpaperVariant)
+                val wallpaperCredit = viewModel.wallpapers.credit(viewModel.wallpaperVariant)
                 NewTabPage(
                     bookmarks = bookmarks,
                     history = history,
@@ -181,6 +182,7 @@ private fun BrowserContent(
                     isPrivate = active?.isPrivate == true,
                     wallpaperVariant = viewModel.wallpaperVariant,
                     wallpaperBitmap = wallpaperBitmap,
+                    wallpaperCredit = wallpaperCredit,
                     favicons = viewModel.favicons,
                     onSearch = { viewModel.loadAddress(it) },
                     onOpenBookmark = { viewModel.loadAddress(it) },

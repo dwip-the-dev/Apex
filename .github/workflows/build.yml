@@ -62,6 +62,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build-debug.log
         env:
           GRADLE_OPTS: "-Xmx4g"
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
 
       - name: Publish compact build diagnostics
         if: always()
@@ -92,6 +93,7 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
         env:
           GRADLE_OPTS: "-Xmx2g"
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
 
       - name: Upload Debug APK
         if: success()

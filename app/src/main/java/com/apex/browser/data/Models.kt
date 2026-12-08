@@ -32,7 +32,10 @@ data class DownloadEntry(
     val speedBytesPerSec: Long = 0L,
     val etaSeconds: Long = -1L,
     val mimeType: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    /** Local file for streamed downloads; null for DownloadManager transfers. */
+    val localUri: String? = null,
+    val referer: String? = null
 )
 
 @Serializable
