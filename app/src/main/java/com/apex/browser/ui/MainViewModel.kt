@@ -219,7 +219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var pdfEditorSaving by mutableStateOf(false)
         private set
 
-    fun setPdfEditorSaving(saving: Boolean) {
+    fun updatePdfEditorSaving(saving: Boolean) {
         pdfEditorSaving = saving
     }
 

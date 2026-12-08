@@ -625,7 +625,7 @@ private fun BrowserContent(
                 filePath = path,
                 onClose = { viewModel.closePdfEditor() },
                 onSaved = { viewModel.onPdfEditedSaved(it) },
-                onSavingChanged = { viewModel.setPdfEditorSaving(it) }
+                onSavingChanged = { viewModel.updatePdfEditorSaving(it) }
             )
         }
         viewModel.mediaPermissionPromptUri?.let { uri ->
