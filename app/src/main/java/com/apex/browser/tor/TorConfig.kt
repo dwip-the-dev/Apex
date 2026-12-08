@@ -1,17 +1,25 @@
-package com.apex.browser.data
+package com.apex.browser.tor
 
 /**
- * Pure helpers for the Tor network engine. Tor traffic goes through a
- * SOCKS5 proxy (Orbot by default at 127.0.0.1:9050) with remote DNS, so
- * `.onion` names are resolved by Tor instead of leaking to the local DNS
- * resolver. Bridges are configured inside Orbot (or in a custom Tor
- * daemon's torrc); Apex only needs the SOCKS endpoint.
+ * Pure Tor configuration helpers: SOCKS endpoint validation, `.onion`
+ * detection, and the GeckoView proxy preferences for the network engine.
+ *
+ * Tor traffic goes through a SOCKS5 proxy (Orbot by default at
+ * 127.0.0.1:9050) with remote DNS, so `.onion` names are resolved by Tor
+ * instead of leaking to the local DNS resolver. Bridges are configured
+ * inside Orbot (or in a custom Tor daemon's torrc); Apex only needs the
+ * SOCKS endpoint. See docs/TOR.md.
  */
 object TorConfig {
     const val ORBOT_PACKAGE = "org.torproject.android"
     const val ORBOT_ALPHA_PACKAGE = "org.torproject.androidalpha"
     const val DEFAULT_HOST = "127.0.0.1"
     const val DEFAULT_PORT = 9050
+
+    /** DuckDuckGo's onion service, offered as a one-tap onion shortcut. */
+    const val DUCKDUCKGO_ONION =
+        "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion"
+    const val TOR_CHECK_URL = "https://check.torproject.org"
 
     /** Returns a cleaned host, or null when it cannot be a SOCKS endpoint. */
     fun normalizeHost(raw: String): String? {
@@ -81,5 +89,29 @@ object TorConfig {
         val trimmed = input.trim()
         if (trimmed.contains("://")) return trimmed
         return if (isOnionUrl(trimmed)) "http://$trimmed" else trimmed
+    }
+
+    /**
+     * Gecko TRR (DNS-over-HTTPS) mode: 2 = DoH only, 0 = off. Tor always
+     * wins over DoH — DNS must stay inside the proxy, never leak out.
+     */
+    fun trrMode(dohEnabled: Boolean, torEnabled: Boolean): Int =
+        if (dohEnabled && !torEnabled) 2 else 0
+
+    /**
+     * Gecko `network.proxy.*` preference lines for the runtime config file.
+     * Manual proxy (type 1) + SOCKS5 + remote DNS when Tor is on; type 0
+     * (direct, no proxy) when it is off.
+     */
+    fun geckoProxyPrefs(torEnabled: Boolean, socksHost: String, socksPort: Int): String {
+        if (!torEnabled) return "  network.proxy.type: 0\n"
+        return buildString {
+            append("  network.proxy.type: 1\n")
+            append("  network.proxy.socks: \"$socksHost\"\n")
+            append("  network.proxy.socks_port: $socksPort\n")
+            append("  network.proxy.socks_version: 5\n")
+            append("  network.proxy.socks_remote_dns: true\n")
+            append("  network.proxy.allow_extensions: false\n")
+        }
     }
 }

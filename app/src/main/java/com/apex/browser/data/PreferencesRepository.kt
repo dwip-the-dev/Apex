@@ -2,6 +2,7 @@ package com.apex.browser.data
 
 import android.content.Context
 import com.apex.browser.shields.ShieldStatsWindow
+import com.apex.browser.tor.TorConfig
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

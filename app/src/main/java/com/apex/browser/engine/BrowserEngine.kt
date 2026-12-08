@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.apex.browser.core.BrowserFeatureFlags
 import com.apex.browser.data.AppSettings
+import com.apex.browser.tor.TorConfig
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -134,8 +135,11 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             .setLnaBlockTrackers(true)
             .trustedRecursiveResolverMode(
                 // DoH would leak DNS outside Tor, so Tor always wins.
-                if (initial.dohEnabled && !initial.torEnabled) GeckoRuntimeSettings.TRR_MODE_ONLY
-                else GeckoRuntimeSettings.TRR_MODE_OFF
+                if (TorConfig.trrMode(initial.dohEnabled, initial.torEnabled) == 2) {
+                    GeckoRuntimeSettings.TRR_MODE_ONLY
+                } else {
+                    GeckoRuntimeSettings.TRR_MODE_OFF
+                }
             )
             .trustedRecursiveResolverUri("https://cloudflare-dns.com/dns-query")
             .also {
@@ -530,23 +534,14 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             append("  security.pki.crlite_mode: 2\n")
             // DNS over HTTPS (Cloudflare) when enabled; system DNS otherwise.
             // Tor disables DoH entirely: DNS must stay inside the proxy.
-            append("  network.trr.mode: ${if (s.dohEnabled && !s.torEnabled) 2 else 0}\n")
+            append("  network.trr.mode: ${TorConfig.trrMode(s.dohEnabled, s.torEnabled)}\n")
             append("  network.trr.uri: https://cloudflare-dns.com/dns-query\n")
             append("  network.trr.bootstrapAddress: 1.1.1.1\n")
-            // Network engine: Tor routes every page load through the SOCKS5
-            // proxy (Orbot by default) with remote DNS, so .onion names are
-            // resolved by Tor and never leak to the local resolver. If the
-            // proxy is down, loads fail closed instead of falling back direct.
-            if (s.torEnabled) {
-                append("  network.proxy.type: 1\n")
-                append("  network.proxy.socks: \"${s.torSocksHost}\"\n")
-                append("  network.proxy.socks_port: ${s.torSocksPort}\n")
-                append("  network.proxy.socks_version: 5\n")
-                append("  network.proxy.socks_remote_dns: true\n")
-                append("  network.proxy.allow_extensions: false\n")
-            } else {
-                append("  network.proxy.type: 0\n")
-            }
+            // Network engine (see tor/TorConfig.kt): Tor routes every page
+            // load through the SOCKS5 proxy with remote DNS, so .onion names
+            // are resolved by Tor. If the proxy is down, loads fail closed
+            // instead of falling back direct.
+            append(TorConfig.geckoProxyPrefs(s.torEnabled, s.torSocksHost, s.torSocksPort))
             append("  ui.systemUsesDarkTheme: ${s.forceDarkSites}\n")
             // Bundled unsigned Apex Shield extension
             append("  xpinstall.signatures.required: false\n")

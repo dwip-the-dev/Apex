@@ -1,0 +1,170 @@
+package com.apex.browser.tor
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.apex.browser.data.AppSettings
+import com.apex.browser.data.PreferencesRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlin.system.exitProcess
+
+/**
+ * Owns all Tor-engine state and actions for the browser UI: engine
+ * on/off, the SOCKS endpoint, Orbot control, connection testing, and
+ * the process restart that applies new Gecko proxy preferences.
+ * MainViewModel stays a thin host — the UI talks to this controller.
+ */
+class TorController(
+    private val prefs: PreferencesRepository,
+    private val scope: CoroutineScope,
+    private val currentSettings: () -> AppSettings,
+    private val appliedSnapshot: () -> TorApplied,
+    private val toast: (String) -> Unit
+) {
+    var orbotInstalled by mutableStateOf(false)
+        private set
+    var testing by mutableStateOf(false)
+        private set
+    var statusMessage by mutableStateOf<String?>(null)
+        private set
+    var exitIp by mutableStateOf<String?>(null)
+        private set
+    var confirmed by mutableStateOf(false)
+        private set
+
+    /** True when this process's GeckoView was started with Tor routing. */
+    fun routingApplied(): Boolean = appliedSnapshot().enabled
+
+    /** True when the Tor settings differ from what this process is running. */
+    fun restartPending(): Boolean {
+        val s = currentSettings()
+        val a = appliedSnapshot()
+        if (s.torEnabled != a.enabled) return true
+        return s.torEnabled && (s.torSocksHost != a.socksHost || s.torSocksPort != a.socksPort)
+    }
+
+    fun refreshOrbot(context: Context) {
+        orbotInstalled = OrbotController.isOrbotInstalled(context)
+    }
+
+    fun setEnabled(value: Boolean, context: Context) {
+        scope.launch {
+            prefs.setTorEnabled(value)
+            confirmed = false
+            exitIp = null
+            statusMessage = null
+        }
+        refreshOrbot(context)
+        toast(
+            if (value) {
+                "Tor engine on — start Orbot, then restart Apex to apply routing"
+            } else {
+                "Tor engine off — restart Apex to return to a direct connection"
+            }
+        )
+    }
+
+    fun setSocks(hostRaw: String, portRaw: String) {
+        val host = TorConfig.normalizeHost(hostRaw)
+        val port = TorConfig.normalizePort(portRaw)
+        if (host == null || port == null) {
+            toast("Enter a valid SOCKS host and a port between 1 and 65535")
+            return
+        }
+        scope.launch { prefs.setTorSocks(host, port) }
+        confirmed = false
+        exitIp = null
+        statusMessage = null
+        toast("Tor proxy set to $host:$port — restart Apex to apply")
+    }
+
+    fun startOrbot(context: Context) {
+        refreshOrbot(context)
+        if (!orbotInstalled) {
+            toast("Orbot is not installed — opening its store page")
+            if (!OrbotController.openStorePage(context)) {
+                toast("Install Orbot (org.torproject.android) to use Tor")
+            }
+            return
+        }
+        val sent = OrbotController.requestTorStart(context)
+        statusMessage = if (sent) {
+            "Tor start requested in Orbot. Wait until Orbot says Connected, then test."
+        } else {
+            "Open Orbot and tap Start, then come back and test."
+        }
+        toast(if (sent) "Asked Orbot to start Tor" else "Open Orbot to start Tor")
+    }
+
+    fun openOrbot(context: Context) {
+        refreshOrbot(context)
+        if (!OrbotController.openOrbot(context) && !OrbotController.openStorePage(context)) {
+            toast("Install Orbot (org.torproject.android) to use Tor")
+        }
+    }
+
+    /** Rotates to a fresh Tor circuit (new exit node/IP) via Orbot NEWNYM. */
+    fun newCircuit(context: Context) {
+        refreshOrbot(context)
+        if (!orbotInstalled) {
+            toast("Orbot is not installed — install it to use Tor circuits")
+            return
+        }
+        val sent = OrbotController.requestNewCircuit(context)
+        statusMessage = if (sent) {
+            "New circuit requested. Test again to see the new exit IP."
+        } else {
+            "Open Orbot to build a new circuit."
+        }
+        toast(if (sent) "Requested a new Tor circuit" else "Open Orbot for a new circuit")
+        confirmed = false
+        exitIp = null
+    }
+
+    fun testConnection() {
+        if (testing) return
+        val s = currentSettings()
+        testing = true
+        confirmed = false
+        exitIp = null
+        statusMessage = "Testing ${s.torSocksHost}:${s.torSocksPort}…"
+        scope.launch {
+            val result = TorSocksClient.testSocks(s.torSocksHost, s.torSocksPort)
+            testing = false
+            confirmed = result.torConfirmed
+            exitIp = result.exitIp
+            statusMessage = listOfNotNull(
+                result.message,
+                result.exitIp?.let { "Exit IP: $it" }
+            ).joinToString(" · ")
+        }
+    }
+
+    /**
+     * Restarts the process so GeckoView picks up new network-engine
+     * prefs. The caller persists tab state first (MainViewModel).
+     */
+    fun restart(context: Context) {
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: return
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        val pending = PendingIntent.getActivity(
+            context,
+            RESTART_REQUEST_CODE,
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        alarm?.set(AlarmManager.RTC, System.currentTimeMillis() + 300, pending)
+        exitProcess(0)
+    }
+
+    private companion object {
+        const val RESTART_REQUEST_CODE = 4242
+    }
+}

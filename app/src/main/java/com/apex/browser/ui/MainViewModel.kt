@@ -1,9 +1,7 @@
 package com.apex.browser.ui
 
 import android.Manifest
-import android.app.AlarmManager
 import android.app.Application
-import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -36,9 +34,10 @@ import com.apex.browser.data.AppSettings
 import com.apex.browser.data.DEFAULT_SEARCH_ENGINES
 import com.apex.browser.data.DownloadEntry
 import com.apex.browser.data.OpenTab
-import com.apex.browser.data.TorConfig
+import com.apex.browser.tor.TorConfig
 import com.apex.browser.engine.BrowserEngine
-import com.apex.browser.engine.TorManager
+import com.apex.browser.tor.TorApplied
+import com.apex.browser.tor.TorController
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
 import kotlinx.coroutines.flow.SharingStarted
@@ -161,6 +160,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     val settings = prefs.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    /** Tor network engine: state and actions live in tor/TorController. */
+    val tor = TorController(
+        prefs = prefs,
+        scope = viewModelScope,
+        currentSettings = { settings.value },
+        appliedSnapshot = {
+            TorApplied(
+                enabled = engine?.torApplied ?: false,
+                socksHost = engine?.torSocksHostApplied ?: TorConfig.DEFAULT_HOST,
+                socksPort = engine?.torSocksPortApplied ?: TorConfig.DEFAULT_PORT
+            )
+        },
+        toast = { message -> toast(message) }
+    )
     val bookmarks = prefs.bookmarks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val history = prefs.history.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val downloadsList = combine(prefs.downloads, downloads.liveDownloads) { entries, live ->
@@ -192,19 +206,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var readerData by mutableStateOf<ReaderData?>(null)
-        private set
-
-    // ---- Tor network engine state ----
-
-    var torOrbotInstalled by mutableStateOf(false)
-        private set
-    var torTesting by mutableStateOf(false)
-        private set
-    var torStatusMessage by mutableStateOf<String?>(null)
-        private set
-    var torExitIp by mutableStateOf<String?>(null)
-        private set
-    var torConfirmed by mutableStateOf(false)
         private set
 
     var isFullscreen by mutableStateOf(false)
@@ -506,7 +507,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         input = body,
                         referer = tab?.url
                     )
-                } else if (torRoutingApplied()) {
+                } else if (tor.routingApplied()) {
                     // No Gecko body to stream: a DownloadManager fetch would
                     // bypass Tor. Fail closed rather than leak the real IP.
                     toast("Download blocked under Tor (no direct fetch)")
@@ -903,7 +904,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (url.startsWith("file:", ignoreCase = true)) return
         // Fail closed for .onion: without Tor routing applied, Gecko would
         // send the name to the local DNS resolver and leak the lookup.
-        if (TorConfig.isOnionUrl(url) && !torRoutingApplied()) {
+        if (TorConfig.isOnionUrl(url) && !tor.routingApplied()) {
             toast(
                 if (settings.value.torEnabled) {
                     "Tor is on but not applied yet — restart Apex, then open .onion sites"
@@ -1298,7 +1299,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Android DownloadManager fetches outside GeckoView, so it would
         // bypass the Tor proxy and leak the real IP. Fail closed instead:
         // in-page downloads still stream through Gecko (and therefore Tor).
-        if (torRoutingApplied()) {
+        if (tor.routingApplied()) {
             toast("Tor is on: downloads must start from the page itself so they stay on Tor")
             contextLink = null
             return
@@ -1550,7 +1551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
 
     fun retryDownload(entry: DownloadEntry) {
-        if (torRoutingApplied()) {
+        if (tor.routingApplied()) {
             toast("Tor is on: retries would bypass Tor — open the page and download again")
             return
         }
@@ -1693,130 +1694,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Force dark for sites applies after restarting Apex")
     }
 
-    // ---- Tor network engine ----
-
-    /** True when this process's GeckoView was started with Tor routing. */
-    fun torRoutingApplied(): Boolean = engine?.torApplied == true
-
-    /** True when the Tor settings differ from what this process is running. */
-    fun torRestartPending(): Boolean {
-        val s = settings.value
-        val e = engine ?: return s.torEnabled
-        if (s.torEnabled != e.torApplied) return true
-        return s.torEnabled &&
-            (s.torSocksHost != e.torSocksHostApplied || s.torSocksPort != e.torSocksPortApplied)
-    }
-
-    fun refreshTorInfo(context: Context) {
-        torOrbotInstalled = TorManager.isOrbotInstalled(context)
-    }
-
-    fun setTorEnabled(value: Boolean, context: Context) {
-        viewModelScope.launch {
-            prefs.setTorEnabled(value)
-            torConfirmed = false
-            torExitIp = null
-            torStatusMessage = null
-        }
-        refreshTorInfo(context)
-        toast(
-            if (value) {
-                "Tor engine on — start Orbot, then restart Apex to apply routing"
-            } else {
-                "Tor engine off — restart Apex to return to a direct connection"
-            }
-        )
-    }
-
-    fun setTorSocks(hostRaw: String, portRaw: String) {
-        val host = TorConfig.normalizeHost(hostRaw)
-        val port = TorConfig.normalizePort(portRaw)
-        if (host == null || port == null) {
-            toast("Enter a valid SOCKS host and a port between 1 and 65535")
-            return
-        }
-        viewModelScope.launch { prefs.setTorSocks(host, port) }
-        torConfirmed = false
-        torExitIp = null
-        torStatusMessage = null
-        toast("Tor proxy set to $host:$port — restart Apex to apply")
-    }
-
-    fun startOrbot(context: Context) {
-        refreshTorInfo(context)
-        if (!torOrbotInstalled) {
-            toast("Orbot is not installed — opening its store page")
-            openOrbotStorePage(context)
-            return
-        }
-        val sent = TorManager.requestTorStart(context)
-        torStatusMessage = if (sent) {
-            "Tor start requested in Orbot. Wait until Orbot says Connected, then test."
-        } else {
-            "Open Orbot and tap Start, then come back and test."
-        }
-        toast(if (sent) "Asked Orbot to start Tor" else "Open Orbot to start Tor")
-    }
-
-    fun openOrbot(context: Context) {
-        refreshTorInfo(context)
-        val intent = TorManager.orbotLaunchIntent(context)
-        if (intent == null) {
-            openOrbotStorePage(context)
-            return
-        }
-        runCatching { context.startActivity(intent) }
-            .onFailure { toast("Couldn't open Orbot") }
-    }
-
-    private fun openOrbotStorePage(context: Context) {
-        val market = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("market://details?id=${TorConfig.ORBOT_PACKAGE}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val web = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("https://play.google.com/store/apps/details?id=${TorConfig.ORBOT_PACKAGE}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(market) }
-            .recoverCatching { context.startActivity(web) }
-            .onFailure { toast("Install Orbot (org.torproject.android) to use Tor") }
-    }
-
-    fun testTorConnection() {
-        if (torTesting) return
-        val s = settings.value
-        torTesting = true
-        torConfirmed = false
-        torExitIp = null
-        torStatusMessage = "Testing ${s.torSocksHost}:${s.torSocksPort}…"
-        viewModelScope.launch {
-            val result = TorManager.testSocks(s.torSocksHost, s.torSocksPort)
-            torTesting = false
-            torConfirmed = result.torConfirmed
-            torExitIp = result.exitIp
-            torStatusMessage = listOfNotNull(
-                result.message,
-                result.exitIp?.let { "Exit IP: $it" }
-            ).joinToString(" · ")
-        }
-    }
-
-    /** Restarts the process so GeckoView picks up new network-engine prefs. */
+    /** Persists tabs, then restarts the process to apply engine prefs. */
     fun restartApp(context: Context) {
         persistTabs()
-        val intent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        }
-        val pending = PendingIntent.getActivity(
-            context,
-            RESTART_REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        alarm?.set(AlarmManager.RTC, System.currentTimeMillis() + 300, pending)
-        Runtime.getRuntime().exitProcess(0)
+        tor.restart(context)
     }
 
     fun resetShieldsStatistics() = shields.reset()
@@ -1940,6 +1821,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val CRASH_WINDOW_MS = 60_000L
         private const val MAX_AUTO_CRASH_RELOADS = 2
         private const val MAX_CLOSED_TABS = 10
-        private const val RESTART_REQUEST_CODE = 4242
     }
 }

@@ -1,4 +1,4 @@
-package com.apex.browser.data
+package com.apex.browser.tor
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,5 +65,21 @@ class TorConfigTest {
         assertEquals("example.com", TorConfig.hostOf("https://user@example.com:8443/a?b=c"))
         assertEquals("example.com", TorConfig.hostOf("example.com:8080/x"))
         assertEquals("abc.onion", TorConfig.hostOf("http://abc.onion"))
+    }
+
+    @Test
+    fun geckoProxyPrefsSwitchBetweenTorAndDirect() {
+        val tor = TorConfig.geckoProxyPrefs(true, "127.0.0.1", 9050)
+        assertTrue(tor.contains("network.proxy.type: 1"))
+        assertTrue(tor.contains("network.proxy.socks_port: 9050"))
+        assertTrue(tor.contains("socks_remote_dns: true"))
+        assertEquals("  network.proxy.type: 0\n", TorConfig.geckoProxyPrefs(false, "127.0.0.1", 9050))
+    }
+
+    @Test
+    fun torAlwaysWinsOverDoh() {
+        assertEquals(2, TorConfig.trrMode(dohEnabled = true, torEnabled = false))
+        assertEquals(0, TorConfig.trrMode(dohEnabled = true, torEnabled = true))
+        assertEquals(0, TorConfig.trrMode(dohEnabled = false, torEnabled = false))
     }
 }

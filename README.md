@@ -12,6 +12,7 @@ Apex is an independent, privacy-focused web browser for Android built on Mozilla
 - 🍪 **Cookie Protection** - Third-party cookie isolation and per-site controls
 - 🔐 **HTTPS-Only Mode** - Automatic HTTPS upgrades with clear warnings
 - 🌐 **Secure DNS** - DNS-over-HTTPS support (Cloudflare, Google, Quad9, custom)
+- 🧅 **Tor Network Engine** - Optional SOCKS routing via Orbot with remote DNS, `.onion` support, fail-closed privacy (see [docs/TOR.md](docs/TOR.md))
 - 🎨 **Material 3 Design** - Deep graphite theme, off-white typography, minimal visual noise
 - 📱 **Modern Android** - Jetpack Compose, Kotlin, Edge-to-edge, Adaptive layouts
 - 💾 **Local-First** - No accounts, no telemetry, no cloud sync by default

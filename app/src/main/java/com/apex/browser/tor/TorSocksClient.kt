@@ -1,68 +1,22 @@
-package com.apex.browser.engine
+package com.apex.browser.tor
 
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import com.apex.browser.data.TorConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 
-data class TorTestResult(
-    val reachable: Boolean,
-    /** Tor Project check confirmed this SOCKS endpoint exits through Tor. */
-    val torConfirmed: Boolean = false,
-    val exitIp: String? = null,
-    val message: String = ""
-)
-
 /**
- * Talks to Orbot (the standard Tor daemon app on Android): launches it,
- * asks it to start Tor, and verifies a SOCKS5 endpoint really exits
- * through Tor. Bridges (obfs4/snowflake/meek) and circuit building are
- * Orbot's job; Apex just routes GeckoView through its SOCKS port.
+ * Verifies a SOCKS5 endpoint really exits through Tor: SOCKS5 greeting,
+ * CONNECT to check.torproject.org by domain name (remote DNS, the same
+ * way `.onion` names are resolved), then the Tor check API for the exit
+ * IP. A reachable proxy that is not Tor is reported as such — never
+ * silently treated as a success.
  */
-object TorManager {
+object TorSocksClient {
 
-    fun isOrbotInstalled(context: Context): Boolean {
-        val pm = context.packageManager
-        return listOf(TorConfig.ORBOT_PACKAGE, TorConfig.ORBOT_ALPHA_PACKAGE).any { pkg ->
-            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
-        }
-    }
-
-    fun orbotLaunchIntent(context: Context): Intent? {
-        val pm = context.packageManager
-        for (pkg in listOf(TorConfig.ORBOT_PACKAGE, TorConfig.ORBOT_ALPHA_PACKAGE)) {
-            pm.getLaunchIntentForPackage(pkg)?.let { return it }
-        }
-        return null
-    }
-
-    /**
-     * Asks Orbot to start Tor via its documented broadcast action. Returns
-     * false when Orbot is not installed; the user can always open Orbot
-     * and press Start (or enable "Start on boot" / VPN-less proxy mode).
-     */
-    fun requestTorStart(context: Context): Boolean {
-        if (!isOrbotInstalled(context)) return false
-        val intent = Intent("org.torproject.android.intent.ACTION_START").apply {
-            setPackage(TorConfig.ORBOT_PACKAGE)
-            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
-        }
-        return runCatching {
-            context.sendBroadcast(intent)
-            true
-        }.getOrDefault(false)
-    }
-
-    /**
-     * SOCKS5 handshake + CONNECT to check.torproject.org, then asks the
-     * Tor check API for the exit IP. Remote DNS is used (hostname is sent
-     * to the proxy), so this also proves `.onion`-style resolution works.
-     */
     suspend fun testSocks(host: String, port: Int): TorTestResult = withContext(Dispatchers.IO) {
         val socket = Socket()
         try {
@@ -137,16 +91,16 @@ object TorManager {
         }
     }
 
-    private fun readFully(input: java.io.InputStream, buffer: ByteArray) {
+    private fun readFully(input: InputStream, buffer: ByteArray) {
         var offset = 0
         while (offset < buffer.size) {
             val read = input.read(buffer, offset, buffer.size - offset)
-            if (read < 0) throw java.io.EOFException("proxy closed the connection")
+            if (read < 0) throw EOFException("proxy closed the connection")
             offset += read
         }
     }
 
-    private fun readUpTo(input: java.io.InputStream, limit: Int): ByteArray {
+    private fun readUpTo(input: InputStream, limit: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val chunk = ByteArray(4096)
         while (out.size() < limit) {

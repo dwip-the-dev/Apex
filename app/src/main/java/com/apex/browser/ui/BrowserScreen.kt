@@ -309,7 +309,7 @@ private fun BrowserContent(
                                         panel = BrowserPanel.SHIELDS
                                     },
                                     shieldsEnabled = settings.shieldsEnabled && settings.blockTrackers,
-                                    torActive = settings.torEnabled && viewModel.torRoutingApplied(),
+                                    torActive = settings.torEnabled && viewModel.tor.routingApplied(),
                                     isLoading = active.isLoading,
                                     isSecure = active.isSecure,
                                     progress = active.progress,
