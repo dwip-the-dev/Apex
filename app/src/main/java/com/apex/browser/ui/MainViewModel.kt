@@ -79,6 +79,12 @@ class BrowserTab(
     var userLanguage: String? = null
     /** Latest serialized Gecko session state (history, scroll, forms). */
     var savedState: String? = null
+    var translationOffered by mutableStateOf(false)
+    var translationBubbleDismissed by mutableStateOf(false)
+    var selectionText by mutableStateOf<String?>(null)
+    var selectionActions by mutableStateOf<Set<String>>(emptySet())
+    var selectionPerformer: ((String) -> Unit)? = null
+    var selectionHide: (() -> Unit)? = null
 }
 
 /** A recently closed tab that can be reopened. */
@@ -142,6 +148,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Set when a download notification asked to open the downloads screen. */
     var downloadsPanelRequested by mutableStateOf(false)
+        private set
+
+    /** Local PDF file currently open in the editor, if any. */
+    var editingPdfPath by mutableStateOf<String?>(null)
         private set
 
     var isFullscreen by mutableStateOf(false)
@@ -304,6 +314,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.isPullRefreshing = false
                         it.isTranslated = false
                         it.detectedLanguage = null
+                        it.translationOffered = false
+                        it.translationBubbleDismissed = false
+                        it.selectionText = null
+                        it.selectionActions = emptySet()
+                        it.selectionPerformer = null
+                        it.selectionHide = null
                     }
                     it.url = if (location == "about:blank") "" else location
                     it.isSecure = location.startsWith("https://")
@@ -328,6 +344,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onSessionState(state: String?) {
                 if (!state.isNullOrBlank()) tab?.savedState = state
+            }
+
+            override fun onTranslationOffer() {
+                tab?.let {
+                    it.translationOffered = true
+                    it.translationBubbleDismissed = false
+                }
+            }
+
+            override fun onSelectionChanged(
+                text: String,
+                actions: Set<String>,
+                perform: (String) -> Unit,
+                hide: () -> Unit
+            ) {
+                tab?.let {
+                    it.selectionText = text
+                    it.selectionActions = actions
+                    it.selectionPerformer = perform
+                    it.selectionHide = hide
+                }
+            }
+
+            override fun onSelectionHidden() {
+                tab?.let {
+                    it.selectionText = null
+                    it.selectionActions = emptySet()
+                    it.selectionPerformer = null
+                    it.selectionHide = null
+                }
             }
 
             override fun onProgress(progress: Int) {
@@ -850,6 +896,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun dismissTranslationOffer() {
+        activeTab?.translationBubbleDismissed = true
+    }
+
+    fun performSelectionAction(action: String) {
+        runCatching { activeTab?.selectionPerformer?.invoke(action) }
+    }
+
+    fun hideSelection() {
+        runCatching { activeTab?.selectionHide?.invoke() }
+    }
+
+    fun searchSelection() {
+        val text = activeTab?.selectionText?.trim().orEmpty()
+        if (text.isEmpty()) return
+        hideSelection()
+        newTab()
+        loadAddress(text)
+    }
+
+    fun shareSelectionText() {
+        val text = activeTab?.selectionText?.trim().orEmpty()
+        if (text.isEmpty()) return
+        hideSelection()
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, "Share selection"))
+        }
+    }
+
     fun toggleDesktopMode() {
         val tab = activeTab ?: return
         val desktop = !tab.desktopMode
@@ -1323,6 +1403,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (started != null) {
             toast("Download restarted")
         }
+    }
+
+    fun openPdfEditorForUrl(url: String) {
+        val tab = activeTab ?: return
+        val clean = url.substringBefore('?').substringBefore('#')
+        if (!clean.endsWith(".pdf", ignoreCase = true)) {
+            toast("Open a PDF first")
+            return
+        }
+        viewModelScope.launch {
+            val copied = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(app.cacheDir, "pdfs").apply { mkdirs() }
+                    val name = clean.substringAfterLast('/').ifBlank { "document.pdf" }
+                        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    val target = java.io.File(dir, name)
+                    val connection = java.net.URL(url).openConnection()
+                        as java.net.HttpURLConnection
+                    connection.setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"
+                    )
+                    if (tab.url.isNotBlank()) {
+                        connection.setRequestProperty("Referer", tab.url)
+                    }
+                    connection.inputStream.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    target.absolutePath
+                }.getOrNull()
+            }
+            if (copied != null) {
+                editingPdfPath = copied
+            } else {
+                toast("Couldn't download this PDF for editing")
+            }
+        }
+    }
+
+    fun openPdfEditorForDownload(entry: DownloadEntry) {
+        viewModelScope.launch {
+            val copied = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val uri = entry.localUri?.let { Uri.parse(it) }
+                        ?: (app.getSystemService(android.app.DownloadManager::class.java) as? android.app.DownloadManager)
+                            ?.getUriForDownloadedFile(entry.systemId)
+                        ?: return@runCatching null
+                    val dir = java.io.File(app.cacheDir, "pdfs").apply { mkdirs() }
+                    val target = java.io.File(dir, entry.fileName)
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } ?: return@runCatching null
+                    target.absolutePath
+                }.getOrNull()
+            }
+            if (copied != null) {
+                editingPdfPath = copied
+            } else {
+                toast("Couldn't open this PDF for editing")
+            }
+        }
+    }
+
+    fun closePdfEditor() {
+        editingPdfPath = null
+    }
+
+    fun onPdfEditedSaved(name: String) {
+        editingPdfPath = null
+        toast("Saved to Downloads/$name")
     }
 
     fun requestDownloadsPanel() {

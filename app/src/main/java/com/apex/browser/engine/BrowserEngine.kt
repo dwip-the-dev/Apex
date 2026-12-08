@@ -33,6 +33,14 @@ interface SessionListener {
         userLang: String?
     ) {}
     fun onSessionState(state: String?) {}
+    fun onTranslationOffer() {}
+    fun onSelectionChanged(
+        text: String,
+        actions: Set<String>,
+        perform: (String) -> Unit,
+        hide: () -> Unit
+    ) {}
+    fun onSelectionHidden() {}
     fun onTrackerBlocked(url: String) {}
     fun onDownload(response: WebResponse) {}
     fun onFullscreen(fullscreen: Boolean) {}
@@ -107,11 +115,28 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         val settings = GeckoRuntimeSettings.Builder()
             .javaScriptEnabled(true)
             .aboutConfigEnabled(false)
+            .remoteDebuggingEnabled(false)
             .consoleOutput(false)
             .debugLogging(false)
             .webFontsEnabled(initial.webFontsEnabled)
             .automaticFontSizeAdjustment(true)
             .forceUserScalableEnabled(true)
+            .inputAutoZoomEnabled(false)
+            .webManifest(true)
+            .crashPullNeverShowAgain(true)
+            .setLnaEnabled(true)
+            .setLnaBlocking(true)
+            .setLnaBlockTrackers(true)
+            .trustedRecursiveResolverMode(
+                if (initial.dohEnabled) GeckoRuntimeSettings.TRR_MODE_ONLY
+                else GeckoRuntimeSettings.TRR_MODE_OFF
+            )
+            .trustedRecursiveResolverUri("https://cloudflare-dns.com/dns-query")
+            .also {
+                if (!initial.httpsOnly) {
+                    it.allowInsecureConnections(GeckoRuntimeSettings.ALLOW_ALL)
+                }
+            }
             .extensionsProcessEnabled(true)
             .globalPrivacyControlEnabled(true)
             .preferredColorScheme(
@@ -216,8 +241,34 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             }
         }
 
+        session.selectionActionDelegate =
+            object : GeckoSession.SelectionActionDelegate {
+                override fun onShowActionRequest(
+                    session: GeckoSession,
+                    selection: GeckoSession.SelectionActionDelegate.Selection
+                ) {
+                    val perform: (String) -> Unit = { action ->
+                        runCatching { selection.execute(action) }
+                    }
+                    val hide: () -> Unit = { runCatching { selection.hide() } }
+                    listener.onSelectionChanged(
+                        text = selection.text,
+                        actions = selection.availableActions.toSet(),
+                        perform = perform,
+                        hide = hide
+                    )
+                }
+
+                override fun onHideAction(session: GeckoSession, reason: Int) {
+                    listener.onSelectionHidden()
+                }
+            }
+
         session.setTranslationsSessionDelegate(
             object : TranslationsController.SessionTranslation.Delegate {
+                override fun onOfferTranslate(session: GeckoSession) {
+                    listener.onTranslationOffer()
+                }
                 override fun onTranslationStateChange(
                     session: GeckoSession,
                     translationState: TranslationsController.SessionTranslation.TranslationState?

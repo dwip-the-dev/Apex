@@ -65,7 +65,8 @@ fun DownloadsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                         onOpen = { viewModel.openDownload(entry) },
                         onCancel = { viewModel.cancelDownload(entry) },
                         onRetry = { viewModel.retryDownload(entry) },
-                        onRemove = { viewModel.removeDownload(entry) }
+                        onRemove = { viewModel.removeDownload(entry) },
+                        onEditPdf = { viewModel.openPdfEditorForDownload(entry) }
                     )
                 }
                 item { Spacer(Modifier.height(12.dp)) }
@@ -80,7 +81,8 @@ private fun DownloadRow(
     onOpen: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onEditPdf: () -> Unit = {}
 ) {
     val status = entry.status
     val isActive = status == ApexDownloadManager.STATUS_QUEUED ||
@@ -159,8 +161,17 @@ private fun DownloadRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (status) {
-                    ApexDownloadManager.STATUS_COMPLETED -> TextButton(onClick = onOpen) {
-                        Text("Open")
+                    ApexDownloadManager.STATUS_COMPLETED -> {
+                        TextButton(onClick = onOpen) {
+                            Text("Open")
+                        }
+                        if (entry.mimeType?.contains("pdf", ignoreCase = true) == true ||
+                            entry.fileName.endsWith(".pdf", ignoreCase = true)
+                        ) {
+                            TextButton(onClick = onEditPdf) {
+                                Text("Edit")
+                            }
+                        }
                     }
                     ApexDownloadManager.STATUS_FAILED,
                     ApexDownloadManager.STATUS_CANCELLED -> TextButton(onClick = onRetry) {

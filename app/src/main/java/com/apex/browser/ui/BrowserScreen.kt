@@ -12,6 +12,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +26,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -70,6 +77,7 @@ import com.apex.browser.ui.theme.ApexTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
 @Composable
@@ -313,6 +321,87 @@ private fun BrowserContent(
                     ) {
                         GeckoViewHost(viewModel = viewModel, tab = active)
                         if (!viewModel.findBarVisible &&
+                            active.translationOffered &&
+                            !active.translationBubbleDismissed &&
+                            !active.isTranslated
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                tonalElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Translate this page?",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Spacer(Modifier.size(4.dp))
+                                    TextButton(onClick = { viewModel.toggleTranslatePage() }) {
+                                        Text("Translate")
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.dismissTranslationOffer() },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, "Dismiss", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                        if (!viewModel.findBarVisible && active.selectionActions.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                tonalElevation = 6.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 16.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val selectionActions = listOf(
+                                        GeckoSession.SelectionActionDelegate.ACTION_COPY to "Copy",
+                                        GeckoSession.SelectionActionDelegate.ACTION_CUT to "Cut",
+                                        GeckoSession.SelectionActionDelegate.ACTION_PASTE to "Paste",
+                                        GeckoSession.SelectionActionDelegate.ACTION_PASTE_AS_PLAIN_TEXT to "Paste plain",
+                                        GeckoSession.SelectionActionDelegate.ACTION_DELETE to "Delete",
+                                        GeckoSession.SelectionActionDelegate.ACTION_SELECT_ALL to "Select all",
+                                        GeckoSession.SelectionActionDelegate.ACTION_COLLAPSE_TO_START to "To start",
+                                        GeckoSession.SelectionActionDelegate.ACTION_COLLAPSE_TO_END to "To end",
+                                        GeckoSession.SelectionActionDelegate.ACTION_UNSELECT to "Done"
+                                    )
+                                    for ((action, label) in selectionActions) {
+                                        if (active.selectionActions.contains(action)) {
+                                            TextButton(
+                                                onClick = { viewModel.performSelectionAction(action) }
+                                            ) {
+                                                Text(label)
+                                            }
+                                        }
+                                    }
+                                    if (!active.selectionText.isNullOrBlank()) {
+                                        TextButton(onClick = { viewModel.searchSelection() }) {
+                                            Text("Search")
+                                        }
+                                        TextButton(onClick = { viewModel.shareSelectionText() }) {
+                                            Text("Share")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!viewModel.findBarVisible &&
                             (active.pullRefreshProgress > 0f || active.isPullRefreshing)
                         ) {
                             Surface(
@@ -452,6 +541,13 @@ private fun BrowserContent(
             }
         }
 
+        viewModel.editingPdfPath?.let { path ->
+            PdfEditorScreen(
+                filePath = path,
+                onClose = { viewModel.closePdfEditor() },
+                onSaved = { viewModel.onPdfEditedSaved(it) }
+            )
+        }
         viewModel.mediaPermissionPromptUri?.let { uri ->
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { viewModel.resolveMediaPermission(false) },

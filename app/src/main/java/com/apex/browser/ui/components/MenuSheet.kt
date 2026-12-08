@@ -145,6 +145,10 @@ fun MenuSheet(
         RowAction("Sign PDF", Icons.Default.Build) {
             showSignDialog = true
         },
+        RowAction("Edit PDF", Icons.Default.Build) {
+            viewModel.openPdfEditorForUrl(viewModel.activeTab?.url.orEmpty())
+            onDismiss()
+        },
         RowAction("Add to home screen", Icons.Default.Home) {
             viewModel.addToHomeScreen(context)
             onDismiss()
