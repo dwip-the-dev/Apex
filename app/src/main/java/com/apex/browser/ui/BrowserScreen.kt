@@ -117,7 +117,11 @@ private fun BrowserContent(
     var addressFocused by remember { mutableStateOf(false) }
     var showSuggestions by remember { mutableStateOf(false) }
 
-    val addressDisplay = if (addressFocused) addressText else {
+    val addressDisplay = if (addressText.startsWith("apex://", ignoreCase = true)) {
+        addressText
+    } else if (addressFocused) {
+        addressText
+    } else {
         android.net.Uri.parse(addressText).host ?: addressText.removePrefix("https://").removePrefix("http://")
     }
 
@@ -193,7 +197,9 @@ private fun BrowserContent(
             viewModel.isFullscreen -> viewModel.exitFullscreen()
             active?.canGoBack == true -> viewModel.goBack()
             active != null && viewModel.tabs.size > 1 -> viewModel.closeTab(active)
-            showPage -> viewModel.goHome()
+            apexPageFor(active?.url) == ApexPage.TOOLS ||
+                apexPageFor(active?.url) == ApexPage.GAMES -> viewModel.loadAddress("apex://home")
+            showPage && apexPageFor(active?.url) == ApexPage.NONE -> viewModel.goHome()
             else -> onExit()
         }
     }
@@ -205,7 +211,14 @@ private fun BrowserContent(
                 EngineError(viewModel.engineError!!)
             }
 
-            !showPage -> {
+            !showPage || apexPageFor(active?.url) != ApexPage.NONE -> {
+                when (apexPageFor(active?.url)) {
+                    ApexPage.TOOLS -> ApexToolsPage(
+                        onOpenPdfUrl = { viewModel.openPdfEditorForUrl(it) },
+                        onNavigate = { viewModel.loadAddress(it) }
+                    )
+                    ApexPage.GAMES -> ApexGamesPage()
+                    else -> {
                 val blocked = viewModel.shieldsStats.value
                 val wallpaperBitmap = viewModel.wallpapers.image(viewModel.wallpaperVariant)
                 val wallpaperCredit = viewModel.wallpapers.credit(viewModel.wallpaperVariant)
@@ -234,8 +247,11 @@ private fun BrowserContent(
                     onMenu = { showMenu = true },
                     onAddShortcut = { panel = BrowserPanel.BOOKMARKS },
                     onRemoveBookmark = { viewModel.removeBookmark(it) },
-                    onRefreshHome = { viewModel.rotateWallpaper() }
+                    onRefreshHome = { viewModel.rotateWallpaper() },
+                    onOpenInternal = { viewModel.loadAddress(it) }
                 )
+                    }
+                }
             }
 
             active != null -> {

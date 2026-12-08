@@ -111,7 +111,13 @@ class MainActivity : ComponentActivity() {
             viewModel.requestDownloadsPanel()
         }
         if (intent?.action == Intent.ACTION_VIEW) {
-            intent.dataString?.let { viewModel.loadAddress(it) }
+            val data = intent.dataString ?: return
+            // Only web and internal schemes may arrive via deep links;
+            // file:, javascript:, data: and friends are refused here.
+            val scheme = data.substringBefore(':').lowercase()
+            if (scheme in setOf("http", "https", "apex")) {
+                viewModel.loadAddress(data)
+            }
         }
     }
 }

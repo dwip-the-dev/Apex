@@ -216,7 +216,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     created.url = savedTab.url
                     created.savedState = savedTab.state.takeIf { it.isNotBlank() }
                     created.title = savedTab.url.substringAfter("://").substringBefore('/').ifBlank { "New Tab" }
-                    if (index == activeIndex && (savedTab.url.isNotBlank() || created.savedState != null)) {
+                    if (index == activeIndex &&
+                        apexPageFor(savedTab.url) == ApexPage.NONE &&
+                        (savedTab.url.isNotBlank() || created.savedState != null)
+                    ) {
                         loadOrRestore(created)
                     }
                 }
@@ -307,6 +310,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onLocation(location: String) {
                 tab?.let {
+                    // Internal apex:// pages clear the web view to about:blank;
+                    // never let that erase the apex:// URL being displayed.
+                    if (location == "about:blank" && it.url.startsWith("apex://", ignoreCase = true)) {
+                        return@let
+                    }
                     // Keep the native new-tab page visible for empty documents.
                     if (location != "about:blank" && location != it.url) {
                         it.scrollY = 0
@@ -769,8 +777,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tab = activeTab ?: return
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
-        if (trimmed.equals("apex://newtab", ignoreCase = true)) {
-            loadHomepage(tab)
+        canonicalApexUrl(trimmed)?.let { canonical ->
+            navigateInternal(tab, canonical)
             return
         }
         val url = normalizeInput(trimmed)
@@ -778,8 +786,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadUrl(tab, url)
     }
 
+    /** Shows a native apex:// page (home/tools/games) in this tab. */
+    private fun navigateInternal(tab: BrowserTab, canonical: String) {
+        tab.url = canonical
+        tab.title = when (apexPageFor(canonical)) {
+            ApexPage.TOOLS -> "Tools"
+            ApexPage.GAMES -> "Games"
+            else -> "New Tab"
+        }
+        tab.scrollY = 0
+        tab.pullRefreshProgress = 0f
+        tab.isPullRefreshing = false
+        tab.isTranslated = false
+        tab.detectedLanguage = null
+        tab.translationOffered = false
+        tab.translationBubbleDismissed = false
+        tab.selectionText = null
+        tab.selectionActions = emptySet()
+        tab.selectionPerformer = null
+        tab.selectionHide = null
+        tab.loadedOnce = false
+        tab.discarded = false
+        runCatching {
+            if (tab.session.isOpen) tab.session.loadUri("about:blank")
+        }
+        persistTabs()
+    }
+
     /** Restores full session state (history/scroll/forms) when available. */
     private fun loadOrRestore(tab: BrowserTab) {
+        if (apexPageFor(tab.url) != ApexPage.NONE) return
         val state = tab.savedState
         if (!state.isNullOrBlank()) {
             val restored = runCatching {
@@ -798,6 +834,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadUrl(tab: BrowserTab, url: String) {
+        // Internal apex:// pages are native Compose screens, never Gecko
+        // loads; file:// is refused outright (local-file disclosure guard).
+        if (url.startsWith("apex://", ignoreCase = true)) {
+            runCatching {
+                if (tab.session.isOpen) tab.session.loadUri("about:blank")
+            }
+            return
+        }
+        if (url.startsWith("file:", ignoreCase = true)) return
         // A popup session belongs to Gecko until it opens it.
         if (tab.awaitingGeckoOpen && !tab.session.isOpen) return
         val target = if (settings.value.httpsOnly && url.startsWith("http://", ignoreCase = true)) {
@@ -946,6 +991,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadHomepage(tab: BrowserTab) {
         val home = settings.value.homepage
+        canonicalApexUrl(home)?.let { canonical ->
+            navigateInternal(tab, canonical)
+            return
+        }
         if (home.isBlank() || home == "apex://newtab") {
             tab.url = ""
             tab.title = "New Tab"
@@ -958,13 +1007,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun normalizeInput(input: String): String {
-        if (input.equals("apex://newtab", true)) return "about:blank"
+        canonicalApexUrl(input)?.let { return it }
         if (input.startsWith("http://", true) ||
             input.startsWith("https://", true) ||
-            input.startsWith("about:", true) ||
-            input.startsWith("file:", true)
+            input.startsWith("about:", true)
         ) {
             return input
+        }
+        // Local files and non-web schemes are never loaded from typed input
+        // or deep links; treat them as search queries instead.
+        val hasForeignScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(input)
+        if (hasForeignScheme) {
+            val template = searchEngines.value
+                .firstOrNull { it.id == settings.value.defaultSearchEngineId }
+                ?.searchUrl
+                ?: "https://duckduckgo.com/?q=%s"
+            return template.replace("%s", Uri.encode(input))
         }
 
         val looksLikeHost = !input.contains(' ') &&
