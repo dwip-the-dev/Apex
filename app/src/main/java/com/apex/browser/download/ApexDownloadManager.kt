@@ -255,7 +255,6 @@ class ApexDownloadManager(
                     DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR
                 )
                 val totalIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-                val mimeIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MIME_TYPE)
                 while (cursor.moveToNext()) {
                     val systemId = cursor.getLong(idIndex)
                     rows[systemId] = Row(
@@ -263,7 +262,7 @@ class ApexDownloadManager(
                         reason = cursor.getInt(reasonIndex),
                         downloadedBytes = cursor.getLong(downloadedIndex),
                         totalBytes = cursor.getLong(totalIndex),
-                        mimeType = cursor.getString(mimeIndex)
+                        mimeType = null
                     )
                 }
             }
