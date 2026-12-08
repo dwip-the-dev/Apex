@@ -201,10 +201,10 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
             override fun onSessionStateChange(
                 session: GeckoSession,
-                state: GeckoSession.SessionState?
+                state: GeckoSession.SessionState
             ) {
                 // Serialized history/scroll/form state for full tab restore.
-                runCatching { state?.toString() }
+                runCatching { state.toString() }
                     .getOrNull()
                     ?.let { listener.onSessionState(it) }
             }
