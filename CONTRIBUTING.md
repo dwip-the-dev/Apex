@@ -23,9 +23,11 @@ Requirements: JDK 21, Android SDK platform 37.2 + build-tools 37.0.0.
 
 Notes:
 
-- CI (`.github/workflows/build.yml`) is the compile gate for most
-  environments; it fetches GeckoView, builds Snowflake (best-effort), fetches
-  tor/obfs4 into `jniLibs`, builds, and runs unit tests.
+- Local builds are the default gate (see `docs/LOCAL_BUILD.md` and
+  `scripts/setup-local.sh`). CI (`.github/workflows/build.yml`) is
+  **manual-only** — trigger it from the Actions tab when you want a
+  distributable APK; it fetches GeckoView, builds Snowflake (best-effort),
+  fetches tor/obfs4 into `jniLibs`, builds, and runs unit tests.
 - Stable signing uses the committed encrypted `app/signing.p12` when the
   `KEYSTORE_PASSWORD` secret/env is present (see README → CI secrets).
   **Never commit passwords or API keys.** If you see a password prompt in a

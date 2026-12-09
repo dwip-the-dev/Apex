@@ -1,10 +1,10 @@
 name: Build Apex APK
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  # Manual-only builds by maintainer choice: pushes/PRs do not burn CI
+  # minutes. Maintainer triggers via Actions tab -> Run workflow
+  # (or: gh workflow run build.yml). Local builds are the default gate
+  # now — see docs/LOCAL_BUILD.md.
   workflow_dispatch:
 
 permissions:

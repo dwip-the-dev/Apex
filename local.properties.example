@@ -1,0 +1,3 @@
+# Copy to local.properties and set sdk.dir (machine-local, gitignored).
+# scripts/setup-local.sh writes this for you.
+sdk.dir=/absolute/path/to/android-sdk

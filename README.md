@@ -180,12 +180,12 @@ no whitespace/control characters) before anything loads.
 `apex://games` is a card list; tapping a card opens that game's own page
 (Back returns to the list).
 
-- **Built-in (Kotlin):** Dino Runner, Aim Trainer.
 - **Drop-in HTML games:** put a self-contained folder at
   `app/src/main/assets/games/<folder>/index.html` (+ local CSS/JS/assets) and
   rebuild — it appears automatically, titled from its `<title>`. HTML games
-  run in a WebView that **refuses all non-file requests** (offline-only: no
-  network, no Tor bypass) with canonical-path containment.
+  are served over a fake local origin (`https://apex.games`) via
+  WebViewAssetLoader and **refuse all network requests** (offline-only: no
+  network, no Tor bypass), fitted to phone width.
 - **Bundled HTML games:** Snake, Aim Trainer (HTML) — written for Apex; and
   Tetris, Pacman, Bounce, Defender, Spider imported from the MIT-licensed
   `TomMalbran/games` collection (see `assets/games/THIRD-PARTY.md`).
@@ -203,16 +203,21 @@ no whitespace/control characters) before anything loads.
 ## Building
 
 Requirements: JDK 21, Android SDK platform 37.2 + build-tools 37.0.0.
+Local setup (script + full guide): [`docs/LOCAL_BUILD.md`](docs/LOCAL_BUILD.md)
+— `scripts/setup-local.sh` checks/installs the toolchain and writes
+`local.properties`.
 
 ```bash
 ./gradlew assembleDebug     # debug APK (signed via app/signing.p12 when KEYSTORE_PASSWORD is set)
 ./gradlew testDebugUnitTest # unit tests
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) builds on push/PR to `main`:
-fetches GeckoView, builds the Snowflake client (best-effort), fetches tor +
-obfs4 binaries from Briar Maven jars into `jniLibs`, runs `assembleDebug` and
-unit tests, uploads the APK artifact plus a short-lived mirror link.
+GitHub Actions (`.github/workflows/build.yml`) is **manual-only** (maintainer
+choice — pushes/PRs do not trigger builds; run it from the Actions tab or
+`gh workflow run build.yml`). A manual run fetches GeckoView, builds the
+Snowflake client (best-effort), fetches tor + obfs4 binaries from Briar Maven
+jars into `jniLibs`, runs `assembleDebug` and unit tests, and uploads the APK
+artifact plus a short-lived mirror link.
 
 ### CI secrets (required/optional)
 

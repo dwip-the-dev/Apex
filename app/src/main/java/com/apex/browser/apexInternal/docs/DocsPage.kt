@@ -177,14 +177,12 @@ Internal pages: apex://home (new tab), apex://tools (PDF, calculator, JSON forma
         Spacer(Modifier.height(14.dp))
 
         DocsSection(
-            title = "6. Games — built-in and drop-in HTML games",
+            title = "6. Games — drop-in HTML games",
             body = """apex://games is a card list in the same style as apex://tools. Tapping a card opens that game's own full page (with a back header; system Back returns to the list).
-
-Built in natively (Kotlin/Compose): Dino Runner (tap/space to jump, Start/Restart, score) and Aim Trainer (15-second rounds, tap targets; the target is sized for touch).
 
 HTML games (drop-in): any self-contained HTML/CSS/JS game folder placed at app/src/main/assets/games/<folder-name>/index.html is discovered automatically at runtime and listed by its HTML title element (falling back to a prettified folder name). No Kotlin changes and no code registration are needed — rebuild the APK and the game appears. Examples you can paste in: a snake folder, a 2048 folder, a memory-match folder — anything that runs from a single index.html plus local relative assets.
 
-Rules for HTML games in Apex: they must be fully offline/self-contained. The game WebView refuses every non-file request (scripts, images, fetches) and confines navigation to the game's own copied directory, so games cannot phone home, cannot bypass Tor, and cannot read other app data. JavaScript and DOM storage are enabled for the game sandbox; file-access-from-file and universal-access flags are explicitly off. Games are copied from APK assets into the app cache on first open. A folder without index.html (such as the shared utils library some imported games use) is treated as a library, not a game.
+Rules for HTML games in Apex: they must be fully offline/self-contained. Games are served from APK assets over a fake local origin (https://apex.games) via WebViewAssetLoader — that origin is what lets ES-module game scripts load (module scripts are CORS-blocked on file://), while every request to any other origin is refused, so games cannot phone home, cannot bypass Tor, and cannot read other app data. JavaScript and DOM storage are enabled for the game sandbox; file-access flags are off, and pages are fitted to phone width. If a game page fails to load, Apex shows a Retry prompt instead of a blank screen. A folder without index.html (such as the shared utils library some imported games use) is treated as a library, not a game.
 
 Bundled today: Snake and Aim Trainer (HTML) written for Apex, plus Tetris, Pacman, Bounce, Defender, and Spider imported from the MIT-licensed TomMalbran/games collection (see chapter 11). Keyboard-first imported games may want on-screen controls on touch devices — that is a per-game addition, made in the game's folder."""
         )
@@ -258,7 +256,7 @@ Everything seems stuck after an update: restart Apex once (Settings → Data has
 
 Building locally: JDK 21, Android SDK platform 37.2 + build-tools 37.0.0, then ./gradlew assembleDebug. Debug APKs are signed with the committed encrypted owner keystore (app/signing.p12, alias dwip) when KEYSTORE_PASSWORD is present in the environment, otherwise with the ephemeral debug key. Release builds take signing from KEYSTORE_FILE/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD environment variables when set.
 
-CI (GitHub Actions, .github/workflows/build.yml) builds on every push to main and on PRs: JDK 21, GeckoView fetch/cache, Snowflake client build (best-effort), tor + obfs4 binaries fetched from Briar Maven jars into jniLibs, assembleDebug, unit tests, APK artifact plus a short-lived mirror link. There are no pull-request mirrors and the workflow token is read-only.
+CI (GitHub Actions, .github/workflows/build.yml) is manual-only by maintainer choice (Actions tab → Run workflow, or gh workflow run build.yml; pushes and PRs do not trigger builds): JDK 21, GeckoView fetch/cache, Snowflake client build (best-effort), tor + obfs4 binaries fetched from Briar Maven jars into jniLibs, assembleDebug, unit tests, APK artifact plus a short-lived mirror link. Local builds are the default gate — see docs/LOCAL_BUILD.md. The workflow token is read-only.
 
 Repository secrets (Settings → Secrets and variables → Actions on GitHub) — exactly these names:
 
