@@ -73,6 +73,11 @@ private data class QuickAction(val label: String, val icon: ImageVector, val onC
 private data class RowAction(val label: String, val icon: ImageVector, val onClick: () -> Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
+// rememberModalBottomSheetState is deprecated in favor of
+// rememberBottomSheetState(Hidden), but ModalBottomSheet in this BOM
+// still expects the modal state holder's skip-partially-expanded
+// behavior from here; migrate deliberately with the BOM, not blind.
+@Suppress("DEPRECATION")
 @Composable
 fun MenuSheet(
     viewModel: MainViewModel,
@@ -187,7 +192,7 @@ fun MenuSheet(
             viewModel.addToHomeScreen(context)
             onDismiss()
         },
-        RowAction("Open in external app", Icons.Default.Send) {
+        RowAction("Open in external app", Icons.AutoMirrored.Filled.Send) {
             viewModel.openExternally(context)
             onDismiss()
         }
@@ -214,7 +219,7 @@ fun MenuSheet(
             viewModel.clearBrowsingData()
             onDismiss()
         },
-        RowAction("Exit Apex", Icons.Default.ExitToApp) {
+        RowAction("Exit Apex", Icons.AutoMirrored.Filled.ExitToApp) {
             onDismiss()
             onExit()
         }

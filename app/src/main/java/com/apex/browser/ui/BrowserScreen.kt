@@ -246,8 +246,8 @@ private fun BrowserContent(
             // pages canGoBack is stale (the about:blank home load): using
             // it ping-pongs home <-> previous page and never closes/exits.
             active?.canGoBack == true && showPage &&
-                apexPageFor(active?.url) == ApexPage.NONE -> viewModel.goBack()
-            showPage && apexPageFor(active?.url) == ApexPage.NONE -> viewModel.goHome()
+                apexPageFor(active.url) == ApexPage.NONE -> viewModel.goBack()
+            showPage && apexPageFor(active.url) == ApexPage.NONE -> viewModel.goHome()
             active != null && viewModel.tabs.size > 1 -> viewModel.closeTab(active)
             else -> onExit()
         }
@@ -257,12 +257,12 @@ private fun BrowserContent(
         when {
             viewModel.engineError != null -> {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-                EngineError(viewModel.engineError!!) { ctx ->
+                EngineError(viewModel.engineError) { ctx ->
                     viewModel.restartApp(ctx)
                 }
             }
 
-            !showPage || apexPageFor(active?.url) != ApexPage.NONE -> {
+            !showPage || apexPageFor(active.url) != ApexPage.NONE -> {
                 when (apexPageFor(active?.url)) {
                     ApexPage.TOOLS -> ApexToolsPage(
                         onOpenPdfUrl = { viewModel.openPdfEditorForUrl(it) },
@@ -318,7 +318,10 @@ private fun BrowserContent(
                 }
             }
 
-            active != null -> {
+            else -> {
+                // Reached only when showPage is true, which implies an
+                // active tab exists; shadow it as non-null for this branch.
+                val active = checkNotNull(active)
                 // Native page content is sandwiched between the two chrome
                 // bars, so our UI never overlaps the site's own controls.
                 Column(modifier = Modifier.fillMaxSize()) {

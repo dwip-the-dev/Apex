@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.apex.browser.ui.MainViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
+// See MenuSheet: modal sheet state deprecation handled deliberately.
+@Suppress("DEPRECATION")
 @Composable
 fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

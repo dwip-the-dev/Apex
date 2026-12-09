@@ -28,15 +28,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.apex.browser.apexInternal.InternalHeader
 import com.apex.browser.apexInternal.ToolCard
 import java.util.UUID
+import kotlinx.coroutines.launch
 
 @Composable
 fun ApexToolsPage(
@@ -54,7 +57,8 @@ fun ApexToolsPage(
     // Hoisted beside the other tool state: folding the UUID card must not
     // regenerate the UUID the user was about to copy.
     var uuid by remember { mutableStateOf(UUID.randomUUID().toString()) }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
 
     // PDF URL: only enable opening once it is a well-formed http(s) URL.
     val trimmedPdfUrl = pdfUrl.trim()
@@ -151,7 +155,11 @@ fun ApexToolsPage(
                     Text("Minify")
                 }
                 OutlinedButton(
-                    onClick = { clipboard.setText(AnnotatedString(jsonOutput)) },
+                    onClick = {
+                        clipboardScope.launch {
+                            clipboard.setClipEntry(ClipEntry(AnnotatedString(jsonOutput)))
+                        }
+                    },
                     enabled = jsonOutput.isNotEmpty() && !jsonError
                 ) {
                     Text("Copy")
@@ -225,7 +233,11 @@ fun ApexToolsPage(
                     Text("Decode")
                 }
                 OutlinedButton(
-                    onClick = { clipboard.setText(AnnotatedString(b64Output)) },
+                    onClick = {
+                        clipboardScope.launch {
+                            clipboard.setClipEntry(ClipEntry(AnnotatedString(b64Output)))
+                        }
+                    },
                     enabled = b64Output.isNotEmpty() && !b64Error
                 ) {
                     Text("Copy")
@@ -265,7 +277,11 @@ fun ApexToolsPage(
                     Text("Generate new")
                 }
                 OutlinedButton(
-                    onClick = { clipboard.setText(AnnotatedString(uuid)) },
+                    onClick = {
+                        clipboardScope.launch {
+                            clipboard.setClipEntry(ClipEntry(AnnotatedString(uuid)))
+                        }
+                    },
                     enabled = uuid.isNotEmpty()
                 ) {
                     Text("Copy")

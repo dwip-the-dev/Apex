@@ -156,8 +156,8 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 ) {
                     items(viewModel.extensionList, key = { it.id ?: it.hashCode() }) { extension ->
                         val meta = extension.metaData
-                        val displayName = meta?.name?.ifBlank { null }
-                            ?: extension.id?.ifBlank { null }
+                        val displayName = meta.name.ifBlank { null }
+                            ?: extension.id.ifBlank { null }
                             ?: "Extension"
                         val subtitle = buildList {
                             if (extension.isBuiltIn) add("Built-in — cannot be removed")
@@ -168,8 +168,8 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                             if (extension.id == "shield@apex.browser") {
                                 add("Also governed by Shields settings")
                             }
-                            meta?.version?.ifBlank { null }?.let { add("v$it") }
-                            meta?.description?.ifBlank { null }?.let { add(it) }
+                            meta.version.ifBlank { null }?.let { add("v$it") }
+                            meta.description.ifBlank { null }?.let { add(it) }
                         }.joinToString(" · ")
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -181,7 +181,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                                 // delete button consume their own taps first.
                                 modifier = Modifier
                                     .clickable {
-                                        viewModel.toggleExtension(extension, meta?.enabled != true)
+                                        viewModel.toggleExtension(extension, !meta.enabled)
                                     }
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -205,7 +205,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Switch(
-                                    checked = meta?.enabled == true,
+                                    checked = meta.enabled,
                                     onCheckedChange = { viewModel.toggleExtension(extension, it) }
                                 )
                                 if (!extension.isBuiltIn) {
@@ -230,8 +230,8 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     }
 
     pendingUninstall?.let { extension ->
-        val displayName = extension.metaData?.name?.ifBlank { null }
-            ?: extension.id?.ifBlank { null }
+        val displayName = extension.metaData.name.ifBlank { null }
+            ?: extension.id.ifBlank { null }
             ?: "Extension"
         AlertDialog(
             onDismissRequest = { pendingUninstall = null },

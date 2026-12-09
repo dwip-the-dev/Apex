@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
     private fun preferSmoothestDisplay() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         runCatching {
-            val modes = windowManager.defaultDisplay.supportedModes
+            val modes = window.display.supportedModes
             val best = modes.maxByOrNull { it.refreshRate } ?: return
             val attrs = window.attributes
             attrs.preferredDisplayModeId = best.modeId
@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
                     // is the oldest phishing costume there is; legitimate
                     // VIEW intents from browsers never carry credentials).
                     val parsed = runCatching { Uri.parse(data) }.getOrNull()
-                    if (parsed?.host.isNullOrBlank() || parsed?.userInfo != null) {
+                    if (parsed?.host.isNullOrBlank() || parsed.userInfo != null) {
                         return
                     }
                     viewModel.loadAddressFromExternal(data)

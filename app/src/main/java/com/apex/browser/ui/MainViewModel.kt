@@ -517,15 +517,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (title.isNotBlank()) tab?.title = title
             }
 
-            override fun onLocation(location: String) {
+            override fun onLocation(url: String) {
                 tab?.let {
                     // Internal apex:// pages clear the web view to about:blank;
                     // never let that erase the apex:// URL being displayed.
-                    if (location == "about:blank" && it.url.startsWith("apex://", ignoreCase = true)) {
+                    if (url == "about:blank" && it.url.startsWith("apex://", ignoreCase = true)) {
                         return@let
                     }
                     // Keep the native new-tab page visible for empty documents.
-                    if (location != "about:blank" && location != it.url) {
+                    if (url != "about:blank" && url != it.url) {
                         it.scrollY = 0
                         it.pullRefreshProgress = 0f
                         it.isPullRefreshing = false
@@ -542,12 +542,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // session's initial page when navigating back): never
                     // erase a real web URL for it, or the tab corrupts
                     // into a blank-url "new tab" with a stale title.
-                    it.url = if (location.equals("about:blank", ignoreCase = true)) {
+                    it.url = if (url.equals("about:blank", ignoreCase = true)) {
                         it.url
                     } else {
-                        location
+                        url
                     }
-                    it.isSecure = location.startsWith("https://", ignoreCase = true)
+                    it.isSecure = url.startsWith("https://", ignoreCase = true)
                     // H5/H1: Gecko has opened this session (popup or
                     // deferred restore), and the JS-block host must be
                     // re-derived from the now-current URL.
@@ -1684,7 +1684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun findNext() {
         val tab = activeTab ?: return
         runCatching {
-            tab.session.finder?.find(null, 0)?.accept({ result ->
+            tab.session.finder.find(null, 0)?.accept({ result ->
                 if (activeTab === tab && findBarVisible) {
                     findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
                 }
@@ -1696,7 +1696,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tab = activeTab ?: return
         runCatching {
             tab.session.finder
-                ?.find(null, GeckoSession.FINDER_FIND_BACKWARDS)
+                .find(null, GeckoSession.FINDER_FIND_BACKWARDS)
                 ?.accept({ result ->
                     if (activeTab === tab && findBarVisible) {
                         findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
@@ -2097,7 +2097,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val host = parsed?.host
         // L12: no userinfo smuggling, and the host must be plausible
         // (dotted labels or localhost — no empty labels / "..").
-        if (host.isNullOrBlank() || parsed?.userInfo != null) {
+        if (host.isNullOrBlank() || parsed.userInfo != null) {
             toast("Enter a valid URL")
             return false
         }
@@ -2293,7 +2293,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val copied = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
                     val uri = entry.localUri?.let { Uri.parse(it) }
-                        ?: (app.getSystemService(android.app.DownloadManager::class.java) as? android.app.DownloadManager)
+                        ?: (app.getSystemService(android.app.DownloadManager::class.java))
                             ?.getUriForDownloadedFile(entry.systemId)
                         ?: return@runCatching null
                     val dir = java.io.File(app.cacheDir, "pdfs").apply { mkdirs() }

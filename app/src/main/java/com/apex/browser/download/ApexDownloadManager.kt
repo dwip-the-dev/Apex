@@ -324,7 +324,7 @@ class ApexDownloadManager(
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.IS_PENDING, 0)
                 }
-                runCatching { context.contentResolver.update(uri!!, values, null, null) }
+                runCatching { context.contentResolver.update(uri, values, null, null) }
             }
             finishStreaming(
                 current.copy(

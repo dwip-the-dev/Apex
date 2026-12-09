@@ -40,6 +40,7 @@ import com.apex.browser.ui.MainViewModel
 import org.mozilla.geckoview.GeckoSession
 
 @Composable
+@Suppress("DEPRECATION") // PasswordVisualTransformation() flavor: still the M3 TextField standard here; BasicSecureTextField migration is a separate UI change.
 fun PromptDialogHost(viewModel: MainViewModel) {
     val context = LocalContext.current
     val request = viewModel.prompt
@@ -258,7 +259,7 @@ fun PromptDialogHost(viewModel: MainViewModel) {
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                                 return@forEach
                             }
-                            val label = choice.label?.takeIf { it.isNotBlank() }
+                            val label = choice.label.takeIf { it.isNotBlank() }
                             fun toggleChoice() {
                                 if (selected.contains(choice)) selected.remove(choice)
                                 else selected.add(choice)

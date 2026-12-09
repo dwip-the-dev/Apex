@@ -81,6 +81,7 @@ fun ReaderScreen(
                     override fun onDone(utteranceId: String?) {
                         if (utteranceId == lastUtteranceId) speaking = false
                     }
+                    @Suppress("DEPRECATION")
                     override fun onError(utteranceId: String?) {
                         if (utteranceId == lastUtteranceId) speaking = false
                     }
