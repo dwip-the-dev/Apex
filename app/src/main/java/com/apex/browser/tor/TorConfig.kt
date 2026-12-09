@@ -1,5 +1,7 @@
 package com.apex.browser.tor
 
+import java.text.Normalizer
+
 /**
  * Pure Tor configuration helpers: SOCKS endpoint validation, `.onion`
  * detection, and the GeckoView proxy preferences for the network engine.
@@ -96,7 +98,28 @@ object TorConfig {
         // Decoding here keeps the fail-closed .onion check from being
         // bypassed with an encoded dot, e.g. "abc%2Eonion".
         s = s.replace('。', '.').replace('．', '.') // U+3002, U+FF0E
-        s = Regex("%2[eE]").replace(s, ".")
+        // NFKC maps fullwidth/compatibility forms (e.g. fullwidth letters
+        // in "abc.ｏｎｉｏｎ") to their ASCII equivalents, matching
+        // Gecko's domain-to-ASCII before it resolves a name. Without it
+        // such a host would slip past the .onion guard and be sent to the
+        // local resolver when Tor is off.
+        s = Normalizer.normalize(s, Normalizer.Form.NFKC)
+        // Percent-decode ASCII letters/digits and label punctuation:
+        // Gecko percent-decodes the host before DNS, so "%61bc.onion" and
+        // "abc.onio%6E" are onion names to it even though the literal
+        // strings do not end in ".onion". Reserved characters (%2F etc.)
+        // are left encoded.
+        s = Regex("%([0-9A-Fa-f]{2})").replace(s) { match ->
+            val decoded = match.groupValues[1].toInt(16).toChar()
+            if (decoded in 'a'..'z' || decoded in 'A'..'Z' ||
+                decoded in '0'..'9' || decoded == '.' ||
+                decoded == '-' || decoded == '_'
+            ) {
+                decoded.toString()
+            } else {
+                match.value
+            }
+        }
         return s.trimEnd('.').trim().lowercase()
     }
 
@@ -151,7 +174,13 @@ object TorConfig {
         val parts = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (parts.size < 3) return false
         val transport = parts[0].lowercase()
-        if (!transport.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) return false
+        // '_' is allowed so established transport names such as
+        // "meek_lite" validate; the token still cannot contain
+        // whitespace or torrc metacharacters.
+        if (!transport.all {
+                it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_'
+            }
+        ) return false
         // Third field is the bridge fingerprint/key; real lines carry a
         // long token there, so a short one is not a plausible bridge.
         if (parts[2].length < 16) return false
@@ -283,8 +312,13 @@ object TorConfig {
      */
     fun geckoProxyPrefs(torEnabled: Boolean, socksHost: String, socksPort: Int): String {
         if (!torEnabled) return "  network.proxy.type: 0\n"
-        // YAML-escape the host for its double-quoted slot (backslash first).
+        // YAML-escape the host for its double-quoted slot (backslash first,
+        // then quotes and line breaks): a raw newline in the host would
+        // terminate the quoted scalar and let the rest of the string be
+        // parsed as further preferences (e.g. re-enabling direct
+        // failover) instead of as part of the proxy host.
         val escapedHost = socksHost.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
         return buildString {
             append("  network.proxy.type: 1\n")
             append("  network.proxy.socks: \"$escapedHost\"\n")
@@ -299,6 +333,10 @@ object TorConfig {
             // true) silently falls back to DIRECT when the SOCKS endpoint
             // is unreachable — verified on-device with tor stopped.
             append("  network.proxy.failover_direct: false\n")
+            // HTTP/3 (QUIC) is UDP: it cannot traverse the TCP SOCKS
+            // proxy, so Gecko would send it directly from the real IP.
+            // Disabling it keeps every page load on the Tor route.
+            append("  network.http.http3.enable: false\n")
             // WebRTC must not leak the real IP around the proxy.
             append("  media.peerconnection.ice.proxy_only: true\n")
             append("  media.peerconnection.ice.default_address_only: true\n")

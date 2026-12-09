@@ -72,12 +72,20 @@ object OrbotController {
         }.getOrDefault(false)
     }
 
-    /** Store page for Orbot (Play first via market://, then web fallback). */
+    /**
+     * Store page for Orbot (Play first via market://, then web fallback).
+     * The market intent is pinned to the Play Store package: an
+     * unpinned ACTION_VIEW for the market scheme can be claimed by any
+     * installed app, which could show a fake Orbot page when the real
+     * store is absent. Devices without the Play Store package fail
+     * closed to the https fallback below.
+     */
     fun openStorePage(context: Context): Boolean {
         val market = Intent(
             Intent.ACTION_VIEW,
             Uri.parse("market://details?id=${TorConfig.ORBOT_PACKAGE}")
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .setPackage("com.android.vending")
         val web = Intent(
             Intent.ACTION_VIEW,
             Uri.parse("https://play.google.com/store/apps/details?id=${TorConfig.ORBOT_PACKAGE}")

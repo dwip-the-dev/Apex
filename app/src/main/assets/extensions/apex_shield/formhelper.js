@@ -9,6 +9,12 @@
 (function () {
   'use strict';
 
+  // torproxy.js may inject this script as a delivery fallback when the
+  // page was loaded before the extension was enabled; never register
+  // listeners twice in the same frame.
+  if (window.__apexFormHelperLoaded) return;
+  window.__apexFormHelperLoaded = true;
+
   const DRAFT_PREFIX = 'apex-form-draft:';
   const PROFILE_KEY = 'apexProfile';
   const TEXTUAL = new Set([
@@ -150,6 +156,10 @@
 
   function el(tag, css, text) {
     const node = document.createElement(tag);
+    // All page-derived strings reach the DOM only via textContent/value
+    // assignment (never innerHTML), and buttons must never submit a
+    // surrounding page form if the panel is ever reparented by the page.
+    if (tag === 'button') node.type = 'button';
     if (css) node.style.cssText = css;
     if (text) node.textContent = text;
     return node;
@@ -230,6 +240,12 @@
       return profile;
     };
     function onPanelKey(event) {
+      // If the page (SPA router) removed the panel, drop the listener
+      // instead of leaking one per abandoned panel.
+      if (!panel.isConnected) {
+        document.removeEventListener('keydown', onPanelKey, true);
+        return;
+      }
       if (event.key === 'Escape') closePanel();
     }
     function closePanel() {
@@ -308,7 +324,11 @@
       browser.runtime.onMessage.addListener((message) => {
         if (message && message.type === 'apex-autofill') {
           openProfilePanel();
+          // Synchronous ack object: torproxy treats a resolved
+          // sendMessage as delivered and stops retrying.
+          return { __apexAck: true };
         }
+        return undefined;
       });
     }
   } catch (e) { /* menu bridge unavailable: draft restore still works */ }

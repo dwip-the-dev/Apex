@@ -69,7 +69,14 @@ fun SitePermissionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(viewModel.sitePermissionList, key = { it.hashCode() }) { permission ->
+                    // Stable identity from the storage key (uri + permission
+                    // type): ContentPermission objects are recreated on every
+                    // refresh, so hashCode() keys changed identity (and could
+                    // collide) between refreshes, resetting row state.
+                    items(
+                        viewModel.sitePermissionList,
+                        key = { "${it.uri}|${it.permission}" }
+                    ) { permission ->
                         val host = runCatching { URI(permission.uri).host }.getOrNull()
                             ?: permission.uri
                         val label = permissionLabel(permission.permission)

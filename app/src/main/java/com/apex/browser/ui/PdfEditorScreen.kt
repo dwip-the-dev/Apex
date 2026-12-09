@@ -124,9 +124,17 @@ fun PdfEditorScreen(
     val scope = rememberCoroutineScope()
     val file = remember(filePath) { File(filePath) }
     val renderer = remember(file) {
-        runCatching {
-            PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+        // Own the fd explicitly: if the PdfRenderer constructor throws,
+        // the descriptor must be closed here instead of leaking until GC.
+        val fd = runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         }.getOrNull()
+        fd?.let { descriptor ->
+            runCatching { PdfRenderer(descriptor) }.getOrElse {
+                runCatching { descriptor.close() }
+                null
+            }
+        }
     }
     DisposableEffect(file) {
         onDispose { runCatching { renderer?.close() } }
@@ -158,8 +166,23 @@ fun PdfEditorScreen(
     }
 
     fun addAnnotation(page: Int, annotation: PdfAnnotation) {
+        // Drags can leave the composable bounds, producing fractions
+        // outside [0,1]; clamp at the boundary so stored annotations
+        // (and the text-layout width derived from them) stay sane.
+        val clamped = when (annotation) {
+            is StrokeAnnotation -> annotation.copy(
+                points = annotation.points.map { (x, y) ->
+                    x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
+                }
+            )
+            is TextAnnotation -> annotation.copy(
+                xFrac = annotation.xFrac.coerceIn(0f, 1f),
+                yFrac = annotation.yFrac.coerceIn(0f, 1f),
+                sizeFrac = annotation.sizeFrac.coerceIn(0.005f, 0.25f)
+            )
+        }
         val current = annotations[page].orEmpty()
-        annotations = annotations + (page to current + annotation)
+        annotations = annotations + (page to current + clamped)
         lastTouchedPage = page
     }
 
@@ -563,6 +586,9 @@ private fun saveEditedPdf(
                     RectF(0f, 0f, page.width.toFloat(), page.height.toFloat()),
                     null
                 )
+                // Pixels are copied by drawBitmap; release the (potentially
+                // multi-MB) native bitmap now instead of at GC whim.
+                bitmap.recycle()
                 drawAnnotations(canvas, page.width, page.height, annotations[index].orEmpty())
                 document.finishPage(pdfPage)
             } finally {
@@ -671,7 +697,46 @@ private fun drawAnnotations(
 }
 
 private fun uniqueEditedName(context: android.content.Context, desired: String): String {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return desired
-    // MediaStore auto-uniquifies display names on insert; keep desired name.
-    return desired
+    // Sanitize: the base name comes from the source file name; strip any
+    // path separators / control characters and bound the length so the
+    // result is always a plain Downloads display name.
+    val clean = desired.map { c ->
+        if (c == '/' || c == '\\' || c < ' ') '_' else c
+    }.joinToString("").trim().take(128)
+        .ifBlank { "edited.pdf" }
+    val dot = clean.lastIndexOf('.')
+    val stem = if (dot > 0) clean.substring(0, dot) else clean
+    val ext = if (dot > 0) clean.substring(dot) else ".pdf"
+
+    fun candidate(n: Int): String = if (n == 0) clean else "$stem ($n)$ext"
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        // MediaStore does not reliably uniquify DISPLAY_NAME on insert
+        // across OEMs (and the returned name may differ from `desired`
+        // only in the row we just wrote), so probe for an unused name.
+        val resolver = context.contentResolver
+        val taken = HashSet<String>()
+        runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+                null, null, null
+            )?.use { cursor ->
+                val col = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    cursor.getString(col)?.let { taken.add(it) }
+                }
+            }
+        }
+        var n = 0
+        while (candidate(n) in taken && n < 1000) n++
+        return candidate(n)
+    }
+    // Pre-Q path writes a real File in app Downloads storage, where the
+    // old code silently overwrote any existing file with the same name.
+    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        ?: context.filesDir
+    var n = 0
+    while (File(dir, candidate(n)).exists() && n < 1000) n++
+    return candidate(n)
 }

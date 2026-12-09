@@ -55,7 +55,17 @@ object TorPluggableTransports {
      * removed-marker) is what makes built-in tor itself report
      * not-installed. Call from IO. Returns the files deleted.
      */
-    fun deleteInstalled(context: Context): List<File> = deleteExtracted(context.filesDir)
+    fun deleteInstalled(context: Context): List<File> {
+        // Same lock as tor install/delete: a transport extraction in
+        // flight (supervisor start) must not resurrect binaries after
+        // the user deleted them.
+        TorBinaryInstaller.lifecycleLock.lock()
+        try {
+            return deleteExtracted(context.filesDir)
+        } finally {
+            TorBinaryInstaller.lifecycleLock.unlock()
+        }
+    }
 
     internal fun deleteExtracted(filesDir: File): List<File> {
         val dir = TorrcBuilder.binaryDir(filesDir)
@@ -78,11 +88,18 @@ object TorPluggableTransports {
     }
 
     suspend fun installAll(context: Context): Map<String, File> = withContext(Dispatchers.IO) {
-        val result = mutableMapOf<String, File>()
-        for (transport in REGISTRY) {
-            installOne(context, transport)?.let { result[transport.name] = it }
+        TorBinaryInstaller.lifecycleLock.lock()
+        val installed: Map<String, File>
+        try {
+            val result = mutableMapOf<String, File>()
+            for (transport in REGISTRY) {
+                installOne(context, transport)?.let { result[transport.name] = it }
+            }
+            installed = result
+        } finally {
+            TorBinaryInstaller.lifecycleLock.unlock()
         }
-        result
+        installed
     }
 
     /** Per-binary install marker (abi + byte size), next to the binary. */

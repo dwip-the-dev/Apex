@@ -1,5 +1,7 @@
 package com.apex.browser.tor.engine
 
+import com.apex.browser.tor.TorConfig
+import com.apex.browser.tor.TorSocksClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -267,6 +269,86 @@ class TorEnginePart1Test {
         assertTrue(removed.all { !it.exists() })
         assertEquals(removed.toSet(), deleted.toSet())
         assertTrue(unrelated.exists())
+    }
+
+    @Test
+    fun hostOfDecodesPercentEncodedLettersAndFullwidthOnionNames() {
+        // Gecko percent-decodes the host before DNS, so a literal
+        // ".onion" suffix check alone would miss these and send the
+        // onion name to the local resolver when Tor is off.
+        assertEquals("abc.onion", TorConfig.hostOf("http://%61bc.onion/"))
+        assertTrue(TorConfig.isOnionUrl("http://abc.onio%6E/"))
+        assertTrue(TorConfig.isOnionUrl("http://abc%2Eonion/"))
+        // Fullwidth "onion" (U+FF4F U+FF4E U+FF49 U+FF4F U+FF4E) is
+        // mapped to ASCII by domain-to-ASCII/NFKC.
+        assertTrue(
+            TorConfig.isOnionUrl("http://abc.\uFF4F\uFF4E\uFF49\uFF4F\uFF4E/")
+        )
+        // Decoding happens after authority isolation: an encoded dot
+        // in the path does not invent an onion host.
+        assertEquals("example.com", TorConfig.hostOf("https://example.com/%2Eonion"))
+        assertFalse(TorConfig.isOnionUrl("https://example.com/%2Eonion"))
+    }
+
+    @Test
+    fun geckoProxyPrefsEscapeHostLineBreaksAndDisableHttp3ForTor() {
+        val tor = TorConfig.geckoProxyPrefs(true, "ho\nst", 9050)
+        // The newline must be an escape sequence, not a literal line
+        // break that would end the quoted YAML scalar.
+        assertTrue(tor.contains("\"ho\\nst\""))
+        assertFalse(tor.contains("\"ho\nst\""))
+        // QUIC/UDP cannot traverse the TCP SOCKS proxy.
+        assertTrue(tor.contains("network.http.http3.enable: false"))
+        val direct = TorConfig.geckoProxyPrefs(false, "127.0.0.1", 9050)
+        assertFalse(direct.contains("http3"))
+    }
+
+    @Test
+    fun bridgeLinesAcceptUnderscoreTransportNames() {
+        assertTrue(
+            TorConfig.isPlausibleBridgeLine(
+                "meek_lite 192.0.2.10:443 ABCDEF0123456789"
+            )
+        )
+        assertEquals(
+            "meek_lite 192.0.2.10:443 ABCDEF0123456789",
+            TorConfig.normalizeBridgeLines(
+                "meek_lite 192.0.2.10:443 ABCDEF0123456789\n"
+            )
+        )
+    }
+
+    @Test
+    fun torCheckResponseRequiresHttp200ForConfirmation() {
+        val ok = TorSocksClient.parseCheckResponse(
+            "HTTP/1.1 200 OK\r\n\r\n{\"IsTor\":true,\"IP\":\"203.0.113.7\"}"
+        )
+        assertTrue(ok.torConfirmed)
+        assertTrue(ok.reachable)
+        assertEquals("203.0.113.7", ok.exitIp)
+
+        // A non-200 reply must not confirm Tor even if its body says
+        // IsTor:true (error pages / injected content), and an IP
+        // lifted from such a body must not be presented as the exit IP.
+        val err = TorSocksClient.parseCheckResponse(
+            "HTTP/1.1 403 Forbidden\r\n\r\n{\"IsTor\":true,\"IP\":\"203.0.113.7\"}"
+        )
+        assertFalse(err.torConfirmed)
+        assertTrue(err.reachable)
+        assertNull(err.exitIp)
+
+        // 200 from a non-Tor exit: reachable, IP shown, not confirmed.
+        val noTor = TorSocksClient.parseCheckResponse(
+            "HTTP/1.1 200 OK\r\n\r\n{\"IsTor\":false,\"IP\":\"198.51.100.9\"}"
+        )
+        assertFalse(noTor.torConfirmed)
+        assertTrue(noTor.reachable)
+        assertEquals("198.51.100.9", noTor.exitIp)
+
+        val garbage = TorSocksClient.parseCheckResponse("not http at all")
+        assertFalse(garbage.reachable)
+        assertFalse(garbage.torConfirmed)
+        assertNull(garbage.exitIp)
     }
 
     @Test

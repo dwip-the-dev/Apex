@@ -23,6 +23,7 @@ import com.apex.browser.tor.TorConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +37,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -53,9 +55,26 @@ class ApexDownloadManager(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Persisted download writes go through a single-threaded scope so their
+    // execution order matches launch order. On the multi-threaded IO scope a
+    // terminal updateDownload() launched just before a removeDownload() could
+    // run after it and resurrect the removed row (updateDownload inserts when
+    // the id is absent).
+    private val prefsScope = CoroutineScope(
+        SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    )
     private val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     private val notifications = NotificationManagerCompat.from(context)
-    private val nextEntryId = AtomicLong(System.currentTimeMillis())
+    // Seed above every persisted id as well as the wall clock: clock skew or
+    // a burst of downloads in a previous process could otherwise leave
+    // restored ids at or above a fresh manager's first id, colliding with
+    // (and overwriting) a restored active download.
+    private val nextEntryId = AtomicLong(
+        maxOf(
+            System.currentTimeMillis(),
+            prefs.downloads.value.maxOfOrNull { it.id } ?: 0L
+        )
+    )
 
     private val activeLock = Any()
     private val activeDownloads = mutableMapOf<Long, DownloadEntry>()
@@ -64,6 +83,12 @@ class ApexDownloadManager(
     private val streamJobs = mutableMapOf<Long, Job>()
     private val streamInputs = mutableMapOf<Long, InputStream>()
     private val streamCancelledIds = mutableSetOf<Long>()
+    // Ids whose terminal status (completed/failed/cancelled/removed) has been
+    // claimed this process. The first claimer wins; later finish/poll/cancel/
+    // remove attempts must not overwrite its persisted status or notification.
+    // Entries are never removed: ids are monotonic (see nextEntryId seeding),
+    // so a claimed id can never be reused by a later download.
+    private val terminalIds = mutableSetOf<Long>()
 
     private val _liveDownloads = MutableStateFlow<List<DownloadEntry>>(emptyList())
     val liveDownloads: StateFlow<List<DownloadEntry>> = _liveDownloads.asStateFlow()
@@ -92,6 +117,16 @@ class ApexDownloadManager(
         val scheme = runCatching { Uri.parse(url).scheme }.getOrNull()?.lowercase()
         if (scheme != "http" && scheme != "https") return null
         if (TorConfig.isOnionUrl(url)) return null
+        // Defense in depth: DownloadManager fetches outside GeckoView, so it
+        // bypasses the Tor proxy entirely. Callers gate on Tor routing being
+        // applied; refuse here whenever Tor is selected as well, so a toggle
+        // flipped after the caller checked (restart pending) can never turn
+        // this fallback into a direct-IP leak. Streamed downloads through
+        // Gecko (enqueueStream) are unaffected.
+        if (prefs.settings.value.torEnabled) {
+            Log.w(TAG, "Refusing DownloadManager fallback while Tor is on")
+            return null
+        }
         val fileName = uniqueDownloadFileName(
             sanitizeName(
                 suggestedName?.takeIf { it.isNotBlank() } ?: guessFileName(url)
@@ -126,7 +161,7 @@ class ApexDownloadManager(
             )
             synchronized(activeLock) { activeDownloads[entry.id] = entry }
             publishLiveDownloads()
-            scope.launch { prefs.addDownload(entry) }
+            prefsScope.launch { prefs.addDownload(entry) }
             notifyProgress(entry)
             entry
         } catch (t: Throwable) {
@@ -178,7 +213,7 @@ class ApexDownloadManager(
             streamJobs[entry.id] = job
         }
         publishLiveDownloads()
-        scope.launch { prefs.addDownload(entry) }
+        prefsScope.launch { prefs.addDownload(entry) }
         notifyProgress(entry)
         job.start()
         return entry
@@ -209,7 +244,7 @@ class ApexDownloadManager(
                 resolver.openOutputStream(inserted) ?: error("Unable to open Downloads file")
             } else {
                 val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                    ?: context.filesDir
+                    ?: File(context.filesDir, "Download").apply { mkdirs() }
                 val target = uniqueFile(dir, entry.fileName)
                 file = target
                 localUri = runCatching {
@@ -221,7 +256,12 @@ class ApexDownloadManager(
                 }.getOrElse { Uri.fromFile(target).toString() }
                 target.outputStream()
             }
-            current = current.copy(localUri = localUri)
+            // fileName from the claimed pre-Q target: it may carry a " (n)"
+            // suffix when the plain name was taken (see uniqueFile).
+            current = current.copy(
+                localUri = localUri,
+                fileName = file?.name ?: entry.fileName
+            )
             synchronized(activeLock) { activeDownloads[current.id] = current }
 
             val buffer = ByteArray(64 * 1024)
@@ -246,7 +286,13 @@ class ApexDownloadManager(
                                 current = current.copy(
                                     status = STATUS_DOWNLOADING,
                                     downloadedBytes = downloaded,
-                                    totalBytes = if (entry.totalBytes > 0L) entry.totalBytes else downloaded,
+                                    // Keep an unknown total (-1) unknown while
+                                    // downloading: substituting the running
+                                    // byte count made percentOf() report a
+                                    // misleading 100% (and a full progress
+                                    // bar) for the whole transfer. The final
+                                    // size is recorded at completion instead.
+                                    totalBytes = entry.totalBytes,
                                     speedBytesPerSec = speed,
                                     etaSeconds = etaSeconds(downloaded, entry.totalBytes, speed),
                                     localUri = localUri
@@ -323,14 +369,33 @@ class ApexDownloadManager(
     }
 
     private fun finishStreaming(entry: DownloadEntry) {
-        synchronized(activeLock) {
-            activeDownloads.remove(entry.id)
-            lastPollById.remove(entry.id)
-            missingPollsById.remove(entry.id)
+        // Claim the terminal state and enqueue its persistence inside the
+        // same critical section: if cancel/remove already claimed this id,
+        // the download was cancelled/removed first and this late completion
+        // must not resurrect its row or re-post a completion notification.
+        // Launching inside the lock also keeps prefsScope queue order equal
+        // to claim order against a concurrent removeDownload().
+        val claimed = synchronized(activeLock) {
+            if (!terminalIds.add(entry.id)) {
+                false
+            } else {
+                activeDownloads.remove(entry.id)
+                lastPollById.remove(entry.id)
+                missingPollsById.remove(entry.id)
+                prefsScope.launch { prefs.updateDownload(entry) }
+                true
+            }
+        }
+        if (!claimed) {
+            // Cancel/remove won. The stream may already have finalized its
+            // file (IS_PENDING cleared just before this call), so delete it
+            // rather than leaving a completed file behind a cancelled row.
+            // On the failed paths this is a no-op (partial already deleted).
+            deleteLocal(entry)
+            return
         }
         publishLiveDownloads()
         notifyFinal(entry)
-        scope.launch { prefs.updateDownload(entry) }
     }
 
     private fun deletePartial(uri: Uri?, file: File?) {
@@ -347,9 +412,43 @@ class ApexDownloadManager(
         runCatching {
             val parsed = Uri.parse(local)
             when (parsed.scheme) {
-                "content" -> context.contentResolver.delete(parsed, null, null)
+                "content" -> {
+                    val deleted = runCatching {
+                        context.contentResolver.delete(parsed, null, null)
+                    }.getOrDefault(0)
+                    // FileProvider URIs (pre-Q streamed files) are not
+                    // deletable through ContentResolver on every API level,
+                    // so a completed download could survive its confirmed
+                    // deletion as an orphan. Fall back to the backing file.
+                    if (deleted <= 0 &&
+                        parsed.authority == "${context.packageName}.fileprovider"
+                    ) {
+                        deleteFileProviderCopy(parsed)
+                    }
+                }
                 "file" -> parsed.path?.let { File(it).delete() }
                 else -> context.contentResolver.delete(parsed, null, null)
+            }
+        }
+    }
+
+    private fun deleteFileProviderCopy(uri: Uri) {
+        val fileName = uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: return
+        val dirs = listOfNotNull(
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+            File(context.filesDir, "Download"),
+            context.filesDir,
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        )
+        dirs.forEach { dir ->
+            val candidate = File(dir, fileName)
+            // Containment: only a direct child of a known download directory
+            // may be deleted, so a crafted segment ("..", a nested path)
+            // can never escape those directories.
+            if (candidate.canonicalFile.parentFile == dir.canonicalFile &&
+                candidate.isFile
+            ) {
+                candidate.delete()
             }
         }
     }
@@ -357,11 +456,34 @@ class ApexDownloadManager(
     private fun cancelStreaming(entry: DownloadEntry, persistCancelled: Boolean = true): Boolean {
         // M10: only mark a streaming id cancelled when a stream job actually
         // exists — otherwise the id leaked in streamCancelledIds forever.
-        val job = synchronized(activeLock) {
-            val existing = streamJobs.remove(entry.id)
-            if (existing != null) streamCancelledIds += entry.id
-            existing
-        } ?: return false
+        // The terminal claim and its persistence launch happen in the same
+        // section, so a stream finishing at the same moment either wins both
+        // (finishStreaming claims first) or loses both — it can no longer
+        // persist COMPLETED over this CANCELLED (or vice versa).
+        val (job, claimed) = synchronized(activeLock) {
+            val existing = streamJobs.remove(entry.id) ?: return false
+            val firstClaim = terminalIds.add(entry.id)
+            if (firstClaim) {
+                streamCancelledIds += entry.id
+                if (persistCancelled) {
+                    prefsScope.launch {
+                        prefs.updateDownload(
+                            entry.copy(
+                                status = STATUS_CANCELLED,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = -1L,
+                                error = null
+                            )
+                        )
+                    }
+                }
+            }
+            existing to firstClaim
+        }
+        // The stream already reached a terminal state (finish/remove claimed
+        // it first). Report handled so callers do not fall through to the
+        // DownloadManager branch and overwrite that status with CANCELLED.
+        if (!claimed) return true
         synchronized(activeLock) { streamInputs.remove(entry.id) }
             ?.let { runCatching { it.close() } }
         job.cancel()
@@ -372,18 +494,6 @@ class ApexDownloadManager(
             missingPollsById.remove(entry.id)
         }
         publishLiveDownloads()
-        if (persistCancelled) {
-            scope.launch {
-                prefs.updateDownload(
-                    entry.copy(
-                        status = STATUS_CANCELLED,
-                        speedBytesPerSec = 0L,
-                        etaSeconds = -1L,
-                        error = null
-                    )
-                )
-            }
-        }
         return true
     }
 
@@ -418,21 +528,30 @@ class ApexDownloadManager(
 
     fun cancel(entry: DownloadEntry) {
         if (cancelStreaming(entry)) return
-        runCatching { manager.remove(entry.systemId) }
-        notifications.cancel(notificationId(entry))
+        // Claim the terminal state (and enqueue its persistence) before
+        // stopping the transfer: a poll that settles this download at the
+        // same moment must lose, and a cancel call carrying a stale
+        // "downloading" snapshot of an already-finished download must not
+        // overwrite its completed/failed status with CANCELLED.
         synchronized(activeLock) {
+            if (!terminalIds.add(entry.id)) return
             activeDownloads.remove(entry.id)
             lastPollById.remove(entry.id)
             missingPollsById.remove(entry.id)
+            prefsScope.launch {
+                prefs.updateDownload(
+                    entry.copy(
+                        status = STATUS_CANCELLED,
+                        speedBytesPerSec = 0L,
+                        etaSeconds = -1L,
+                        error = null
+                    )
+                )
+            }
         }
+        runCatching { manager.remove(entry.systemId) }
+        notifications.cancel(notificationId(entry))
         publishLiveDownloads()
-        val cancelled = entry.copy(
-            status = STATUS_CANCELLED,
-            speedBytesPerSec = 0L,
-            etaSeconds = -1L,
-            error = null
-        )
-        scope.launch { prefs.updateDownload(cancelled) }
     }
 
     fun cancelById(entryId: Long) {
@@ -443,19 +562,28 @@ class ApexDownloadManager(
     fun remove(entry: DownloadEntry) {
         if (cancelStreaming(entry, persistCancelled = false)) {
             deleteLocal(entry)
-            scope.launch { prefs.removeDownload(entry.id) }
+            prefsScope.launch { prefs.removeDownload(entry.id) }
             return
         }
-        deleteLocal(entry)
-        runCatching { manager.remove(entry.systemId) }
-        notifications.cancel(notificationId(entry))
+        // Claim the terminal state and enqueue the row removal in the same
+        // section, before touching files/DownloadManager: a poll settling
+        // this download concurrently then loses the claim and cannot
+        // re-persist (resurrect) the row after it was removed. If the poll
+        // claimed first, its update was enqueued first and this removal,
+        // launched second on the serial prefsScope, still runs last.
         synchronized(activeLock) {
+            terminalIds.add(entry.id)
             activeDownloads.remove(entry.id)
             lastPollById.remove(entry.id)
             missingPollsById.remove(entry.id)
+            prefsScope.launch { prefs.removeDownload(entry.id) }
         }
+        deleteLocal(entry)
+        if (entry.systemId > 0L) {
+            runCatching { manager.remove(entry.systemId) }
+        }
+        notifications.cancel(notificationId(entry))
         publishLiveDownloads()
-        scope.launch { prefs.removeDownload(entry.id) }
     }
 
     private fun createNotificationChannel() {
@@ -491,15 +619,22 @@ class ApexDownloadManager(
                         entry.status == STATUS_PAUSED)
             }
             .forEach { entry ->
-                scope.launch {
-                    prefs.updateDownload(
-                        entry.copy(
-                            status = STATUS_FAILED,
-                            speedBytesPerSec = 0L,
-                            etaSeconds = -1L,
-                            error = "Download interrupted"
-                        )
-                    )
+                // Claim before launching, atomically: if the user already
+                // removed this row during startup, restore must not persist
+                // FAILED over the removal (which would resurrect the row).
+                synchronized(activeLock) {
+                    if (terminalIds.add(entry.id)) {
+                        prefsScope.launch {
+                            prefs.updateDownload(
+                                entry.copy(
+                                    status = STATUS_FAILED,
+                                    speedBytesPerSec = 0L,
+                                    etaSeconds = -1L,
+                                    error = "Download interrupted"
+                                )
+                            )
+                        }
+                    }
                 }
             }
         val restored = prefs.downloads.value.filter { entry ->
@@ -510,7 +645,11 @@ class ApexDownloadManager(
         }
         if (restored.isEmpty()) return
         synchronized(activeLock) {
-            restored.forEach { activeDownloads[it.id] = it }
+            // Skip ids already terminal-claimed (e.g. removed during startup
+            // before this restore ran) so they are not resurrected as active.
+            restored.forEach {
+                if (it.id !in terminalIds) activeDownloads[it.id] = it
+            }
         }
         publishLiveDownloads()
     }
@@ -586,21 +725,34 @@ class ApexDownloadManager(
         }
 
         if (finished.isNotEmpty()) {
+            // Claim each terminal state and enqueue its persistence inside
+            // the same section. The membership re-check above is not enough:
+            // cancel/remove may claim the id between that check and here
+            // (the loop above takes time per row), and without the claim this
+            // block re-posted the completion notification and persisted
+            // COMPLETED/FAILED over the user's cancel/remove. Losing entries
+            // are skipped entirely — no notification, no write.
+            val claimedFinished = mutableListOf<DownloadEntry>()
             synchronized(activeLock) {
                 finished.forEach { entry ->
+                    if (!terminalIds.add(entry.id)) {
+                        // Lost the claim: still drop any active/poll state
+                        // (a startup restore may have re-added this id after
+                        // its removal), but persist/notify nothing.
+                        activeDownloads.remove(entry.id)
+                        lastPollById.remove(entry.id)
+                        missingPollsById.remove(entry.id)
+                        return@forEach
+                    }
                     activeDownloads.remove(entry.id)
                     lastPollById.remove(entry.id)
                     missingPollsById.remove(entry.id)
+                    val terminal = entry.copy(speedBytesPerSec = 0L, etaSeconds = -1L)
+                    claimedFinished += terminal
+                    prefsScope.launch { prefs.updateDownload(terminal) }
                 }
             }
-            finished.forEach { entry ->
-                notifyFinal(entry)
-                scope.launch {
-                    prefs.updateDownload(
-                        entry.copy(speedBytesPerSec = 0L, etaSeconds = -1L)
-                    )
-                }
-            }
+            claimedFinished.forEach { entry -> notifyFinal(entry) }
         }
         publishLiveDownloads()
     }
@@ -620,6 +772,10 @@ class ApexDownloadManager(
                     DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR
                 )
                 val totalIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                // Optional column: present on stock providers, absent on some
+                // OEM ones. Reading it gives DM downloads their real media
+                // type (open/PDF-edit affordances) instead of the guessed one.
+                val mediaTypeIndex = cursor.getColumnIndex(DownloadManager.COLUMN_MEDIA_TYPE)
                 while (cursor.moveToNext()) {
                     val systemId = cursor.getLong(idIndex)
                     rows[systemId] = Row(
@@ -627,7 +783,11 @@ class ApexDownloadManager(
                         reason = cursor.getInt(reasonIndex),
                         downloadedBytes = cursor.getLong(downloadedIndex),
                         totalBytes = cursor.getLong(totalIndex),
-                        mimeType = null
+                        mimeType = if (mediaTypeIndex >= 0) {
+                            cursor.getString(mediaTypeIndex)
+                        } else {
+                            null
+                        }
                     )
                 }
             }
@@ -815,15 +975,33 @@ class ApexDownloadManager(
     private fun sanitizeName(name: String): String {
         // M12: strip control chars, then truncate the stem (not the
         // extension) so the 120-char cap still yields a usable file type.
+        // Separators are already replaced above, so a name can never contain
+        // a path segment — except the pure-segment names "." and ".."
+        // themselves (e.g. a URL ending in "/.."): trimming trailing dots
+        // collapses those to blank, and "download" replaces them, so no
+        // destination API ever receives a traversal segment as a file name.
+        // Trailing dots/spaces are also stripped because Windows handlers
+        // silently drop them, which can resurrect a reserved stem below.
         val cleaned = name
             .replace(Regex("[\\u0000-\\u001F\\u007F]"), "_")
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .trim()
+            .trimEnd('.', ' ')
             .ifBlank { "download" }
-        if (cleaned.length <= 120) return cleaned
-        val extension = cleaned.substringAfterLast('.', "")
+        // Windows reserved device stems (CON, PRN, AUX, NUL, COM1-9,
+        // LPT1-9) with any extension are unusable/inaccessible when the
+        // file is later handled on Windows; prefix them away.
+        val reservedSafe = if (
+            cleaned.substringBefore('.').uppercase(java.util.Locale.ROOT) in RESERVED_STEMS
+        ) {
+            "_$cleaned"
+        } else {
+            cleaned
+        }
+        if (reservedSafe.length <= 120) return reservedSafe
+        val extension = reservedSafe.substringAfterLast('.', "")
         val suffix = if (extension.isNotEmpty() && extension.length <= 16) ".$extension" else ""
-        val stem = if (suffix.isEmpty()) cleaned else cleaned.dropLast(suffix.length)
+        val stem = if (suffix.isEmpty()) reservedSafe else reservedSafe.dropLast(suffix.length)
         return (stem.take(120 - suffix.length).trimEnd('.', ' ') + suffix).ifBlank { "download" }
     }
 
@@ -833,18 +1011,52 @@ class ApexDownloadManager(
     }
 
     private fun uniqueFile(dir: File, fileName: String): File {
-        return File(dir, uniqueName(fileName) { candidate -> File(dir, candidate).exists() })
+        // Claim the candidate atomically with createNewFile() instead of an
+        // exists-check followed by a later open: two concurrent streams with
+        // the same suggested name previously passed the exists-check together
+        // and truncated/overwrote each other's file. The empty placeholder
+        // created here is this download's own file from then on (deleted by
+        // deletePartial if the stream never completes).
+        val extension = fileName.substringAfterLast('.', "")
+        val stem = if (extension.isEmpty()) fileName else fileName.dropLast(extension.length + 1)
+        for (index in 0..999) {
+            val candidate = when {
+                index == 0 -> fileName
+                extension.isEmpty() -> "$stem ($index)"
+                else -> "$stem ($index).$extension"
+            }
+            val claimed = File(dir, candidate)
+            if (claimed.createNewFile()) return claimed
+        }
+        val fallback = File(
+            dir,
+            if (extension.isEmpty()) {
+                "$stem (${System.currentTimeMillis()})"
+            } else {
+                "$stem (${System.currentTimeMillis()}).$extension"
+            }
+        )
+        fallback.createNewFile()
+        return fallback
     }
 
     private fun uniqueName(fileName: String, exists: (String) -> Boolean): String {
         if (!exists(fileName)) return fileName
         val extension = fileName.substringAfterLast('.', "")
         val stem = if (extension.isEmpty()) fileName else fileName.dropLast(extension.length + 1)
-        for (index in 1..99) {
+        for (index in 1..999) {
             val candidate = if (extension.isEmpty()) "$stem ($index)" else "$stem ($index).$extension"
             if (!exists(candidate)) return candidate
         }
-        return fileName
+        // Never fall back to the taken name itself: a DownloadManager
+        // destination that already exists fails the download, and any
+        // open-for-write fallback would silently overwrite the user's file.
+        val timestamped = if (extension.isEmpty()) {
+            "$stem (${System.currentTimeMillis()})"
+        } else {
+            "$stem (${System.currentTimeMillis()}).$extension"
+        }
+        return timestamped
     }
 
     companion object {
@@ -855,6 +1067,11 @@ class ApexDownloadManager(
         private const val MAX_MISSING_POLLS = 3
         private const val USER_AGENT =
             "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0"
+        private val RESERVED_STEMS = setOf(
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        )
 
         const val EXTRA_OPEN_DOWNLOADS = "com.apex.browser.OPEN_DOWNLOADS"
 

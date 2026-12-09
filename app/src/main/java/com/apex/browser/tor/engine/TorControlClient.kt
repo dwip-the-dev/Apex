@@ -1,5 +1,6 @@
 package com.apex.browser.tor.engine
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -19,23 +20,40 @@ class TorControlClient(
     private val cookieFile: () -> File?
 ) {
 
-    /** Parsed `status/bootstrap-phase` value, or null while unreachable. */
-    suspend fun bootstrapProgress(): Int? = runCatching {
+    /**
+     * Parsed `status/bootstrap-phase` value, or null while unreachable.
+     * Cancellation is rethrown, not reported as "unreachable": wrapping
+     * the `withContext` in runCatching would swallow it and let a
+     * cancelled bootstrap watch keep polling until its next delay.
+     */
+    suspend fun bootstrapProgress(): Int? = try {
         withContext(Dispatchers.IO) {
             command("GETINFO status/bootstrap-phase")
                 ?.let { parseBootstrapProgress(it) }
         }
-    }.getOrNull()
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        null
+    }
 
     /** Asks Tor to build a fresh circuit (new exit). */
-    suspend fun signalNewNym(): Boolean = runCatching {
+    suspend fun signalNewNym(): Boolean = try {
         withContext(Dispatchers.IO) { command("SIGNAL NEWNYM") != null }
-    }.getOrDefault(false)
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        false
+    }
 
     /** Asks Tor to shut down cleanly. */
     suspend fun signalShutdown() {
-        runCatching {
+        try {
             withContext(Dispatchers.IO) { command("SIGNAL SHUTDOWN") }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            // Best effort: the caller falls back to destroying the process.
         }
     }
 

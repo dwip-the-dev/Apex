@@ -1,6 +1,7 @@
 package com.apex.browser.data
 
 import android.content.Context
+import com.apex.browser.apexInternal.canonicalApexUrl
 import com.apex.browser.shields.ShieldStatsWindow
 import com.apex.browser.tor.TorConfig
 import android.content.SharedPreferences
@@ -84,7 +85,12 @@ class PreferencesRepository(context: Context) {
     val downloads: StateFlow<List<DownloadEntry>> = _downloads.asStateFlow()
 
     private val _searchEngines = MutableStateFlow(
-        readList(Keys.SEARCH_ENGINES, SearchEngine.serializer()).ifEmpty { DEFAULT_SEARCH_ENGINES }
+        // Stored templates are revalidated on every load: a tampered or
+        // corrupt entry (non-http(s) scheme, missing host, oversize)
+        // must never become the URL the omnibox loads for a search.
+        readList(Keys.SEARCH_ENGINES, SearchEngine.serializer())
+            .mapNotNull { sanitizeSearchEngine(it) }
+            .ifEmpty { DEFAULT_SEARCH_ENGINES }
     )
     val searchEngines: StateFlow<List<SearchEngine>> = _searchEngines.asStateFlow()
 
@@ -95,7 +101,12 @@ class PreferencesRepository(context: Context) {
     private val historyMutex = Mutex()
     private val downloadsMutex = Mutex()
     private val searchEnginesMutex = Mutex()
+    // Settings updates are read-modify-write of the StateFlow value;
+    // without a lock two concurrent setters lose one update.
+    private val settingsMutex = Mutex()
     private val idLock = Any()
+    private val jsHostsLock = Any()
+    private val statsLock = Any()
     private var lastGeneratedId = 0L
 
     /** Synchronous snapshot of the current settings (used at engine startup). */
@@ -103,19 +114,29 @@ class PreferencesRepository(context: Context) {
 
     // ---- Open tab session (private tabs are intentionally never stored) ----
 
-    fun readOpenTabs(): List<OpenTab> = readList(Keys.OPEN_TABS, OpenTab.serializer())
+    fun readOpenTabs(): List<OpenTab> =
+        // Legacy/corrupt snapshots may contain private tabs; never
+        // restore them into a normal session.
+        readList(Keys.OPEN_TABS, OpenTab.serializer()).filterNot { it.isPrivate }
 
     fun readActiveTabIndex(): Int = prefs.getInt(Keys.ACTIVE_TAB_INDEX, 0)
 
     fun saveOpenTabs(tabs: List<OpenTab>, activeIndex: Int) {
+        // Privacy invariant enforced at the persistence boundary:
+        // private tabs are never written, whatever the caller passed,
+        // and the active index is remapped onto the kept prefix.
+        val kept = tabs.filterNot { it.isPrivate }.take(MAX_STORED_TABS)
+        val boundedIndex = activeIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+        val remapped = (tabs.take(boundedIndex + 1).count { !it.isPrivate } - 1)
+            .coerceIn(0, (kept.size - 1).coerceAtLeast(0))
         // H5: synchronous commit() so tab state survives process death
         // (apply() would lose the last snapshot on a hard kill/restart).
         prefs.edit()
             .putString(
                 Keys.OPEN_TABS,
-                json.encodeToString(ListSerializer(OpenTab.serializer()), tabs)
+                json.encodeToString(ListSerializer(OpenTab.serializer()), kept)
             )
-            .putInt(Keys.ACTIVE_TAB_INDEX, activeIndex)
+            .putInt(Keys.ACTIVE_TAB_INDEX, remapped)
             .commit()
     }
 
@@ -144,9 +165,13 @@ class PreferencesRepository(context: Context) {
     }
 
     fun recordHttpsUpgrade() {
-        val current = readShieldsStats()
-        val count = ShieldStatsWindow.increment(current.httpsUpgrades)
-        saveShieldsStats(current.copy(httpsUpgrades = count, updatedAt = System.currentTimeMillis()))
+        // Read-modify-write must be atomic or concurrent increments land
+        // on the same snapshot and one is lost.
+        synchronized(statsLock) {
+            val current = readShieldsStats()
+            val count = ShieldStatsWindow.increment(current.httpsUpgrades)
+            saveShieldsStats(current.copy(httpsUpgrades = count, updatedAt = System.currentTimeMillis()))
+        }
     }
 
     suspend fun ensureSeeded() {
@@ -161,8 +186,10 @@ class PreferencesRepository(context: Context) {
 
     // ---- Settings setters ----
 
-    suspend fun setThemeMode(value: Int) = updateSettings { it.copy(themeMode = value) }
-    suspend fun setHomepage(value: String) = updateSettings { it.copy(homepage = value) }
+    suspend fun setThemeMode(value: Int) =
+        updateSettings { it.copy(themeMode = value.coerceIn(0, 3)) }
+    suspend fun setHomepage(value: String) =
+        updateSettings { it.copy(homepage = sanitizeHomepage(value)) }
     suspend fun setDefaultSearchEngineId(value: Long) =
         updateSettings { it.copy(defaultSearchEngineId = value) }
 
@@ -189,37 +216,66 @@ class PreferencesRepository(context: Context) {
     suspend fun setTorEnabled(value: Boolean) =
         updateSettings { it.copy(torEnabled = value) }
 
+    // Write-side validation mirrors readSettings(): values reach the
+    // StateFlow (and from there Gecko prefs / the Tor daemon / the
+    // Shield port) immediately, long before any restart re-reads them.
     suspend fun setTorSocks(host: String, port: Int) =
-        updateSettings { it.copy(torSocksHost = host, torSocksPort = port) }
+        updateSettings {
+            it.copy(
+                torSocksHost = TorConfig.normalizeHost(host) ?: TorConfig.DEFAULT_HOST,
+                torSocksPort = TorConfig.normalizePort(port) ?: TorConfig.DEFAULT_PORT
+            )
+        }
 
     suspend fun setTorBridgeLines(value: String) =
-        updateSettings { it.copy(torBridgeLines = value) }
+        updateSettings {
+            // Invalid input keeps the previous value instead of silently
+            // clearing bridges the user already had configured.
+            it.copy(torBridgeLines = TorConfig.normalizeBridgeLines(value) ?: it.torBridgeLines)
+        }
 
     suspend fun setTorIsolatePerSite(value: Boolean) =
         updateSettings { it.copy(torIsolatePerSite = value) }
 
     suspend fun setTorEngineSource(value: String) =
-        updateSettings { it.copy(torEngineSource = value) }
+        updateSettings {
+            it.copy(
+                torEngineSource = value.takeIf { src -> src == "builtin" || src == "orbot" }
+                    ?: "builtin"
+            )
+        }
 
     fun jsBlockedHosts(): Set<String> =
-        prefs.getStringSet(Keys.JS_BLOCKED_HOSTS, emptySet())?.toSet() ?: emptySet()
+        prefs.getStringSet(Keys.JS_BLOCKED_HOSTS, emptySet())
+            ?.map { it.trim().lowercase().trimEnd('.') }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet() ?: emptySet()
 
     fun setJsBlockedHost(host: String, blocked: Boolean) {
-        val updated = jsBlockedHosts().toMutableSet()
-        if (blocked) updated += host else updated -= host
-        prefs.edit().putStringSet(Keys.JS_BLOCKED_HOSTS, updated).apply()
+        val clean = host.trim().lowercase().trimEnd('.')
+        if (clean.isEmpty()) return
+        // String-set read-modify-write, serialized against itself.
+        synchronized(jsHostsLock) {
+            val updated = jsBlockedHosts().toMutableSet()
+            if (blocked) updated += clean else updated -= clean
+            prefs.edit().putStringSet(Keys.JS_BLOCKED_HOSTS, updated).apply()
+        }
     }
     suspend fun setWebFontsEnabled(value: Boolean) = updateSettings { it.copy(webFontsEnabled = value) }
 
     // ---- Bookmarks ----
 
     suspend fun addBookmark(title: String, url: String, text: String = "") {
-        if (url.isBlank()) return
+        if (url.isBlank() || url.length > MAX_STORED_URL_LENGTH) return
         bookmarksMutex.withLock {
             val current = _bookmarks.value.filterNot { it.url == url }
             val bookmark = Bookmark(
                 id = nextId(),
-                title = title.ifBlank { url },
+                // Page titles are untrusted input: strip controls and cap
+                // length before they are persisted and later rendered
+                // (history/bookmark surfaces must never carry raw
+                // markup-shaped multi-KB strings).
+                title = sanitizeTitle(title, url),
                 url = url,
                 text = text.take(20_000)
             )
@@ -240,13 +296,18 @@ class PreferencesRepository(context: Context) {
     // ---- History ----
 
     suspend fun addHistory(title: String, url: String) {
-        if (url.isBlank() || !url.startsWith("http")) return
+        // Scheme check is exact ("http://" / "https://"), not a bare
+        // "http" prefix that "httpx:"-style inputs would pass.
+        val lowerUrl = url.lowercase()
+        if (url.isBlank() || url.length > MAX_STORED_URL_LENGTH ||
+            !(lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://"))
+        ) return
         historyMutex.withLock {
             val current = _history.value
             if (current.firstOrNull()?.url == url) return@withLock
             val entry = HistoryEntry(
                 id = nextId(),
-                title = title.ifBlank { url },
+                title = sanitizeTitle(title, url),
                 url = url
             )
             val updated = (listOf(entry) + current).take(1000)
@@ -274,7 +335,9 @@ class PreferencesRepository(context: Context) {
 
     suspend fun addDownload(entry: DownloadEntry) {
         downloadsMutex.withLock {
-            val updated = listOf(entry) + _downloads.value
+            // Bounded like history: the JSON blob lives in
+            // SharedPreferences and is re-parsed on every cold start.
+            val updated = (listOf(entry) + _downloads.value).take(MAX_STORED_DOWNLOADS)
             _downloads.value = updated
             writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
         }
@@ -282,11 +345,13 @@ class PreferencesRepository(context: Context) {
 
     suspend fun updateDownload(entry: DownloadEntry) {
         downloadsMutex.withLock {
-            val updated = if (_downloads.value.any { it.id == entry.id }) {
-                _downloads.value.map { if (it.id == entry.id) entry else it }
-            } else {
-                listOf(entry) + _downloads.value
-            }.sortedByDescending { it.createdAt }
+            // Update-only: an absent id means the row was removed after the
+            // caller's snapshot; re-inserting would resurrect deleted rows.
+            // New downloads enter through addDownload.
+            if (_downloads.value.none { it.id == entry.id }) return@withLock
+            val updated = _downloads.value
+                .map { if (it.id == entry.id) entry else it }
+                .sortedByDescending { it.createdAt }.take(MAX_STORED_DOWNLOADS)
             _downloads.value = updated
             writeList(Keys.DOWNLOADS, updated, DownloadEntry.serializer())
         }
@@ -304,8 +369,11 @@ class PreferencesRepository(context: Context) {
 
     suspend fun addSearchEngine(name: String, searchUrl: String) {
         if (name.isBlank() || searchUrl.isBlank()) return
+        val candidate = sanitizeSearchEngine(
+            SearchEngine(id = 0L, name = name, searchUrl = searchUrl)
+        ) ?: return
         searchEnginesMutex.withLock {
-            val engine = SearchEngine(id = nextId(), name = name, searchUrl = searchUrl)
+            val engine = candidate.copy(id = nextId())
             val updated = _searchEngines.value + engine
             _searchEngines.value = updated
             writeList(Keys.SEARCH_ENGINES, updated, SearchEngine.serializer())
@@ -328,9 +396,11 @@ class PreferencesRepository(context: Context) {
     // ---- Helpers ----
 
     private fun readSettings(): AppSettings {
+        val engineSource = (prefs.getString(Keys.TOR_ENGINE_SOURCE, "builtin") ?: "builtin")
+            .takeIf { it == "builtin" || it == "orbot" } ?: "builtin"
         return AppSettings(
-            themeMode = prefs.getInt(Keys.THEME_MODE, 0),
-            homepage = prefs.getString(Keys.HOMEPAGE, "apex://newtab") ?: "apex://newtab",
+            themeMode = prefs.getInt(Keys.THEME_MODE, 0).coerceIn(0, 3),
+            homepage = sanitizeHomepage(prefs.getString(Keys.HOMEPAGE, "apex://newtab")),
             defaultSearchEngineId = prefs.getLong(Keys.DEFAULT_SEARCH_ENGINE_ID, 1L),
             searchSuggestions = prefs.getBoolean(Keys.SEARCH_SUGGESTIONS, true),
             shieldsEnabled = prefs.getBoolean(Keys.SHIELDS_ENABLED, true),
@@ -344,23 +414,42 @@ class PreferencesRepository(context: Context) {
             torEnabled = prefs.getBoolean(Keys.TOR_ENABLED, false),
             // M9: revalidate persisted Tor fields on every read — a tampered
             // or legacy value must never reach Gecko prefs / the daemon.
-            torSocksHost = TorConfig.normalizeHost(
-                prefs.getString(Keys.TOR_SOCKS_HOST, TorConfig.DEFAULT_HOST)
-                    ?: TorConfig.DEFAULT_HOST
-            ) ?: TorConfig.DEFAULT_HOST,
+            // The built-in daemon binds loopback only (TorrcBuilder), so a
+            // LAN SOCKS host saved for Orbot must not be used with it —
+            // coerce the effective host to loopback for the builtin engine.
+            torSocksHost = if (engineSource == "builtin") {
+                TorConfig.DEFAULT_HOST
+            } else {
+                TorConfig.normalizeHost(
+                    prefs.getString(Keys.TOR_SOCKS_HOST, TorConfig.DEFAULT_HOST)
+                        ?: TorConfig.DEFAULT_HOST
+                ) ?: TorConfig.DEFAULT_HOST
+            },
             torSocksPort = prefs.getInt(Keys.TOR_SOCKS_PORT, TorConfig.DEFAULT_PORT)
                 .let { TorConfig.normalizePort(it) ?: TorConfig.DEFAULT_PORT },
             torBridgeLines = TorConfig.normalizeBridgeLines(
                 prefs.getString(Keys.TOR_BRIDGE_LINES, "") ?: ""
             ) ?: "",
             torIsolatePerSite = prefs.getBoolean(Keys.TOR_ISOLATE_PER_SITE, false),
-            torEngineSource = (prefs.getString(Keys.TOR_ENGINE_SOURCE, "builtin") ?: "builtin")
-                .takeIf { it == "builtin" || it == "orbot" } ?: "builtin"
+            torEngineSource = engineSource
         )
     }
 
-    private fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_settings.value)
+    private suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        // Serialize the read-modify-write: setters run on viewModelScope
+        // coroutines and used to interleave (both reading the same
+        // snapshot, the later write silently dropping the earlier one).
+        settingsMutex.withLock {
+        // Built-in tor binds loopback only: keep the effective SOCKS host
+        // pinned there whenever the builtin engine is selected (a LAN host
+        // is meaningful only for the Orbot engine).
+        val updated = transform(_settings.value).let { settings ->
+            if (settings.torEngineSource == "builtin") {
+                settings.copy(torSocksHost = TorConfig.DEFAULT_HOST)
+            } else {
+                settings
+            }
+        }
         _settings.value = updated
         prefs.edit()
             .putInt(Keys.THEME_MODE, updated.themeMode)
@@ -382,6 +471,56 @@ class PreferencesRepository(context: Context) {
             .putBoolean(Keys.TOR_ISOLATE_PER_SITE, updated.torIsolatePerSite)
             .putString(Keys.TOR_ENGINE_SOURCE, updated.torEngineSource)
             .apply()
+        }
+    }
+
+    // ---- Stored-value validation helpers ----
+
+    /**
+     * Homepage allowlist: internal apex:// destinations (canonicalized),
+     * about:blank, or an http(s) URL with a host. Anything else
+     * (javascript:, file:, intent:, content:, oversize, embedded
+     * whitespace) falls back to the new-tab page so a tampered or
+     * legacy preference can never become a loadable dangerous URL.
+     */
+    private fun sanitizeHomepage(raw: String?): String {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty() || value.length > 2048) return "apex://newtab"
+        canonicalApexUrl(value)?.let { return it }
+        val lower = value.lowercase()
+        if (lower == "about:blank") return "about:blank"
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return "apex://newtab"
+        }
+        if (value.any { it <= ' ' }) return "apex://newtab"
+        val host = value.substringAfter("://")
+            .substringBefore('/').substringBefore('?').substringBefore('#')
+            .substringAfterLast('@')
+        if (host.isBlank()) return "apex://newtab"
+        return value
+    }
+
+    /** Returns a cleaned engine, or null if its template is not loadable. */
+    private fun sanitizeSearchEngine(engine: SearchEngine): SearchEngine? {
+        val url = engine.searchUrl.trim()
+        if (url.length > 2048 || url.any { it <= ' ' }) return null
+        val lower = url.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+        val host = url.substringAfter("://")
+            .substringBefore('/').substringBefore('?').substringBefore('#')
+            .substringAfterLast('@').substringBefore(':')
+        if (host.isBlank()) return null
+        return engine.copy(
+            name = sanitizeTitle(engine.name, "Search engine").take(80),
+            searchUrl = url
+        )
+    }
+
+    /** Strips control characters and caps length of page-derived titles. */
+    private fun sanitizeTitle(raw: String, fallback: String): String {
+        val cleaned = raw.map { c -> if (c < ' ' || c == '\u007F') ' ' else c }
+            .joinToString("").trim()
+        return cleaned.take(1024).ifBlank { fallback.take(1024) }
     }
 
     private fun <T> readList(key: String, serializer: KSerializer<T>): List<T> {
@@ -418,5 +557,8 @@ class PreferencesRepository(context: Context) {
 
     companion object {
         private const val STORE_NAME = "apex_preferences"
+        private const val MAX_STORED_TABS = 200
+        private const val MAX_STORED_DOWNLOADS = 1000
+        private const val MAX_STORED_URL_LENGTH = 8192
     }
 }

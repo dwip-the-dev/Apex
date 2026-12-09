@@ -50,6 +50,7 @@ import org.mozilla.geckoview.WebExtension
 fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     var url by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
+    var installing by remember { mutableStateOf(false) }
     var pendingUninstall by remember { mutableStateOf<WebExtension?>(null) }
 
     LaunchedEffect(Unit) { viewModel.refreshExtensions() }
@@ -97,8 +98,14 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                         label = { Text("Add-on URL") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
-                            if (isInstallableUrl) {
+                            // One install at a time: a second submit while the
+                            // first is in flight raced its callback and could
+                            // overwrite "Installed" with a spurious failure
+                            // (or install the same add-on twice).
+                            if (isInstallableUrl && !installing) {
+                                installing = true
                                 viewModel.installExtension(url.trim()) { ok ->
+                                    installing = false
                                     status = if (ok) "Installed" else "Installation failed. Check the URL and try again."
                                 }
                             }
@@ -107,18 +114,20 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            if (isInstallableUrl) {
+                            if (isInstallableUrl && !installing) {
+                                installing = true
                                 viewModel.installExtension(url.trim()) { ok ->
+                                    installing = false
                                     status = if (ok) "Installed" else "Installation failed. Check the URL and try again."
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
-                        enabled = isInstallableUrl
+                        enabled = isInstallableUrl && !installing
                     ) {
                         Icon(Icons.Default.Add, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Install")
+                        Text(if (installing) "Installing…" else "Install")
                     }
                     if (url.isNotBlank() && !isInstallableUrl) {
                         Spacer(Modifier.height(8.dp))
@@ -152,6 +161,13 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                             ?: "Extension"
                         val subtitle = buildList {
                             if (extension.isBuiltIn) add("Built-in — cannot be removed")
+                            // The bundled Shield's tracking protection is also
+                            // governed by the Shields master switch/settings,
+                            // so this switch alone does not tell the whole
+                            // story for that one extension.
+                            if (extension.id == "shield@apex.browser") {
+                                add("Also governed by Shields settings")
+                            }
                             meta?.version?.ifBlank { null }?.let { add("v$it") }
                             meta?.description?.ifBlank { null }?.let { add(it) }
                         }.joinToString(" · ")

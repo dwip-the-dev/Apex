@@ -72,8 +72,14 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             // letting the toggles below look effective while they are gated off.
             if (!settings.shieldsEnabled) {
                 Text(
-                    text = "Shields is off \u2014 the options below are saved but won't " +
-                        "apply until you turn Shields on.",
+                    // Only tracker blocking and fingerprinting are gated by
+                    // the master switch in the engine; cookie behavior and
+                    // HTTPS-only below apply regardless of it. Saying
+                    // every option is inert while Shields is off misstates
+                    // the protection the user actually has.
+                    text = "Shields is off \u2014 tracker blocking and fingerprinting " +
+                        "protection below are saved but won't apply until you turn " +
+                        "Shields on. Cookie and HTTPS settings still apply.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp)
@@ -81,7 +87,8 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             } else if (!settings.blockTrackers) {
                 Text(
                     text = "Shields is on, but \u201cBlock trackers\u201d is off below, so " +
-                        "tracker blocking and the Shield extension are paused.",
+                        "tracker blocking, the Shield extension and fingerprinting " +
+                        "protection are paused.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp)

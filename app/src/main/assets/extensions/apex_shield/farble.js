@@ -65,12 +65,19 @@
 
     if (window.AudioBuffer && AudioBuffer.prototype.getChannelData) {
       const originalGetChannelData = AudioBuffer.prototype.getChannelData;
+      // getChannelData returns the buffer's live array, so re-applying
+      // the same delta on every call would accumulate noise without
+      // bound on pages that poll the buffer. Farble each array once.
+      const farbledArrays = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
       AudioBuffer.prototype.getChannelData = function (channel) {
         const data = originalGetChannelData.apply(this, arguments);
         try {
-          const next = rng((hash + channel * 777 + data.length) >>> 0);
-          for (let i = 0; i < data.length; i += 97) {
-            data[i] += (next() - 0.5) * 0.0004;
+          if (!farbledArrays || !farbledArrays.has(data)) {
+            if (farbledArrays) farbledArrays.add(data);
+            const next = rng((hash + channel * 777 + data.length) >>> 0);
+            for (let i = 0; i < data.length; i += 97) {
+              data[i] += (next() - 0.5) * 0.0004;
+            }
           }
         } catch (e) { /* best effort */ }
         return data;

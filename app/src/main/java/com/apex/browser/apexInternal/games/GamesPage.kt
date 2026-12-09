@@ -525,20 +525,39 @@ private fun prettyFolderName(folder: String): String =
 
 /** Copies a bundled HTML game into cache so WebView can load it from file://. */
 private fun copyAssetGame(context: Context, folder: String): File {
+    // The folder name ultimately comes from restored UI state; only
+    // ever accept a single plain path segment.
+    require(folder.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*")) && !folder.contains("..")) {
+        "Invalid game folder: $folder"
+    }
     val base = File(context.cacheDir, "games/$folder")
     base.mkdirs()
+    val baseCanonical = base.canonicalPath
 
     fun copyDir(assetPath: String, outDir: File) {
         val entries = context.assets.list(assetPath).orEmpty()
         for (entry in entries) {
+            if (entry.isBlank() || entry == "." || entry == "..") continue
             val childPath = "$assetPath/$entry"
             val childOut = File(outDir, entry)
+            // Never write outside the game's cache directory, even if a
+            // future asset tree contains odd entry names.
+            if (!childOut.canonicalPath.startsWith(baseCanonical + File.separator)) continue
             val children = context.assets.list(childPath)
             if (!children.isNullOrEmpty()) {
                 childOut.mkdirs()
                 copyDir(childPath, childOut)
             } else {
-                context.assets.open(childPath).use { input ->
+                // list() is empty for regular files AND for empty
+                // directories. Only copy when the entry actually opens
+                // as a file; an empty directory must not abort the whole
+                // game copy with an exception.
+                val opened = runCatching { context.assets.open(childPath) }.getOrNull()
+                if (opened == null) {
+                    childOut.mkdirs()
+                    continue
+                }
+                opened.use { input ->
                     childOut.outputStream().use { output -> input.copyTo(output) }
                 }
             }
@@ -559,11 +578,27 @@ private fun copyAssetGame(context: Context, folder: String): File {
 @Composable
 private fun HtmlGamePage(folder: String) {
     val context = LocalContext.current
-    val gamesRoot = remember { File(context.cacheDir, "games").absolutePath }
+    val gamesRoot = remember {
+        runCatching { File(context.cacheDir, "games").canonicalPath }
+            .getOrDefault(File(context.cacheDir, "games").absolutePath)
+    }
+    var copyFailed by remember(folder) { mutableStateOf(false) }
     val gameDir by produceState<File?>(null, folder) {
         value = withContext(Dispatchers.IO) {
-            runCatching { copyAssetGame(context, folder) }.getOrNull()
+            runCatching { copyAssetGame(context, folder) }
+                .onFailure { copyFailed = true }
+                .getOrNull()
         }
+    }
+    // A file: URL is allowed only when its canonical path stays inside
+    // the games cache root (a raw prefix check would accept
+    // ".../games/../secret" and sibling ".../games-evil/..." paths).
+    fun isAllowedFileUrl(url: android.net.Uri): Boolean {
+        if (url.scheme != "file") return false
+        val rawPath = url.path ?: return false
+        val canonical = runCatching { File(rawPath).canonicalPath }
+            .getOrDefault(rawPath)
+        return canonical == gamesRoot || canonical.startsWith(gamesRoot + File.separator)
     }
     val webView = remember(folder) {
         WebView(context).apply {
@@ -573,15 +608,29 @@ private fun HtmlGamePage(folder: String) {
             // game pages so nothing can bypass Tor routing.
             settings.allowFileAccess = true
             settings.allowContentAccess = false
+            settings.allowFileAccessFromFileURLs = false
+            settings.allowUniversalAccessFromFileURLs = false
             settings.setSupportZoom(true)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: android.webkit.WebResourceRequest
-                ): Boolean {
-                    val url = request.url
-                    val path = url.path.orEmpty()
-                    return url.scheme != "file" || !path.startsWith(gamesRoot)
+                ): Boolean = !isAllowedFileUrl(request.url)
+
+                // Subresource loads (script/img/fetch/XHR) never pass
+                // through shouldOverrideUrlLoading, so without this a
+                // game could still reach the network directly from the
+                // WebView — bypassing Tor routing entirely. Refuse every
+                // non-local request with an empty response.
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?
+                ): android.webkit.WebResourceResponse? {
+                    val url = request?.url ?: return null
+                    if (isAllowedFileUrl(url)) return null
+                    return android.webkit.WebResourceResponse(
+                        "text/plain", "UTF-8", ByteArray(0).inputStream()
+                    )
                 }
             }
         }
@@ -592,7 +641,7 @@ private fun HtmlGamePage(folder: String) {
     val dir = gameDir
     LaunchedEffect(dir) {
         if (dir != null) {
-            webView.loadUrl("file://" + File(dir, "index.html").absolutePath)
+            webView.loadUrl(android.net.Uri.fromFile(File(dir, "index.html")).toString())
         }
     }
     Box(
@@ -601,7 +650,13 @@ private fun HtmlGamePage(folder: String) {
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (dir == null) {
+        if (dir == null && copyFailed) {
+            Text(
+                "Couldn't load this game.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        } else if (dir == null) {
             CircularProgressIndicator()
         } else {
             AndroidView(

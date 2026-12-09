@@ -12,6 +12,9 @@
   const DARK_BG = '#14161a';
   const LIGHT_FG = '#e8eaed';
   const MAX_ELEMENTS = 1000;
+  const processed = typeof WeakSet !== 'undefined'
+    ? new WeakSet()
+    : { has: () => false, add: () => {} };
 
   function parseColor(css) {
     if (!css) return null;
@@ -61,14 +64,21 @@
         'span,a,button,input,textarea,select,label,h1,h2,h3,h4,h5,h6,table,tr,' +
         'form,fieldset,legend,blockquote,pre,code';
       document.querySelectorAll(selector).forEach((el) => {
-        if (count >= MAX_ELEMENTS) return;
+        // The cap bounds NEW elements restyled per pass; already-processed
+        // elements are still re-checked (pages restyle constantly) but do
+        // not permanently starve every element past the first thousand
+        // in document order.
+        if (!processed.has(el) && count >= MAX_ELEMENTS) return;
         const cs = getComputedStyle(el);
+        const isNew = !processed.has(el);
         if (isLightColor(cs.backgroundColor)) {
           el.style.setProperty('background-color', DARK_BG, 'important');
-          count++;
         }
         if (isDarkText(cs.color)) {
           el.style.setProperty('color', LIGHT_FG, 'important');
+        }
+        if (isNew) {
+          processed.add(el);
           count++;
         }
       });

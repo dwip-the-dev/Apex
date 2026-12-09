@@ -186,13 +186,27 @@ fun SettingsPanel(
                 SettingToggleRow("Shields", "Master privacy switch", settings.shieldsEnabled) {
                     viewModel.setShieldsEnabled(it)
                 }
-                SettingToggleRow("Block trackers", "Enhanced Tracking Protection", settings.blockTrackers) {
+                // Mirror ShieldsPanel/engine gating: tracker blocking only
+                // applies when Shields is on, and fingerprinting protection
+                // only when both are on. Ungated toggles here looked
+                // effective while the engine ignored them.
+                SettingToggleRow(
+                    "Block trackers",
+                    "Enhanced Tracking Protection",
+                    settings.blockTrackers,
+                    enabled = settings.shieldsEnabled
+                ) {
                     viewModel.setBlockTrackers(it)
                 }
                 SettingToggleRow("Block third-party cookies", null, settings.blockCookies) {
                     viewModel.setBlockCookies(it)
                 }
-                SettingToggleRow("Fingerprinting protection", null, settings.blockFingerprinting) {
+                SettingToggleRow(
+                    "Fingerprinting protection",
+                    null,
+                    settings.blockFingerprinting,
+                    enabled = settings.shieldsEnabled && settings.blockTrackers
+                ) {
                     viewModel.setBlockFingerprinting(it)
                 }
                 SettingToggleRow(
@@ -207,7 +221,11 @@ fun SettingsPanel(
                 }
                 SettingToggleRow(
                     "Encrypted DNS (DoH)",
-                    "Cloudflare secure DNS; applies after restarting Apex",
+                    if (settings.torEnabled) {
+                        "Cloudflare secure DNS; Tor is on, so DNS stays inside Tor instead"
+                    } else {
+                        "Cloudflare secure DNS; applies after restarting Apex"
+                    },
                     settings.dohEnabled
                 ) {
                     viewModel.setDohEnabled(it)
@@ -292,7 +310,13 @@ fun SettingsPanel(
         AlertDialog(
             onDismissRequest = { showClearDataConfirm = false },
             title = { Text("Clear browsing data?") },
-            text = { Text("This will permanently delete cookies, cache and site data. This cannot be undone.") },
+            text = {
+                Text(
+                    "This will permanently delete your browsing history, cookies, " +
+                        "cache and site data, and reset your Shields statistics. " +
+                        "This cannot be undone."
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.clearBrowsingData()
@@ -324,24 +348,30 @@ private fun SettingToggleRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val titleColor = if (enabled) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Row(
         // Whole row toggles (the Switch itself still consumes its own taps),
         // with a full-width target of at least ~48dp including row padding.
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+            Text(title, color = titleColor, fontSize = 14.sp)
             if (subtitle != null) {
                 Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }
 

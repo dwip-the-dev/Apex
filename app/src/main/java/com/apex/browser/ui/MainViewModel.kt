@@ -51,8 +51,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.ContentBlocking
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
@@ -137,6 +138,14 @@ data class ClosedTab(
     val isPrivate: Boolean
 )
 
+/** Extension install awaiting the user's permission choice. */
+data class ExtensionInstallPrompt(
+    val name: String,
+    val permissions: List<String>,
+    val origins: List<String>,
+    val result: GeckoResult<WebExtension.PermissionPromptResponse>
+)
+
 /** Long-pressed page element (link/image) for the context menu. */
 data class ContextLink(
     val uri: String,
@@ -185,6 +194,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pushTorConfig = { engine?.sendTorConfig(prefs.currentSettings()) },
         builtinSupervisor = TorProcessSupervisor(viewModelScope)
     )
+
+    /** Pending extension-install permission prompt (null when none). */
+    var extensionInstallPrompt by mutableStateOf<ExtensionInstallPrompt?>(null)
+        private set
+
+    init {
+        // Extension installs need an explicit user choice: the engine
+        // denies by default, so surface the prompt here instead of
+        // letting installs hang or auto-approving them.
+        engine?.extensionInstallPromptHandler = { extension, permissions, origins, _ ->
+            val result = GeckoResult<WebExtension.PermissionPromptResponse>()
+            val name = runCatching { extension.metaData.name }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: runCatching { extension.id }.getOrNull()
+                ?: "a web extension"
+            extensionInstallPrompt = ExtensionInstallPrompt(
+                name = name,
+                permissions = permissions.toList(),
+                origins = origins.toList(),
+                result = result
+            )
+            result
+        }
+    }
+
+    fun resolveExtensionInstallPrompt(allow: Boolean) {
+        val prompt = extensionInstallPrompt ?: return
+        extensionInstallPrompt = null
+        prompt.result.complete(
+            WebExtension.PermissionPromptResponse(allow, false, false)
+        )
+    }
     val bookmarks = prefs.bookmarks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val history = prefs.history.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val downloadsList = combine(prefs.downloads, downloads.liveDownloads) { entries, live ->
@@ -204,11 +246,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var prompt by mutableStateOf<PromptRequest?>(null)
         private set
 
+    /**
+     * Host of the tab that raised [prompt], captured when it arrived.
+     * PromptDialogHost must show this, not the (possibly different) active
+     * tab's host, as the trusted origin for auth/text prompts.
+     */
+    var promptOriginHost by mutableStateOf<String?>(null)
+        private set
+
     /** Page element the user long-pressed. */
     var contextLink by mutableStateOf<ContextLink?>(null)
 
     /** Set when a download notification asked to open the downloads screen. */
     var downloadsPanelRequested by mutableStateOf(false)
+        private set
+
+    /**
+     * Monotonic downloads-panel request token. [downloadsPanelRequested]
+     * alone cannot represent a second request made before the first was
+     * consumed (true -> true is not a state change), and a plain Boolean
+     * re-fires after recreation. The id makes each request distinct and
+     * [consumedDownloadsPanelRequestId] makes consumption survive
+     * recomposition/recreation.
+     */
+    var downloadsPanelRequestedId by mutableStateOf(0L)
+        private set
+
+    var consumedDownloadsPanelRequestId by mutableStateOf(0L)
         private set
 
     /** Local PDF file currently open in the editor, if any. */
@@ -291,12 +355,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 saved.forEachIndexed { index, savedTab ->
                     // Background restored tabs stay unopened (near-zero cost)
                     // until first selected, like Ark/Vanadium tab restore.
+                    val beforeCount = tabs.size
                     newTab(
                         select = index == activeIndex,
                         loadHome = false,
                         deferOpen = index != activeIndex
                     )
-                    val created = tabs.lastOrNull() ?: return@forEachIndexed
+                    // Cap/newTab failure: tabs.last() would be the previous
+                    // restored tab; overwriting it would corrupt that tab.
+                    if (tabs.size <= beforeCount) return@forEachIndexed
+                    val created = tabs.last()
                     created.url = savedTab.url
                     created.savedState = savedTab.state.takeIf { it.isNotBlank() }
                     created.title = savedTab.url.substringAfter("://").substringBefore('/').ifBlank { "New Tab" }
@@ -337,15 +405,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (!needsInstall) {
                             tor.startBuiltinTor(app)
                         } else {
-                            when (val result = TorBinaryInstaller.install(app)) {
-                                is TorInstallResult.Installed -> {
-                                    tor.refreshBuiltin(app)
-                                    tor.startBuiltinTor(app)
-                                }
+                            // Go through TorController so install/delete
+                            // single-flight guards and progress state apply
+                            // (direct installer calls bypassed them).
+                            when (val result = tor.installBuiltinTorAwait(app)) {
+                                is TorInstallResult.Installed -> tor.startBuiltinTor(app)
                                 TorInstallResult.AssetMissing ->
                                     toast("No built-in tor binary for this device — use Orbot")
                                 is TorInstallResult.Failed ->
                                     toast("Built-in tor install failed: ${result.message}")
+                                null -> { /* install/delete already in flight via TorController */ }
                             }
                         }
                     }
@@ -633,14 +702,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onFullscreen(fullscreen: Boolean) {
-                isFullscreen = fullscreen
+                // A background tab's fullscreen event must not hide the
+                // chrome of (or get exited via) the foreground tab.
+                if (tab == null || activeTab === tab) {
+                    isFullscreen = fullscreen
+                }
             }
 
             override fun onPrompt(request: PromptRequest) {
+                // A prompt raised by a background tab must never be shown
+                // over (and answered as if from) the foreground tab.
+                if (tab != null && activeTab !== tab) {
+                    runCatching { request.dismiss() }
+                    return
+                }
                 // H2: never orphan the previous prompt — its page would stay
                 // blocked forever behind a dialog nobody can answer.
                 runCatching { prompt?.dismiss() }
                 prompt = request
+                promptOriginHost = tab?.url?.let {
+                    runCatching { Uri.parse(it).host }.getOrNull()
+                }
             }
 
             override fun onContextMenu(element: GeckoSession.ContentDelegate.ContextElement) {
@@ -680,6 +762,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 permissions: Array<String>,
                 callback: GeckoSession.PermissionDelegate.Callback
             ) {
+                // A background tab must not pop a system permission dialog
+                // over the foreground tab.
+                if (tab != null && activeTab !== tab) {
+                    callback.reject()
+                    return
+                }
                 val requested = permissions.toSet()
                 val alreadyGranted = requested.filterTo(mutableSetOf()) {
                     ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
@@ -689,7 +777,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     pendingAndroidPermissions += PendingAndroidPermission(requested, callback, tab?.id)
                     val missing = requested - alreadyGranted
-                    sitePermissions = (sitePermissions.orEmpty().toSet() + missing).toTypedArray()
+                    updateSitePermissionsRequest(missing)
                 }
             }
 
@@ -699,6 +787,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
                 callback: GeckoSession.PermissionDelegate.MediaCallback
             ) {
+                // Same origin-confusion guard as prompts: never show (or
+                // queue for display over) a different tab than the asker.
+                if (tab != null && activeTab !== tab) {
+                    callback.reject()
+                    return
+                }
                 val request = PendingMediaRequest(
                     uri, video?.toList().orEmpty(), audio?.toList().orEmpty(), callback, tab?.id
                 )
@@ -719,7 +813,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED
                 }
                 if (missing.isNotEmpty()) {
-                    sitePermissions = (sitePermissions.orEmpty().toSet() + missing).toTypedArray()
+                    updateSitePermissionsRequest(missing)
                 } else {
                     showMediaSitePrompt(request)
                 }
@@ -733,7 +827,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         created.lastUsedAt = System.currentTimeMillis()
         tab = created
         tabs.add(created)
-        if (select) activeTab = created
+        if (select) {
+            // Selecting a new tab (popup, menu "new tab", search-selection)
+            // must not leave the previous tab's reader/PDF/prompt/find/
+            // fullscreen overlays showing over this tab. Runs while
+            // activeTab is still the outgoing tab.
+            if (activeTab != null && activeTab !== created) {
+                clearTransientOverlaysForCurrentTab()
+            }
+            activeTab = created
+        }
 
         applyPrivacyToSession(created)
 
@@ -763,10 +866,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: BrowserTab) {
         if (activeTab === tab) return
-        siteMediaPrompt?.callback?.reject()
-        siteMediaPrompt = null
-        mediaPermissionPromptUri = null
-        runCatching { activeTab?.session?.setActive(false) }
+        // Never activate a closed/stale tab object (its session is freed).
+        if (tab !in tabs) return
+        val outgoing = activeTab
+        if (outgoing != null) {
+            // The outgoing tab's prompt/reader/PDF/media/find/fullscreen
+            // overlays and its pending permission/media callbacks must not
+            // survive over (or be answered from) the incoming tab. Runs
+            // while activeTab is still the outgoing tab so hideFindBar /
+            // exitFullscreen act on its session.
+            clearTransientOverlaysForCurrentTab()
+            rejectPendingsForTab(outgoing.id)
+        } else {
+            siteMediaPrompt?.callback?.reject()
+            siteMediaPrompt = null
+            mediaPermissionPromptUri = null
+        }
+        runCatching { outgoing?.session?.setActive(false) }
         activeTab = tab
         tab.lastUsedAt = System.currentTimeMillis()
         runCatching { tab.session.setActive(true) }
@@ -793,7 +909,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // H5 snapshot note: tab.savedState is kept current by the engine's
         // onSessionStateChange callback, so discarding here preserves the
         // latest serialized state without a synchronous (unavailable) grab.
-        if (tab === activeTab || tab.isPrivate || tab.discarded || tab.isLoading) return
+        if (tab === activeTab || tab.isPrivate || tab.discarded || tab.isLoading || tab !in tabs) return
         runCatching { tab.session.setActive(false) }
         runCatching { tab.session.close() }
         tab.loadedOnce = false
@@ -809,8 +925,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reopenClosedTab() {
         val closed = closedTabs.removeLastOrNull() ?: return
+        val beforeCount = tabs.size
         newTab(isPrivate = closed.isPrivate, url = closed.url.takeIf { it.isNotBlank() })
-        val created = tabs.lastOrNull() ?: return
+        // At the tab cap newTab() adds nothing; tabs.last() would then be an
+        // unrelated tab whose title must not be overwritten.
+        if (tabs.size <= beforeCount) return
+        val created = tabs.last()
         if (closed.title.isNotBlank()) created.title = closed.title
     }
 
@@ -851,8 +971,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeActiveTabOrGoBack(): Boolean {
         val tab = activeTab ?: return false
-        if (tab.canGoBack) {
+        // Mirror the BrowserScreen back chain: internal pages go home first,
+        // then real-page history, then page home. History must not be used
+        // on internal/blank pages — their about:blank load leaves a stale
+        // canGoBack that would ping-pong home <-> previous page forever.
+        val page = apexPageFor(tab.url)
+        if (page == ApexPage.TOOLS || page == ApexPage.GAMES) {
+            loadAddress("apex://home")
+            return true
+        }
+        if (page == ApexPage.NONE && tab.url.isNotBlank() && tab.canGoBack) {
             runCatching { tab.session.goBack() }
+            return true
+        }
+        if (page == ApexPage.NONE && tab.url.isNotBlank()) {
+            goHome()
             return true
         }
         if (tabs.size > 1) {
@@ -873,12 +1006,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val androidToReject = if (tabId == null) androidOwned else androidOwned.filter { it.tabId == tabId }
         pendingAndroidPermissions.removeAll(androidToReject.toSet())
         androidToReject.forEach { runCatching { it.callback.reject() } }
-        if (pendingAndroidPermissions.isEmpty()) {
-            sitePermissions = null
-        } else {
-            sitePermissions = pendingAndroidPermissions.flatMap { it.permissions }.distinct().toTypedArray()
-                .takeIf { it.isNotEmpty() }
-        }
+        refreshSitePermissionsState()
         val mediaOwned = pendingMediaRequests.filter { tabId == null || it.tabId == tabId }
         pendingMediaRequests.removeAll(mediaOwned.toSet())
         mediaOwned.forEach { runCatching { it.callback.reject() } }
@@ -891,6 +1019,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Requests Android permissions without reassigning [sitePermissions]
+     * when the merged set is unchanged. MainActivity launches the system
+     * dialog from a LaunchedEffect keyed on the array instance, so a fresh
+     * (equal-content) array would launch a second request while the first
+     * is still in flight.
+     */
+    private fun updateSitePermissionsRequest(missing: Set<String>) {
+        if (missing.isEmpty()) return
+        val merged = (sitePermissions?.toSet().orEmpty() + missing)
+        if (merged == sitePermissions?.toSet()) return
+        sitePermissions = merged.toTypedArray()
+    }
+
+    /** Recomputes [sitePermissions] from remaining pendings, keeping the
+     *  same array instance when the content is unchanged (see above). */
+    private fun refreshSitePermissionsState() {
+        val desired = pendingAndroidPermissions.flatMap { it.permissions }.toSet()
+        if (desired.isEmpty()) {
+            if (sitePermissions != null) sitePermissions = null
+            return
+        }
+        if (desired == sitePermissions?.toSet()) return
+        sitePermissions = desired.toTypedArray()
+    }
+
+    /**
+     * Clears global overlays owned by the *current* active tab. Call before
+     * [activeTab] changes (tab switch, new selected tab, same-tab
+     * navigation via loadAddress) so hideFindBar/exitFullscreen act on the
+     * outgoing tab's session. A PDF save in flight is not torn down: the
+     * editor stays until it finishes, then onPdfEditedSaved clears it.
+     */
+    private fun clearTransientOverlaysForCurrentTab() {
+        runCatching { prompt?.dismiss() }
+        prompt = null
+        promptOriginHost = null
+        contextLink = null
+        if (findBarVisible) hideFindBar()
+        if (isFullscreen) exitFullscreen()
+        readerData = null
+        if (!pdfEditorSaving) clearEditingPdf()
+        imageViewerUrl = null
+        // Pending permission/media callbacks belong to the page being left
+        // (switch/navigation); answer them fail-closed instead of letting
+        // their dialogs surface over the incoming page.
+        activeTab?.id?.let { rejectPendingsForTab(it) }
+    }
+
+    /**
      * M2/M3: clear global transient UI (prompt/find/reader/PDF/media) that
      * belonged to the active tab, so a closed tab's dialog never lingers
      * over its successor. Called for the active tab in closeTab and for
@@ -900,16 +1077,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (activeTab !== tab) return
         runCatching { prompt?.dismiss() }
         prompt = null
+        promptOriginHost = null
         contextLink = null
         if (findBarVisible) hideFindBar()
         runCatching { tab.session.exitFullScreen() }
         isFullscreen = false
         readerData = null
-        clearEditingPdf()
+        // Never delete the editor's source file / tear down its renderer
+        // while a save is flattening it on IO.
+        if (!pdfEditorSaving) clearEditingPdf()
         imageViewerUrl = null
     }
 
     fun closeTab(tab: BrowserTab) {
+        // Double-close (double-tap X, window.close racing a manual close)
+        // must not add a duplicate closed-tab entry or re-close a session.
+        if (tab !in tabs) return
         if (tab.url.isNotBlank()) {
             closedTabs.add(0, ClosedTab(tab.url, tab.title, tab.isPrivate))
             while (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeLast()
@@ -946,11 +1129,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeOtherTabs(tab: BrowserTab) {
-        tabs.filter { it !== tab }.forEach {
-            detachIfAttached(it)
-            runCatching { it.session.close() }
+        if (tab !in tabs) return
+        val outgoing = activeTab
+        tabs.filter { it !== tab }.forEach { removed ->
+            if (removed.url.isNotBlank()) {
+                closedTabs.add(0, ClosedTab(removed.url, removed.title, removed.isPrivate))
+                while (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeLast()
+            }
+            // Answer every permission/media callback owned by a dying tab;
+            // leaving them queued would let a dead tab's prompt surface
+            // over the kept tab (or hang its page forever).
+            rejectPendingsForTab(removed.id)
+            detachIfAttached(removed)
+            runCatching { removed.session.setActive(false) }
+            runCatching { removed.session.close() }
         }
         tabs.removeAll { it !== tab }
+        if (outgoing != null && outgoing !== tab) {
+            // Still points at the outgoing tab here: clears its overlays.
+            clearTransientOverlaysForCurrentTab()
+        }
         activeTab = tab
         tab.lastUsedAt = System.currentTimeMillis()
         runCatching { tab.session.setActive(true) }
@@ -966,7 +1164,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeAllTabs() {
-        activeTab?.let { dismissTransientUiForActiveTab(it) }
+        val outgoing = activeTab
+        if (outgoing != null) {
+            dismissTransientUiForActiveTab(outgoing)
+        } else {
+            clearTransientOverlaysForCurrentTab()
+        }
         rejectPendingsForTab(null)
         tabs.forEach {
             detachIfAttached(it)
@@ -1021,6 +1224,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tab = activeTab ?: return
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
+        // Navigating this tab invalidates overlays bound to its old page
+        // (reader/PDF/media/prompt/find/fullscreen). External VIEW intents
+        // in particular can arrive while such an overlay is still up.
+        clearTransientOverlaysForCurrentTab()
         canonicalApexUrl(trimmed)?.let { canonical ->
             navigateInternal(tab, canonical)
             return
@@ -1037,10 +1244,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * over a private tab — open a fresh normal tab first, then load there.
      */
     fun loadAddressFromExternal(input: String) {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        // Defense in depth (MainActivity whitelists too): only http/https
+        // and canonical apex:// pages may enter from an external intent.
+        // file:/javascript:/data:/intent:/unknown schemes never load or
+        // even become a search query in the current tab.
+        when (trimmed.substringBefore(':').lowercase()) {
+            "http", "https" -> Unit
+            "apex" -> if (canonicalApexUrl(trimmed) == null) return
+            else -> return
+        }
         if (activeTab?.isPrivate == true) {
             newTab(isPrivate = false, select = true, loadHome = false)
+            // At the tab cap the fresh normal tab could not be created;
+            // fail closed instead of taking over the private tab.
+            if (activeTab?.isPrivate == true) return
         }
-        loadAddress(input)
+        loadAddress(trimmed)
     }
 
     /** Shows a native apex:// page (home/tools/games) in this tab. */
@@ -1064,6 +1285,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tab.selectionHide = null
         tab.loadedOnce = false
         tab.discarded = false
+        // A native page has no Gecko session state; keeping the previous
+        // web page's savedState would persist (and on restore resurrect)
+        // stale history under the apex:// URL.
+        tab.savedState = null
         runCatching {
             if (tab.session.isOpen) tab.session.loadUri("about:blank")
         }
@@ -1202,7 +1427,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * (mirrors the system-back fallback chain in BrowserScreen). */
     fun goBackOrHome() {
         val tab = activeTab ?: return
-        if (tab.canGoBack) goBack() else goHome()
+        // Only a real web page may consume session history here. On an
+        // internal/blank page canGoBack is stale (about:blank history) and
+        // would resurrect the page the user just went home from.
+        if (tab.canGoBack && tab.url.isNotBlank() &&
+            apexPageFor(tab.url) == ApexPage.NONE
+        ) {
+            goBack()
+        } else {
+            goHome()
+        }
     }
     fun goForward() = runCatching { activeTab?.session?.goForward() }
     fun reload() {
@@ -1291,8 +1525,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun searchSelection() {
         val text = activeTab?.selectionText?.trim().orEmpty()
         if (text.isEmpty()) return
+        // Searching from a private tab must open a private tab, or the
+        // selected (private) text becomes a persisted history entry and a
+        // suggestion in normal tabs.
+        val wasPrivate = activeTab?.isPrivate == true
         hideSelection()
-        newTab()
+        newTab(isPrivate = wasPrivate)
         loadAddress(text)
     }
 
@@ -1333,6 +1571,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (home.isBlank() || home == "apex://newtab") {
             tab.url = ""
             tab.title = "New Tab"
+            // Drop the previous page's session state so a restart does not
+            // resurrect it into this now-blank tab.
+            tab.savedState = null
             // Clear the rendered page so the native new-tab page is shown.
             runCatching { tab.session.loadUri("about:blank") }
         } else {
@@ -1400,6 +1641,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Find in page ----
 
     fun showFindBar() {
+        // The find bar is only rendered on a real web page; setting it on
+        // an internal/blank page leaves invisible state that swallows the
+        // next system Back press.
+        val tab = activeTab ?: return
+        if (tab.url.isBlank() || apexPageFor(tab.url) != ApexPage.NONE) return
         findBarVisible = true
     }
 
@@ -1418,30 +1664,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 findResultText = ""
             } else {
                 tab.session.finder.find(query, 0).accept({ result ->
-                    findResultText = if (result != null && result.total > 0) {
-                        "${result.current}/${result.total}"
-                    } else {
-                        "No matches"
+                    // A result landing after a tab switch / find-bar close
+                    // belongs to the old tab, not the one now on screen.
+                    if (activeTab === tab && findBarVisible) {
+                        findResultText = if (result != null && result.total > 0) {
+                            "${result.current}/${result.total}"
+                        } else {
+                            "No matches"
+                        }
                     }
-                }, { findResultText = "" })
+                }, {
+                    if (activeTab === tab && findBarVisible) findResultText = ""
+                })
             }
         }
     }
 
     fun findNext() {
+        val tab = activeTab ?: return
         runCatching {
-            activeTab?.session?.finder?.find(null, 0)?.accept({ result ->
-                findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
+            tab.session.finder?.find(null, 0)?.accept({ result ->
+                if (activeTab === tab && findBarVisible) {
+                    findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
+                }
             }, {})
         }
     }
 
     fun findPrevious() {
+        val tab = activeTab ?: return
         runCatching {
-            activeTab?.session?.finder
+            tab.session.finder
                 ?.find(null, GeckoSession.FINDER_FIND_BACKWARDS)
                 ?.accept({ result ->
-                    findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
+                    if (activeTab === tab && findBarVisible) {
+                        findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
+                    }
                 }, {})
         }
     }
@@ -1592,6 +1850,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (started != null) {
             toast("Download started")
+        } else if (settings.value.torEnabled) {
+            toast("Tor is on: this download would bypass Tor — open the page and download again")
+        } else {
+            toast("Download couldn't be started")
         }
         contextLink = null
     }
@@ -1605,7 +1867,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             contextLink = null
             return
         }
-        newTab(url = link.uri)
+        // Preserve the origin tab's privacy: a link opened from a private
+        // tab must not be recorded in normal-tab history.
+        newTab(isPrivate = activeTab?.isPrivate == true, url = link.uri)
         contextLink = null
     }
 
@@ -1639,17 +1903,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             contextLink = null
             return
         }
-        newTab(url = link.mediaUri)
+        newTab(isPrivate = activeTab?.isPrivate == true, url = link.mediaUri)
         contextLink = null
     }
 
     fun dismissPrompt() {
-        prompt?.dismiss()
+        runCatching { prompt?.dismiss() }
         prompt = null
+        promptOriginHost = null
     }
 
     fun completePrompt() {
         prompt = null
+        promptOriginHost = null
     }
 
     /** Called by the activity after Android reports each requested permission. */
@@ -1666,8 +1932,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (granted) pending.callback.grant() else pending.callback.reject()
         }
-        sitePermissions = pendingAndroidPermissions.flatMap { it.permissions }.distinct().toTypedArray()
-            .takeIf { it.isNotEmpty() }
+        refreshSitePermissionsState()
         rejectPendingMediaRequests(result.filterValues { !it }.keys)
         resolvePendingMediaRequests()
     }
@@ -1750,11 +2015,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 request.callback.reject()
             }
         }
-        pendingAndroidPermissions.removeAll { pending ->
+        // Fail closed: answer (reject) any still-pending Android callbacks
+        // sharing a denied permission. Dropping them silently left the
+        // requesting page blocked in Gecko forever.
+        val androidToReject = pendingAndroidPermissions.filter { pending ->
             pending.permissions.any(deniedPermissions::contains)
         }
-        sitePermissions = pendingAndroidPermissions.flatMap { it.permissions }.distinct().toTypedArray()
-            .takeIf { it.isNotEmpty() }
+        pendingAndroidPermissions.removeAll(androidToReject.toSet())
+        androidToReject.forEach { runCatching { it.callback.reject() } }
+        refreshSitePermissionsState()
         if (pendingMediaRequests.isEmpty()) toast("Camera or microphone permission was denied")
     }
 
@@ -1881,7 +2150,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             referer = entry.referer
         )
         if (started != null) {
+            // Retire the failed/cancelled row: retry used to leave it in the
+            // list forever next to its replacement. remove() is safe here —
+            // the new entry has a distinct id/systemId/notification.
+            downloads.remove(entry)
             toast("Download restarted")
+        } else if (settings.value.torEnabled) {
+            toast("Tor is on: retries would bypass Tor — open the page and download again")
+        } else {
+            toast("Download couldn't be restarted")
         }
     }
 
@@ -1918,7 +2195,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrNull()
             }
             if (copied != null) {
-                editingPdfPath = copied
+                if (activeTab === tab) {
+                    editingPdfPath = copied
+                } else {
+                    // Originating tab was switched away/closed during the
+                    // fetch: do not pop the editor over an unrelated tab.
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { File(copied).delete() }
+                    }
+                }
             } else {
                 toast("Couldn't download this PDF for editing")
             }
@@ -2002,6 +2287,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPdfEditorForDownload(entry: DownloadEntry) {
+        val originTab = activeTab
         viewModelScope.launch {
             val copied = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
@@ -2035,7 +2321,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrNull()
             }
             if (copied != null) {
-                editingPdfPath = copied
+                if (originTab == null || activeTab === originTab) {
+                    editingPdfPath = copied
+                } else {
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { File(copied).delete() }
+                    }
+                }
             } else {
                 toast("Couldn't open this PDF for editing")
             }
@@ -2070,10 +2362,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestDownloadsPanel() {
+        downloadsPanelRequestedId++
         downloadsPanelRequested = true
     }
 
     fun consumeDownloadsPanelRequest() {
+        consumedDownloadsPanelRequestId = downloadsPanelRequestedId
         downloadsPanelRequested = false
     }
 
@@ -2266,16 +2560,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openReader() {
         val tab = activeTab ?: return
-        if (tab.url.isBlank()) return
+        if (tab.url.isBlank() || apexPageFor(tab.url) != ApexPage.NONE) return
+        val snapshotTitle = tab.title
+        val snapshotUrl = tab.url
         toast("Opening reader…")
         runCatching {
             tab.session.sessionPageExtractor.getPageContent().accept(
                 { content ->
-                    readerData = ReaderData(tab.title, tab.url, content.orEmpty())
+                    // Extraction is async: if the user switched tab or this
+                    // tab navigated meanwhile, the extracted text belongs to
+                    // a page that is no longer on screen.
+                    if (activeTab === tab && tab.url == snapshotUrl) {
+                        readerData = ReaderData(snapshotTitle, snapshotUrl, content.orEmpty())
+                    }
                 },
-                { toast("Couldn't extract reader text") }
+                {
+                    if (activeTab === tab && tab.url == snapshotUrl) {
+                        toast("Couldn't extract reader text")
+                    }
+                }
             )
-        }.onFailure { toast("Couldn't extract reader text") }
+        }.onFailure {
+            if (activeTab === tab && tab.url == snapshotUrl) {
+                toast("Couldn't extract reader text")
+            }
+        }
     }
 
     fun closeReader() {
@@ -2288,6 +2597,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         runCatching { prompt?.dismiss() }
         prompt = null
+        promptOriginHost = null
         rejectPendingsForTab(null)
         runCatching { tor.stopBuiltinTor() }
         persistTabsJob?.cancel()

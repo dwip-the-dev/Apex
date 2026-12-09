@@ -8,6 +8,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Resolves the bundled tor binary. Android denies execve() from
@@ -21,6 +22,19 @@ import java.util.UUID
  *  3. a classpath jar resource `/<abi>/libtor.so` if present.
  */
 object TorBinaryInstaller {
+
+    /**
+     * Serializes install vs delete (and transport install/delete, which
+     * take the same lock) across ALL callers. TorController has its own
+     * single-flight guard, but process-start auto-install calls
+     * [install] directly, bypassing it; without a lock here a delete
+     * and an install can interleave so that the install resurrects a
+     * binary and clears the removed-marker after the user deleted it.
+     * A lock is used (not a coroutine Mutex) because [deleteInstalled]
+     * is a plain blocking function; every acquisition happens on an IO
+     * thread or in a short file operation.
+     */
+    internal val lifecycleLock = ReentrantLock()
 
     private const val ASSET_ROOT = "tor"
     private const val MARKER_NAME = "tor.version"
@@ -60,7 +74,11 @@ object TorBinaryInstaller {
         if (isRemoved(context.filesDir)) return null
         return bundledNativeLib(context, NATIVE_LIB_NAME)
             ?: TorrcBuilder.binaryFile(context.filesDir)
-                .takeIf { it.isFile && it.length() > 0 }
+                // Same bar as isInstalled: a file that lost its
+                // executable bit (e.g. the copy fallback in
+                // extractExecutable) must not be handed to ProcessBuilder
+                // as if it were a working tor.
+                .takeIf { it.isFile && it.length() > 0 && it.canExecute() }
     }
 
     /**
@@ -140,51 +158,69 @@ object TorBinaryInstaller {
         context: Context,
         onProgress: TorInstallProgress? = null
     ): TorInstallResult = withContext(Dispatchers.IO) {
-        runCatching {
-            // (Re-)installing clears a previous Settings → Delete.
-            removedMarker(context.filesDir).delete()
-            // Preferred: already bundled as a jniLib — nothing to copy,
-            // and it is the only location execve() reliably allows.
-            bundledNativeLib(context, NATIVE_LIB_NAME)?.let { native ->
-                onProgress?.invoke(native.length(), native.length())
-                return@runCatching TorInstallResult.Installed(
-                    native.absolutePath,
-                    native.length(),
-                    Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
-                )
-            }
-            val assetAbis = context.assets.list(ASSET_ROOT)?.toSet() ?: emptySet()
-            val abi = Build.SUPPORTED_ABIS.firstOrNull { candidate ->
-                candidate in assetAbis || hasJarBinary(candidate)
-            } ?: return@runCatching TorInstallResult.AssetMissing
+        // Single-flight across every caller (manual Install, Tor-on
+        // auto-start, process-start auto-install): a concurrent install
+        // waits here instead of racing extracts/markers.
+        lifecycleLock.lock()
+        val installResult: TorInstallResult
+        try {
+            installResult = runCatching {
+                // Preferred: already bundled as a jniLib — nothing to copy,
+                // and it is the only location execve() reliably allows.
+                bundledNativeLib(context, NATIVE_LIB_NAME)?.let { native ->
+                    onProgress?.invoke(native.length(), native.length())
+                    // Only a successful install clears a previous
+                    // Settings → Delete marker. Clearing it up front (as
+                    // before) meant a failed/missing install re-exposed
+                    // whatever extracted binary happened to be left in
+                    // filesDir, even though the marker was the only thing
+                    // keeping that stale file from being executed.
+                    removedMarker(context.filesDir).delete()
+                    return@runCatching TorInstallResult.Installed(
+                        native.absolutePath,
+                        native.length(),
+                        Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+                    )
+                }
+                val assetAbis = context.assets.list(ASSET_ROOT)?.toSet() ?: emptySet()
+                val abi = Build.SUPPORTED_ABIS.firstOrNull { candidate ->
+                    candidate in assetAbis || hasJarBinary(candidate)
+                } ?: return@runCatching TorInstallResult.AssetMissing
 
-            val dir = TorrcBuilder.binaryDir(context.filesDir).apply { mkdirs() }
-            val target = TorrcBuilder.binaryFile(context.filesDir)
-            val assetPath = "$ASSET_ROOT/$abi/tor"
-            // AssetFileDescriptor length is -1 for compressed assets;
-            // jar resources have no length at all. Unknown total means
-            // the UI shows an indeterminate bar (copied bytes only).
-            val total = if (abi in assetAbis) {
-                runCatching { context.assets.openFd(assetPath).use { it.length } }
-                    .getOrDefault(-1L)
-            } else {
-                -1L
+                val dir = TorrcBuilder.binaryDir(context.filesDir).apply { mkdirs() }
+                val target = TorrcBuilder.binaryFile(context.filesDir)
+                val assetPath = "$ASSET_ROOT/$abi/tor"
+                // AssetFileDescriptor length is -1 for compressed assets;
+                // jar resources have no length at all. Unknown total means
+                // the UI shows an indeterminate bar (copied bytes only).
+                val total = if (abi in assetAbis) {
+                    runCatching { context.assets.openFd(assetPath).use { it.length } }
+                        .getOrDefault(-1L)
+                } else {
+                    -1L
+                }
+                val input = if (abi in assetAbis) {
+                    context.assets.open(assetPath)
+                } else {
+                    openJarBinary(abi)
+                } ?: return@runCatching TorInstallResult.AssetMissing
+                onProgress?.invoke(0L, total)
+                if (!extractExecutable(input, target, total, onProgress)) {
+                    return@runCatching TorInstallResult.Failed("Could not install tor executable")
+                }
+                val bytes = target.length()
+                writeMarker(File(dir, MARKER_NAME), abi, bytes)
+                // Success only: clear a previous Settings → Delete marker
+                // (see the bundled-nativeLib branch above).
+                removedMarker(context.filesDir).delete()
+                TorInstallResult.Installed(target.absolutePath, bytes, abi)
+            }.getOrElse { error ->
+                TorInstallResult.Failed(error.message ?: error.javaClass.simpleName)
             }
-            val input = if (abi in assetAbis) {
-                context.assets.open(assetPath)
-            } else {
-                openJarBinary(abi)
-            } ?: return@runCatching TorInstallResult.AssetMissing
-            onProgress?.invoke(0L, total)
-            if (!extractExecutable(input, target, total, onProgress)) {
-                return@runCatching TorInstallResult.Failed("Could not install tor executable")
-            }
-            val bytes = target.length()
-            writeMarker(File(dir, MARKER_NAME), abi, bytes)
-            TorInstallResult.Installed(target.absolutePath, bytes, abi)
-        }.getOrElse { error ->
-            TorInstallResult.Failed(error.message ?: error.javaClass.simpleName)
+        } finally {
+            lifecycleLock.unlock()
         }
+        installResult
     }
 
     /**
@@ -195,13 +231,32 @@ object TorBinaryInstaller {
      * copy in nativeLibraryDir is never touched (Android owns it); a
      * removed-marker is written instead so [resolveBinary] reports
      * not-installed until [install] clears it. Call from IO. Returns
-     * the extracted files/directories that were deleted.
+     * the extracted files/directories that were deleted. Throws if the
+     * removed-marker cannot be written: without it the bundled native
+     * lib would still resolve, so a "successful" delete would be a lie.
      */
-    fun deleteInstalled(context: Context): List<File> = deleteExtracted(context.filesDir)
+    fun deleteInstalled(context: Context): List<File> {
+        lifecycleLock.lock()
+        try {
+            return deleteExtracted(context.filesDir)
+        } finally {
+            lifecycleLock.unlock()
+        }
+    }
 
     internal fun deleteExtracted(filesDir: File): List<File> {
         val deleted = mutableListOf<File>()
         val dir = TorrcBuilder.binaryDir(filesDir)
+        // Written FIRST. [resolveBinary] honours it over the bundled
+        // native lib (which cannot be deleted from here), so from this
+        // moment tor reads as not-installed: a concurrent start attempt
+        // aborts instead of spawning from a half-deleted tree, and if
+        // the process dies mid-delete the deletion still survives the
+        // restart instead of resurrecting on next launch. A failure
+        // here throws before anything is removed, leaving the installed
+        // state truthful.
+        dir.mkdirs()
+        removedMarker(filesDir).writeText("${System.currentTimeMillis()}\n")
         val targets = listOf(
             TorrcBuilder.binaryFile(filesDir),
             File(dir, MARKER_NAME),
@@ -219,12 +274,6 @@ object TorBinaryInstaller {
         if (dataDir.exists()) {
             dataDir.deleteRecursively()
             deleted += dataDir
-        }
-        // Written last: [resolveBinary] honours it over the bundled
-        // native lib, which cannot be deleted from here.
-        runCatching {
-            dir.mkdirs()
-            removedMarker(filesDir).writeText("${System.currentTimeMillis()}\n")
         }
         return deleted
     }

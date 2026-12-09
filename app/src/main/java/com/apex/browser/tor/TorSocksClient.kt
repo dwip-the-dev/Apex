@@ -77,6 +77,16 @@ object TorSocksClient {
             val tlsSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(socket, "check.torproject.org", 443, true) as SSLSocket
             tlsSocket.soTimeout = 10_000
+            // A raw SSLSocket validates the certificate chain but not
+            // that the certificate was issued for check.torproject.org.
+            // Without endpoint identification any SOCKS endpoint (a
+            // non-Tor proxy, or a local app squatting on the SOCKS port
+            // while tor is down) could present a self-signed cert for
+            // that name and forge an {"IsTor":true} reply. Require
+            // HTTPS endpoint identification against the peer host.
+            tlsSocket.sslParameters = tlsSocket.sslParameters.apply {
+                endpointIdentificationAlgorithm = "HTTPS"
+            }
             tlsSocket.startHandshake()
             val tlsInput = tlsSocket.inputStream
             val tlsOutput = tlsSocket.outputStream
@@ -89,19 +99,7 @@ object TorSocksClient {
                 tlsInput, 32 * 1024,
                 deadlineNanos = System.nanoTime() + READ_DEADLINE_MS * 1_000_000L
             ).toString(Charsets.UTF_8)
-            val exitIp = Regex(""""IP"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
-            val isTor = Regex(""""IsTor"\s*:\s*true""").containsMatchIn(body)
-            val httpOk = body.startsWith("HTTP/")
-            TorTestResult(
-                reachable = httpOk,
-                torConfirmed = isTor,
-                exitIp = exitIp,
-                message = when {
-                    isTor -> "Tor confirmed"
-                    httpOk -> "Proxy reachable, but Tor check did not confirm Tor"
-                    else -> "Proxy connected, but no reply from the Tor check service"
-                }
-            )
+            parseCheckResponse(body)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -113,6 +111,37 @@ object TorSocksClient {
         } finally {
             runCatching { socket.close() }
         }
+    }
+
+    /**
+     * Interprets the Tor check response. Confirmation requires BOTH a
+     * 200 reply AND `"IsTor":true` in the body: trusting the body alone
+     * would let any HTTP error page (or proxy-injected content) that
+     * happens to contain that string pass as a successful Tor check,
+     * and would present an exit IP lifted from an error page as real.
+     * Pure, so it can be unit-tested without a network.
+     */
+    internal fun parseCheckResponse(body: String): TorTestResult {
+        val statusCode = Regex("""^HTTP/\d+(?:\.\d+)?\s+(\d{3})\b""")
+            .find(body)?.groupValues?.get(1)?.toIntOrNull()
+        val httpOk = statusCode == 200
+        val exitIp = if (httpOk) {
+            Regex(""""IP"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
+        } else {
+            null
+        }
+        val isTor = httpOk && Regex(""""IsTor"\s*:\s*true""").containsMatchIn(body)
+        return TorTestResult(
+            reachable = statusCode != null,
+            torConfirmed = isTor,
+            exitIp = exitIp,
+            message = when {
+                isTor -> "Tor confirmed"
+                httpOk -> "Proxy reachable, but Tor check did not confirm Tor"
+                statusCode != null -> "Tor check service returned HTTP $statusCode"
+                else -> "Proxy connected, but no reply from the Tor check service"
+            }
+        )
     }
 
     private fun readFully(input: InputStream, buffer: ByteArray) {

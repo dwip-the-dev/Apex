@@ -43,9 +43,9 @@ import org.mozilla.geckoview.GeckoSession
 fun PromptDialogHost(viewModel: MainViewModel) {
     val context = LocalContext.current
     val request = viewModel.prompt
-    val activeHost = runCatching {
-        Uri.parse(viewModel.activeTab?.url.orEmpty()).host.orEmpty()
-    }.getOrNull().orEmpty()
+    // Label the prompt with the host captured when the raising tab asked,
+    // not whatever tab happens to be active when the dialog renders.
+    val activeHost = viewModel.promptOriginHost.orEmpty()
 
     fun handleSingleResult(uri: Uri?) {
         val current = viewModel.prompt

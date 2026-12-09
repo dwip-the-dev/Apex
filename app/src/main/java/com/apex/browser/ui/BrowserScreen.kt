@@ -148,13 +148,19 @@ private fun BrowserContent(
         android.net.Uri.parse(addressText).host ?: addressText.removePrefix("https://").removePrefix("http://")
     }
 
-    LaunchedEffect(active?.url) {
+    // Key on the tab id too: switching to a tab with the same URL must
+    // still reset the address field/focus left over from the previous tab.
+    LaunchedEffect(active?.id, active?.url) {
         addressText = active?.url.orEmpty()
         addressFocused = false
     }
 
-    LaunchedEffect(viewModel.downloadsPanelRequested) {
-        if (viewModel.downloadsPanelRequested) {
+    // Key on the monotonic request id and skip ids already consumed, so a
+    // second request is never lost (true -> true) and a consumed request
+    // does not re-fire when this composition is recreated (rotation).
+    LaunchedEffect(viewModel.downloadsPanelRequestedId) {
+        val requestId = viewModel.downloadsPanelRequestedId
+        if (requestId != 0L && requestId != viewModel.consumedDownloadsPanelRequestId) {
             panelBackStack = emptyList()
             panel = BrowserPanel.DOWNLOADS
             viewModel.consumeDownloadsPanelRequest()
@@ -223,15 +229,22 @@ private fun BrowserContent(
             viewModel.imageViewerUrl != null -> viewModel.closeImageViewer()
             viewModel.prompt != null -> viewModel.dismissPrompt()
             viewModel.contextLink != null -> viewModel.contextLink = null
-            panel != null -> closePanel()
+            // Sheets are composed above panels, so they get Back first.
             showMenu -> showMenu = false
             showTabs -> showTabs = false
-            viewModel.findBarVisible -> viewModel.hideFindBar()
+            panel != null -> closePanel()
             viewModel.mediaPermissionPromptUri != null -> viewModel.resolveMediaPermission(false)
+            // Fullscreen hides the find bar, so exiting it must come before
+            // consuming Back to hide an invisible find bar.
             viewModel.isFullscreen -> viewModel.exitFullscreen()
+            viewModel.findBarVisible -> viewModel.hideFindBar()
             apexPageFor(active?.url) == ApexPage.TOOLS ||
                 apexPageFor(active?.url) == ApexPage.GAMES -> viewModel.loadAddress("apex://home")
-            active?.canGoBack == true -> viewModel.goBack()
+            // Page history only on a real web page. On HOME/blank internal
+            // pages canGoBack is stale (the about:blank home load): using
+            // it ping-pongs home <-> previous page and never closes/exits.
+            active?.canGoBack == true && showPage &&
+                apexPageFor(active?.url) == ApexPage.NONE -> viewModel.goBack()
             showPage && apexPageFor(active?.url) == ApexPage.NONE -> viewModel.goHome()
             active != null && viewModel.tabs.size > 1 -> viewModel.closeTab(active)
             else -> onExit()
@@ -383,11 +396,17 @@ private fun BrowserContent(
                                     // TAB) when present, URL lookup as fallback.
                                     if (suggestion.kind == SuggestionKind.TAB) {
                                         val tabId = suggestion.tabId
+                                        // Never resolve to a private tab here:
+                                        // a URL-only fallback could otherwise
+                                        // match (and reveal) a private tab
+                                        // sharing the suggested URL.
                                         val target = if (tabId != null) {
-                                            viewModel.tabs.firstOrNull { it.id == tabId }
+                                            viewModel.tabs.firstOrNull {
+                                                it.id == tabId && !it.isPrivate
+                                            }
                                         } else {
                                             viewModel.tabs.firstOrNull {
-                                                it.url == suggestion.url
+                                                it.url == suggestion.url && !it.isPrivate
                                             }
                                         }
                                         if (target != null) {
@@ -667,6 +686,37 @@ private fun BrowserContent(
             )
         }
         PromptDialogHost(viewModel = viewModel)
+        viewModel.extensionInstallPrompt?.let { installPrompt ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { viewModel.resolveExtensionInstallPrompt(false) },
+                title = { Text("Install extension?") },
+                text = {
+                    Text(
+                        buildString {
+                            append(installPrompt.name)
+                            if (installPrompt.permissions.isNotEmpty()) {
+                                append("\n\nPermissions:\n")
+                                append(installPrompt.permissions.joinToString("\n") { "• $it" })
+                            }
+                            if (installPrompt.origins.isNotEmpty()) {
+                                append("\n\nHost access:\n")
+                                append(installPrompt.origins.joinToString("\n") { "• $it" })
+                            }
+                        }
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.resolveExtensionInstallPrompt(true) }
+                    ) { Text("Allow") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.resolveExtensionInstallPrompt(false) }
+                    ) { Text("Deny") }
+                }
+            )
+        }
         ContextLinkDialog(viewModel = viewModel)
         viewModel.imageViewerUrl?.let { url ->
             MediaViewer(uri = url, onClose = { viewModel.closeImageViewer() })
@@ -723,12 +773,15 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
             // whose session now belongs to the replacement view: Gecko
             // would detach/clear that session from the new surface too.
             val wasActiveView = viewModel.detachGeckoView(view)
+            // Resolve the tab this view is actually bound to now; the
+            // captured `tab` may be stale after a tab switch.
+            val releasedTab = viewModel.tabs.firstOrNull { it.session === view.session } ?: tab
             android.util.Log.i(
                 "ApexResume",
-                "GeckoView released tick=$currentResumeTick wasActive=$wasActiveView sessionSame=${view.session === tab.session}"
+                "GeckoView released tick=$currentResumeTick wasActive=$wasActiveView sessionSame=${view.session === releasedTab.session}"
             )
             if (wasActiveView) {
-                runCatching { tab.session.setActive(false) }
+                runCatching { releasedTab.session.setActive(false) }
                 runCatching { view.releaseSession() }
             }
         }
@@ -744,6 +797,7 @@ private fun GeckoViewHost(viewModel: MainViewModel, tab: BrowserTab) {
  */
 private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
     var tracking = false
+    var boundAtDown: BrowserTab? = null
     var directionLocked = false
     var startX = 0f
     var startY = 0f
@@ -758,7 +812,12 @@ private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
                 lastDy = 0f
                 directionLocked = false
                 val tab = viewModel.activeTab
+                // The touch must be on the view actually bound to the
+                // active tab; during a switch this view may still show the
+                // outgoing tab while activeTab already points at the next.
+                boundAtDown = viewModel.tabs.firstOrNull { it.session === session }
                 tracking = tab != null &&
+                    boundAtDown === tab &&
                     tab.scrollY == 0 &&
                     !tab.isLoading &&
                     !viewModel.isFullscreen &&
@@ -768,7 +827,7 @@ private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
             MotionEvent.ACTION_MOVE -> {
                 if (tracking) {
                     val tab = viewModel.activeTab
-                    if (tab == null || tab.scrollY > 0) {
+                    if (tab == null || tab !== boundAtDown || tab.scrollY > 0) {
                         tracking = false
                         viewModel.clearPullRefreshProgress()
                     } else {
@@ -802,7 +861,7 @@ private fun GeckoView.installSitePullToRefresh(viewModel: MainViewModel) {
                     // Only fire if the finger is still pulling outward at
                     // release — pushing back up (scrolling up) cancels.
                     val stillPullingOut = dy >= lastDy - 12f * density
-                    if (tab != null && tab.scrollY == 0 && directionLocked &&
+                    if (tab != null && tab === boundAtDown && tab.scrollY == 0 && directionLocked &&
                         dy >= threshold && dy > absDx && stillPullingOut
                     ) {
                         viewModel.beginPullRefresh()

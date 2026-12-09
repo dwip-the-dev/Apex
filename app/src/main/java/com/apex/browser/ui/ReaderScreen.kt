@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,9 +63,14 @@ fun ReaderScreen(
     BackHandler { onClose() }
 
     DisposableEffect(Unit) {
+        // The init callback can land after disposal (slow engine bind);
+        // never publish the engine into a dead composition.
+        var disposed = false
         lateinit var tts: TextToSpeech
         tts = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
+            if (disposed) {
+                runCatching { tts.shutdown() }
+            } else if (status == TextToSpeech.SUCCESS) {
                 engine = tts
                 ttsFailed = false
                 runCatching { tts.language = Locale.getDefault() }
@@ -87,11 +93,21 @@ fun ReaderScreen(
             }
         }
         onDispose {
+            disposed = true
             runCatching {
                 tts.stop()
                 tts.shutdown()
             }
         }
+    }
+
+    // A new article in the same composition must not inherit the old
+    // article's speech: stop the engine and reset the speaking state
+    // (the engine itself is reused; only the utterance stream resets).
+    LaunchedEffect(data) {
+        engine?.stop()
+        speaking = false
+        lastUtteranceId = null
     }
 
     fun speak() {
@@ -122,16 +138,25 @@ fun ReaderScreen(
             current.append(paragraph)
         }
         flush()
+        if (chunks.isEmpty()) {
+            speaking = false
+            return
+        }
         lastUtteranceId = "apex-reader-${chunks.lastIndex}"
+        var anyAccepted = false
         chunks.forEachIndexed { index, chunk ->
-            active.speak(
+            val result = active.speak(
                 chunk,
                 if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
                 null,
                 "apex-reader-$index"
             )
+            if (result == TextToSpeech.SUCCESS) anyAccepted = true
         }
-        speaking = true
+        // If every chunk was rejected, no utterance callbacks will ever
+        // arrive to clear the flag; stay on "Listen" instead of being
+        // stuck on "Stop" forever.
+        speaking = anyAccepted
     }
 
     Column(

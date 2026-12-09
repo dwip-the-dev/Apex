@@ -7,6 +7,12 @@
 (function () {
   'use strict';
 
+  // torproxy.js may inject this script as a delivery fallback when the
+  // page was loaded before the extension was enabled; never register
+  // the picker listeners twice in the same frame.
+  if (window.__apexHideElementLoaded) return;
+  window.__apexHideElementLoaded = true;
+
   const STORE_KEY = 'apexHiddenSelectors';
   const STYLE_ID = 'apex-user-hidden';
   const chipCss = 'position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));' +
@@ -19,6 +25,18 @@
   let picking = false;
   let lastToggle = 0;
   let chip = null;
+  // Stored selectors load asynchronously in init(); a pick/undo that
+  // lands before that resolves would save() an (almost) empty map over
+  // the previously stored selectors. Gate mutations on the load.
+  let storageLoaded = false;
+  let storageReady = null; // Promise, never rejects (set in init)
+  function whenLoaded(task) {
+    if (storageLoaded || !storageReady) {
+      task();
+      return;
+    }
+    storageReady.then(task);
+  }
 
   function hostKey() {
     return location.hostname.toLowerCase();
@@ -30,7 +48,12 @@
 
   function applyStyle() {
     let style = document.getElementById(STYLE_ID);
-    const selectors = selectorsForHost();
+    // Defense in depth: only well-formed selector strings may reach the
+    // stylesheet text, even if stored data was corrupted/tampered with.
+    const selectors = selectorsForHost().filter(
+      (s) => typeof s === 'string' && s.length > 0 && s.length <= 500 &&
+        !/[{}<>\n\r]/.test(s)
+    );
     if (!selectors.length) {
       if (style) style.remove();
       return;
@@ -50,7 +73,15 @@
   }
 
   function cssEscapeIdent(value) {
-    return String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+    // Prefer the native CSS.escape: a naive backslash-prefix produces
+    // wrong selectors for identifiers starting with a digit or "-"
+    // ("\123abc" is a hex escape, not the literal id), which made
+    // hide rules for such elements match nothing (or the wrong node).
+    if (typeof CSS !== 'undefined' && CSS && typeof CSS.escape === 'function') {
+      return CSS.escape(String(value));
+    }
+    return String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&')
+      .replace(/^([0-9])/, '\\3$1 ');
   }
 
   function selectorFor(el) {
@@ -133,12 +164,14 @@
   }
 
   function undoLast() {
-    const host = hostKey();
-    const current = hiddenByHost[host] || [];
-    current.pop();
-    hiddenByHost[host] = current;
-    save();
-    applyStyle();
+    whenLoaded(() => {
+      const host = hostKey();
+      const current = hiddenByHost[host] || [];
+      current.pop();
+      hiddenByHost[host] = current;
+      save();
+      applyStyle();
+    });
   }
 
   // Activated from the browser 3-dot menu via the Shield background page.
@@ -148,7 +181,11 @@
       console.log('[apex-hideelement] content received ' + JSON.stringify(message));
       if (message && message.type === 'apex-hide-element') {
         setMode('picking');
+        // Synchronous ack object: torproxy treats a resolved
+        // sendMessage as delivered and stops retrying.
+        return { __apexAck: true };
       }
+      return undefined;
     });
   } catch (e) { console.log('[apex-hideelement] listener failed ' + e); }
 
@@ -164,35 +201,44 @@
       return;
     }
     try { target.style.setProperty('display', 'none', 'important'); } catch (e) { /* ignore */ }
-    const host = hostKey();
-    const list = hiddenByHost[host] || [];
-    const added = !list.includes(selector);
-    if (added) {
-      list.push(selector);
-      hiddenByHost[host] = list;
-      save();
-      applyStyle();
-    }
-    setMode(added ? 'undo' : 'idle');
+    whenLoaded(() => {
+      const host = hostKey();
+      const list = hiddenByHost[host] || [];
+      const added = !list.includes(selector);
+      if (added) {
+        list.push(selector);
+        hiddenByHost[host] = list;
+        save();
+        applyStyle();
+      }
+      setMode(added ? 'undo' : 'idle');
+    });
   }, true);
 
   function init() {
     // No persistent chip while browsing (menu-triggered only); just
     // re-apply this site's saved hidden selectors.
-    const apply = () => {
+    const finish = () => {
+      storageLoaded = true;
       applyStyle();
     };
     try {
       if (browser.storage && browser.storage.local) {
-        browser.storage.local.get(STORE_KEY).then((res) => {
-          hiddenByHost = res[STORE_KEY] || {};
-          apply();
-        }).catch(apply);
+        const pending = browser.storage.local.get(STORE_KEY);
+        storageReady = Promise.resolve(pending).then((res) => {
+          // Storage is written only by this script, but validate the
+          // shape anyway: a corrupt value must not poison applyStyle()
+          // with non-string "selectors".
+          const stored = res && res[STORE_KEY];
+          if (stored && typeof stored === 'object') {
+            hiddenByHost = stored;
+          }
+        }).catch(() => {}).then(finish);
       } else {
-        apply();
+        finish();
       }
     } catch (e) {
-      apply();
+      finish();
     }
   }
 

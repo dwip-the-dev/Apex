@@ -10,5 +10,6 @@
          were removed. Public Download/ is kept for legacy public-download
          sharing (Environment.DIRECTORY_DOWNLOADS existence checks). -->
     <external-files-path name="external_files_download" path="Download/" />
+    <files-path name="internal_download" path="Download/" />
     <external-path name="downloads" path="Download/" />
 </paths>

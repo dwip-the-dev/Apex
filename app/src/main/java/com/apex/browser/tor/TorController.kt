@@ -18,6 +18,7 @@ import com.apex.browser.tor.engine.TorEngineState
 import com.apex.browser.tor.engine.TorInstallResult
 import com.apex.browser.tor.engine.TorPluggableTransports
 import com.apex.browser.tor.engine.TorProcessSupervisor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -132,7 +133,7 @@ class TorController(
             // starts tor right away — no manual Install/Start taps, the
             // same flow as Tor Browser. Gecko routing still needs the
             // restart, but the daemon + Test button work immediately.
-            if (value &&
+            if (value && !deleting &&
                 currentSettings().torEngineSource == TorEngineSource.BUILTIN
             ) {
                 if (TorBinaryInstaller.resolveBinary(context) == null) {
@@ -175,7 +176,7 @@ class TorController(
         confirmed = false
         exitIp = null
         statusMessage = null
-        toast("Tor proxy set to $host:$port — restart Apex to apply")
+        toast("Tor proxy set to $host:$port — restart Apex to apply" + builtinRestartHint())
     }
 
     fun saveBridgeLines(raw: String) {
@@ -256,7 +257,25 @@ class TorController(
 
     fun installBuiltinTor(context: Context) {
         if (installing) return // duplicate taps / auto-start race: one install at a time
+        if (deleting) {
+            toast("Wait for built-in tor deletion to finish")
+            return
+        }
         scope.launch { runInstall(context) }
+    }
+
+    /**
+     * Install seam for process-start auto-start (MainViewModel): the
+     * same single-flight [runInstall] path as the manual button,
+     * instead of calling TorBinaryInstaller.install directly and
+     * bypassing the [installing]/[deleting] guards above. Returns null
+     * when an install is already in flight or a delete is running; on
+     * [TorInstallResult.Installed] the supervisor is already refreshed
+     * and the caller may start the daemon.
+     */
+    suspend fun installBuiltinTorAwait(context: Context): TorInstallResult? {
+        if (deleting) return null
+        return runInstall(context)
     }
 
     /**
@@ -267,6 +286,7 @@ class TorController(
      */
     private suspend fun runInstall(context: Context): TorInstallResult? {
         if (installing) return null
+        if (deleting) return null
         installing = true
         installBytesCopied = 0L
         installBytesTotal = -1L
@@ -318,6 +338,9 @@ class TorController(
             return
         }
         deleting = true
+        // A test result for the pre-delete daemon must not land after
+        // the delete and resurrect its "Tor confirmed" status.
+        invalidateTest()
         scope.launch {
             try {
                 builtinSupervisor?.shutdownAndWait()
@@ -328,6 +351,14 @@ class TorController(
                 builtinSupervisor?.refreshInstalled(context, force = true)
                 installMessage = null
                 toast("Built-in tor deleted — tap Install to use the bundled copy again")
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                // e.g. the removed-marker could not be written: report
+                // failure instead of claiming the delete happened, and
+                // refresh so the state shows what is actually on disk.
+                builtinSupervisor?.refreshInstalled(context, force = true)
+                toast("Built-in tor delete failed — it is still installed")
             } finally {
                 deleting = false
             }
@@ -335,6 +366,14 @@ class TorController(
     }
 
     fun startBuiltinTor(context: Context) {
+        // Starting during a delete would respawn tor from the tree
+        // being removed (the removed-marker is written first, but the
+        // supervisor may already be past its resolve check); refuse
+        // until deletion finishes and the state is refreshed.
+        if (deleting) {
+            toast("Wait for built-in tor deletion to finish")
+            return
+        }
         val supervisor = builtinSupervisor ?: run {
             toast("Built-in tor engine unavailable")
             return
@@ -378,6 +417,10 @@ class TorController(
 
     /** Rotates to a fresh Tor circuit (new exit node/IP). */
     fun newCircuit(context: Context) {
+        // A test still in flight belongs to the old circuit: drop its
+        // result instead of letting it overwrite the new-circuit
+        // status with the previous exit IP.
+        invalidateTest()
         // Built-in daemon: NEWNYM goes over its own control port.
         if (currentSettings().torEngineSource == TorEngineSource.BUILTIN) {
             val supervisor = builtinSupervisor

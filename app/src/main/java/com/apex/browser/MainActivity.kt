@@ -3,6 +3,7 @@ package com.apex.browser
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -64,7 +65,12 @@ class MainActivity : ComponentActivity() {
         }
 
         requestNotificationPermissionIfNeeded()
-        handleIntent(intent)
+        // Only handle the launch intent on a fresh create: on recreation
+        // (rotation/process restore) the same intent is still set and
+        // re-handling it would reload VIEW urls / re-pop panels.
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -110,23 +116,50 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra("com.apex.browser.OPEN_DOWNLOADS", false) == true) {
+        // The downloads-panel extra is only ever sent by our own
+        // immutable notification PendingIntent (ACTION_MAIN, explicit
+        // component). Honor it only on that shape of intent instead of
+        // trusting the extra on any intent an other app cares to send
+        // to this exported activity.
+        if (intent?.action == Intent.ACTION_MAIN &&
+            intent.getBooleanExtra("com.apex.browser.OPEN_DOWNLOADS", false)
+        ) {
             viewModel.requestDownloadsPanel()
+            // Consume the flag so a recreated activity holding this same
+            // intent cannot pop the panel again.
+            intent.removeExtra("com.apex.browser.OPEN_DOWNLOADS")
         }
         if (intent?.action == Intent.ACTION_VIEW) {
             val data = intent.dataString ?: return
+            // Deep links are attacker-controlled (any app, and any web
+            // page via a BROWSABLE intent). Reject whitespace/control
+            // characters anywhere in the URL: Android Uri retains them,
+            // but Gecko's URL parser strips tab/LF/CR, so a link like
+            // "http://trusted.example\n@evil.example/" would be checked
+            // against one host and loaded from another.
+            if (data.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) {
+                return
+            }
             // Only web and internal schemes may arrive via deep links;
             // file:, javascript:, data: and friends are refused here.
             val scheme = data.substringBefore(':').lowercase()
             when (scheme) {
-                "http", "https" -> viewModel.loadAddressFromExternal(data)
+                "http", "https" -> {
+                    // Require a real authority with a host, and refuse
+                    // userinfo ("https://trusted.example@evil.example/"
+                    // is the oldest phishing costume there is; legitimate
+                    // VIEW intents from browsers never carry credentials).
+                    val parsed = runCatching { Uri.parse(data) }.getOrNull()
+                    if (parsed?.host.isNullOrBlank() || parsed?.userInfo != null) {
+                        return
+                    }
+                    viewModel.loadAddressFromExternal(data)
+                }
                 "apex" -> {
                     // #15: only canonical apex://home|tools|games|newtab are
-                    // accepted. canonicalApexUrl currently falls back to
-                    // home for unknown hosts, so ALSO require a known page
-                    // via apexPageFor — when ApexUrls is tightened to return
-                    // null for unknown hosts, the canonical check alone
-                    // rejects them and this stays correct.
+                    // accepted. canonicalApexUrl returns null for unknown
+                    // hosts; the apexPageFor check is kept as a second,
+                    // independent gate on the raw input.
                     val canonical = canonicalApexUrl(data)
                     val known = setOf(
                         "apex://home", "apex://tools", "apex://games", "apex://newtab"
@@ -134,7 +167,10 @@ class MainActivity : ComponentActivity() {
                     if (canonical != null && canonical in known &&
                         apexPageFor(data) != ApexPage.NONE
                     ) {
-                        viewModel.loadAddressFromExternal(data)
+                        // Load the canonical form, not the raw deep-link
+                        // string (which may carry extra path/query a
+                        // sender tacked onto a known page).
+                        viewModel.loadAddressFromExternal(canonical)
                     }
                     // Unknown apex hosts are ignored (no load at all).
                 }

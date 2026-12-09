@@ -131,6 +131,11 @@ private fun DownloadRow(
     val displayName = entry.fileName.ifBlank { host.ifBlank { "Download" } }
     val isCompleted = status == ApexDownloadManager.STATUS_COMPLETED
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    // One retry tap per row: retry enqueues a new download asynchronously and
+    // this failed/cancelled row stays on screen until the flows update, so
+    // rapid repeat taps used to stack duplicate downloads of the same file.
+    // Keyed by entry id so a reused row composition starts enabled.
+    var retryStarted by remember(entry.id) { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -232,7 +237,11 @@ private fun DownloadRow(
                     }
                     ApexDownloadManager.STATUS_FAILED,
                     ApexDownloadManager.STATUS_CANCELLED -> TextButton(
-                        onClick = onRetry,
+                        onClick = {
+                            retryStarted = true
+                            onRetry()
+                        },
+                        enabled = !retryStarted,
                         modifier = Modifier.height(48.dp)
                     ) {
                         Text("Retry")

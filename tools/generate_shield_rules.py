@@ -39,6 +39,13 @@ KNOWN_OPTIONS = {
     "method", "replace", "cname", "uritransform", "popunder",
 }
 SKIP_OPTIONS = {"rewrite", "removeparam", "csp", "urlskip", "replace", "uritransform"}
+# Resource types the runtime can match; any other option name reaching
+# parse_options' fallback is ignored instead of becoming a dead type.
+KNOWN_TYPES = {
+    "script", "image", "stylesheet", "media", "font", "object",
+    "xmlhttprequest", "websocket", "other", "subdocument", "ping",
+    "beacon", "document", "xslt",
+}
 REDIRECT_ALIASES = {
     "noopjs": "noop.js",
     "noop.txt": "noop.txt",
@@ -65,10 +72,11 @@ def split_options(pattern):
         if not suffix:
             continue
         tokens = [t.strip() for t in suffix.split(",") if t.strip()]
-        if tokens and all(
-            OPTION_RE.match(t) and t.lstrip("~").split("=", 1)[0] in KNOWN_OPTIONS
-            for t in tokens
-        ):
+        # Accept any option-shaped token: one unknown token (header=,
+        # permissions=, ...) must not keep the whole $suffix glued to the
+        # pattern, which used to make those rules permanently dead.
+        # parse_options ignores names/types it does not understand.
+        if tokens and all(OPTION_RE.match(t) for t in tokens):
             return pattern[:idx], tokens
     return pattern, []
 
@@ -145,8 +153,12 @@ def parse_options(tokens):
             generic_block = True
         elif name == "empty":
             skip = True
-        else:
+        elif name in KNOWN_TYPES:
             (types_neg if negated else types_pos).append(name)
+        elif name == "js":
+            (types_neg if negated else types_pos).append("script")
+        # Unknown option names are ignored (like method= above): appending
+        # them as resource types would make the rule silently dead.
     type_text = ",".join(types_pos + ["~" + t for t in types_neg])
     return (
         type_text, third_party, include, exclude, important, redirect, skip,
@@ -302,7 +314,7 @@ class Collector:
         if pattern.startswith("||"):
             rest = pattern[2:]
             match = re.match(r"[^/*^]+", rest)
-            host = match.group(0).lower().rstrip(".") if match else ""
+            host = normalize_rule_host(match.group(0)) if match else ""
             if host and "*" not in host and len(host) >= 3:
                 remainder = rest[len(match.group(0)):]
                 simple = (
@@ -344,13 +356,27 @@ def extract_pattern_host(pattern):
     if text.startswith("||"):
         text = text[2:]
         match = re.match(r"[^/*^$]+", text)
-        return match.group(0).lower().rstrip(".") if match else None
+        return normalize_rule_host(match.group(0)) if match else None
     if text.startswith("|"):
         text = text[1:]
     match = re.match(r"[a-z][a-z0-9+.-]*://([^/]+)", text, re.IGNORECASE)
     if match and "*" not in match.group(1):
-        return match.group(1).lower().rstrip(".")
+        return normalize_rule_host(match.group(1))
     return None
+
+
+def normalize_rule_host(host):
+    """Lowercase + strip trailing dot, port, and IPv6 brackets.
+
+    URL hostnames never carry a port (or brackets), so keys like
+    ``etwun.com:8080`` or ``[::1]`` could never be looked up at runtime.
+    """
+    host = (host or "").strip().lower().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    elif host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    return host.rstrip(".")
 
 
 def as_sorted_map(mapping):

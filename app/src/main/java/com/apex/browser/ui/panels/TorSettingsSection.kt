@@ -343,6 +343,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                     }
                     phase == TorEnginePhase.NOT_INSTALLED -> Button(
                         onClick = { tor.installBuiltinTor(context) },
+                        enabled = !tor.deleting,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Install built-in tor") }
                     live -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -370,6 +371,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         // one primary action; Delete is the red destructive.
                         Button(
                             onClick = { tor.startBuiltinTor(context) },
+                            enabled = !tor.deleting,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
@@ -536,8 +538,9 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         fontSize = 14.sp
                     )
                     Text(
-                        "Separate Tor circuit per site (experimental; applies " +
-                            "immediately, needs IsolateSOCKSAuth on the Tor side)",
+                        "Separate Tor circuit per site (experimental; the per-site " +
+                            "identity applies immediately, but built-in tor needs a " +
+                            "restart to enable IsolateSOCKSAuth)",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
@@ -638,8 +641,13 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
     }
 
     if (showTorrc) {
+        // The snippet is built from the unsaved draft, so validate it
+        // the same way Save bridges does: lines that are not plausible
+        // bridges are omitted (with a warning below) rather than being
+        // handed to a custom torrc unchecked.
+        val normalizedBridges = TorConfig.normalizeBridgeLines(bridgeText)
         val torrcText = TorConfig.torrcSnippet(
-            bridgeText,
+            normalizedBridges ?: "",
             TorConfig.normalizePort(torPort) ?: TorConfig.DEFAULT_PORT,
             settings.torIsolatePerSite
         )
@@ -653,6 +661,15 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
+                    if (normalizedBridges == null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Some bridge lines don't look valid — they're omitted " +
+                                "below. Fix them above or tap Save bridges.",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),

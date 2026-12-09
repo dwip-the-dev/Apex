@@ -80,35 +80,103 @@ class BrowserEngine(context: Context, initial: AppSettings) {
 
     val runtime: GeckoRuntime
 
-    /** Tor routing captured at runtime creation (proxy prefs are startup-only). */
-    val torApplied: Boolean = initial.torEnabled
-    val torSocksHostApplied: String = initial.torSocksHost
-    val torSocksPortApplied: Int = initial.torSocksPort
+    /**
+     * Tor routing captured at runtime creation (proxy prefs are startup-only).
+     * Assigned in init: [torApplied] is true only when Tor was enabled AND
+     * the Gecko config carrying the proxy prefs was successfully written —
+     * a failed/stale config must never be reported as "Tor applied", or
+     * .onion loads would be waved through to direct DNS.
+     */
+    val torApplied: Boolean
+    val torSocksHostApplied: String
+    val torSocksPortApplied: Int
 
     private var shieldExtension: WebExtension? = null
+
+    /**
+     * Desired Shield state from settings, recorded even while the bundled
+     * install is still in flight so the async install does not force-enable
+     * the extension over a persisted "shields off" choice.
+     */
+    @Volatile
+    private var shieldEnabledDesired: Boolean =
+        initial.shieldsEnabled && initial.blockTrackers
 
     /** Native-messaging port to the Shield extension's torproxy.js. */
     @Volatile
     private var torPort: WebExtension.Port? = null
 
+    /**
+     * Latest hide-element/autofill action requested while the port was
+     * not (yet) connected; flushed from onConnect. Without this the
+     * menu actions silently vanished when tapped before the Shield
+     * background script connected its native port.
+     */
+    @Volatile
+    private var pendingShieldAction: String? = null
+
     @Volatile
     private var lastTorSettings: AppSettings? = null
 
+    /**
+     * Optional UI handler for extension install/update permission prompts.
+     * When null (the default), every such prompt is denied. A UI layer may
+     * set this to show a permission dialog and complete the returned
+     * GeckoResult from the user's choice; it must never auto-approve.
+     * Without any delegate registered, GeckoView never resolves the
+     * install callback and the install hangs.
+     */
+    @Volatile
+    var extensionInstallPromptHandler: ((
+        extension: WebExtension,
+        permissions: Array<String>,
+        origins: Array<String>,
+        dataCollectionPermissions: Array<String>
+    ) -> GeckoResult<WebExtension.PermissionPromptResponse>?)? = null
+
     init {
-        lastTorSettings = initial
+        // Defense in depth at the engine boundary: re-validate the Tor
+        // SOCKS endpoint before it reaches the YAML config (where a raw
+        // newline/control character could break out of the quoted scalar
+        // and inject or corrupt prefs) or the extension port. Values that
+        // bypassed PreferencesRepository normalization fall back to the
+        // loopback default — fail closed on SOCKS, never direct.
+        val effective = initial.copy(
+            torSocksHost = TorConfig.normalizeHost(initial.torSocksHost)
+                ?: TorConfig.DEFAULT_HOST,
+            torSocksPort = TorConfig.normalizePort(initial.torSocksPort)
+                ?: TorConfig.DEFAULT_PORT
+        )
+        lastTorSettings = effective
+        torSocksHostApplied = effective.torSocksHost
+        torSocksPortApplied = effective.torSocksPort
         val appContext = context.applicationContext
         val configFile = File(appContext.filesDir, "geckoview-config.yaml")
         // M20: write atomically (temp + rename) and log failures instead of
         // swallowing them — a stale/missing config silently drops Tor prefs.
+        var configWritten = false
         try {
             val tempConfig = File(appContext.filesDir, "geckoview-config.yaml.tmp")
-            tempConfig.writeText(buildConfigYaml(initial))
+            tempConfig.writeText(buildConfigYaml(effective))
             if (!tempConfig.renameTo(configFile)) {
                 tempConfig.copyTo(configFile, overwrite = true)
                 tempConfig.delete()
             }
+            configWritten = true
         } catch (t: Throwable) {
             Log.e(TAG, "Unable to write GeckoView config", t)
+            // Remove any stale config from a previous run: its proxy prefs
+            // no longer match these settings, and Gecko would happily
+            // apply them while torApplied says otherwise.
+            runCatching { configFile.delete() }
+        }
+        torApplied = effective.torEnabled && configWritten
+        if (effective.torEnabled && !configWritten) {
+            Log.e(
+                TAG,
+                "Tor enabled but Gecko config was not written; " +
+                    "reporting Tor as not applied so .onion loads fail closed"
+            )
         }
 
         val contentBlocking = ContentBlocking.Settings.Builder()
@@ -164,9 +232,16 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             )
             .trustedRecursiveResolverUri("https://cloudflare-dns.com/dns-query")
             .also {
-                if (!initial.httpsOnly) {
-                    it.allowInsecureConnections(GeckoRuntimeSettings.ALLOW_ALL)
-                }
+                // Explicit in both directions: the builder default is
+                // ALLOW_ALL, so HTTPS-only must not depend on the YAML
+                // pref alone if the config write above failed.
+                it.allowInsecureConnections(
+                    if (initial.httpsOnly) {
+                        GeckoRuntimeSettings.HTTPS_ONLY
+                    } else {
+                        GeckoRuntimeSettings.ALLOW_ALL
+                    }
+                )
             }
             .extensionsProcessEnabled(true)
             .globalPrivacyControlEnabled(true)
@@ -188,6 +263,53 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             throw t
         }
 
+        // Fail closed on extension permission prompts. With no delegate
+        // registered GeckoView never resolves the install callback (the
+        // install hangs forever); with a delegate that auto-approved, any
+        // XPI the UI was talked into installing would run unchecked. Deny
+        // unless the UI layer installed a prompt handler that obtained an
+        // explicit user choice (see extensionInstallPromptHandler).
+        runtime.webExtensionController.setPromptDelegate(
+            object : WebExtensionController.PromptDelegate {
+                override fun onInstallPromptRequest(
+                    extension: WebExtension,
+                    permissions: Array<String>,
+                    origins: Array<String>,
+                    dataCollectionPermissions: Array<String>
+                ): GeckoResult<WebExtension.PermissionPromptResponse>? {
+                    extensionInstallPromptHandler?.let { handler ->
+                        return handler(
+                            extension,
+                            permissions,
+                            origins,
+                            dataCollectionPermissions
+                        )
+                    }
+                    return GeckoResult.fromValue(
+                        WebExtension.PermissionPromptResponse(false, false, false)
+                    )
+                }
+
+                override fun onUpdatePrompt(
+                    extension: WebExtension,
+                    newPermissions: Array<String>,
+                    newOrigins: Array<String>,
+                    newDataCollectionPermissions: Array<String>
+                ): GeckoResult<AllowOrDeny>? {
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+
+                override fun onOptionalPrompt(
+                    extension: WebExtension,
+                    permissions: Array<String>,
+                    origins: Array<String>,
+                    dataCollectionPermissions: Array<String>
+                ): GeckoResult<AllowOrDeny>? {
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+            }
+        )
+
         installShield()
     }
 
@@ -200,35 +322,108 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         runCatching {
             runtime.webExtensionController.ensureBuiltIn(SHIELD_ASSET_URI, SHIELD_ID).accept(
                 { ext ->
+                    // Only wire the Tor bridge / enable state to the
+                    // bundled Shield itself. ensureBuiltIn was asked for
+                    // SHIELD_ID from the APK asset; anything else coming
+                    // back under that call is not trusted.
+                    if (ext == null || ext.id != SHIELD_ID) {
+                        Log.e(TAG, "Apex Shield missing or unexpected id: ${ext?.id}")
+                        return@accept
+                    }
                     shieldExtension = ext
-                    if (ext != null) {
-                        runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
-                        // Bridge to torproxy.js so Tor config (endpoint +
-                        // per-site isolation) reaches the extension proxy.
-                        runCatching {
-                            ext.setMessageDelegate(
-                                object : WebExtension.MessageDelegate {
-                                    override fun onConnect(port: WebExtension.Port) {
-                                        torPort = port
-                                        port.setDelegate(
-                                            object : WebExtension.PortDelegate {
-                                                override fun onDisconnect(p: WebExtension.Port) {
-                                                    if (torPort === p) torPort = null
-                                                }
-                                            }
+                    runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
+                    // Bridge to torproxy.js so Tor config (endpoint +
+                    // per-site isolation) reaches the extension proxy.
+                    runCatching {
+                        ext.setMessageDelegate(
+                            object : WebExtension.MessageDelegate {
+                                override fun onConnect(port: WebExtension.Port) {
+                                    // GeckoView docs: port/native messages
+                                    // are untrusted — verify the sender
+                                    // before trusting this port with Tor
+                                    // config. Only the Shield background
+                                    // script (session == null) may hold
+                                    // apex-tor; a content script running
+                                    // in a web page (session != null) or
+                                    // any other extension must not receive
+                                    // the replayed config or displace the
+                                    // real torproxy port.
+                                    val sender = port.sender
+                                    if (port.name != TOR_PORT_NAME ||
+                                        sender.session != null ||
+                                        sender.webExtension.id != SHIELD_ID
+                                    ) {
+                                        Log.w(
+                                            TAG,
+                                            "Rejected apex-tor port from untrusted sender"
                                         )
-                                        lastTorSettings?.let { sendTorConfig(it) }
+                                        runCatching { port.disconnect() }
+                                        return
                                     }
-                                },
-                                TOR_PORT_NAME
-                            )
-                        }
+                                    torPort = port
+                                    port.setDelegate(
+                                        object : WebExtension.PortDelegate {
+                                            override fun onPortMessage(
+                                                message: Any,
+                                                port: WebExtension.Port
+                                            ) {
+                                                // The apex-tor protocol is
+                                                // app -> extension only.
+                                                // Extension-originated port
+                                                // messages are untrusted and
+                                                // must never change Tor
+                                                // routing state: ignore.
+                                            }
+
+                                            override fun onDisconnect(p: WebExtension.Port) {
+                                                if (torPort === p) torPort = null
+                                            }
+                                        }
+                                    )
+                                    lastTorSettings?.let { sendTorConfig(it) }
+                                    pendingShieldAction?.let { action ->
+                                        pendingShieldAction = null
+                                        runCatching {
+                                            port.postMessage(JSONObject().put("type", action))
+                                        }.onFailure {
+                                            Log.w(TAG, "Unable to flush queued $action", it)
+                                        }
+                                    }
+                                }
+
+                                override fun onMessage(
+                                    nativeApp: String,
+                                    message: Any,
+                                    sender: WebExtension.MessageSender
+                                ): GeckoResult<Any>? {
+                                    // No sendNativeMessage handling: the
+                                    // bridge is connectNative-only and
+                                    // one-way (app -> extension).
+                                    return null
+                                }
+                            },
+                            TOR_PORT_NAME
+                        )
+                    }
+                    // Honor a persisted shields-off choice recorded while
+                    // this async install was in flight instead of
+                    // unconditionally enabling the extension.
+                    val operation = if (shieldEnabledDesired) {
                         runtime.webExtensionController.enable(
                             ext,
                             WebExtensionController.EnableSource.APP
                         )
-                        Log.i(TAG, "Apex Shield installed")
+                    } else {
+                        runtime.webExtensionController.disable(
+                            ext,
+                            WebExtensionController.EnableSource.APP
+                        )
                     }
+                    operation.accept(
+                        { updated -> if (updated != null) shieldExtension = updated },
+                        { error -> Log.w(TAG, "Unable to apply initial Shield state", error) }
+                    )
+                    Log.i(TAG, "Apex Shield installed")
                 },
                 { error -> Log.e(TAG, "Apex Shield installation failed", error) }
             )
@@ -241,36 +436,54 @@ class BrowserEngine(context: Context, initial: AppSettings) {
      * port is not connected yet, the config is replayed on connect.
      */
     fun sendTorConfig(settings: AppSettings) {
-        lastTorSettings = settings
+        // Shape-validate what crosses the port: torproxy.js trusts
+        // host/port verbatim for its proxy settings, so normalize here
+        // (same fallback as init) instead of forwarding unchecked values.
+        val safe = settings.copy(
+            torSocksHost = TorConfig.normalizeHost(settings.torSocksHost)
+                ?: TorConfig.DEFAULT_HOST,
+            torSocksPort = TorConfig.normalizePort(settings.torSocksPort)
+                ?: TorConfig.DEFAULT_PORT
+        )
+        lastTorSettings = safe
         val port = torPort ?: return
         runCatching {
             port.postMessage(
                 JSONObject()
-                    .put("enabled", settings.torEnabled)
-                    .put("host", settings.torSocksHost)
-                    .put("port", settings.torSocksPort)
-                    .put("isolate", settings.torIsolatePerSite)
+                    .put("enabled", safe.torEnabled)
+                    .put("host", safe.torSocksHost)
+                    .put("port", safe.torSocksPort)
+                    .put("isolate", safe.torIsolatePerSite)
             )
         }.onFailure { Log.w(TAG, "Unable to send Tor config to extension", it) }
     }
 
     /** Asks the Shield extension to start the hide-element picker on the active tab. */
-    fun sendHideElementRequest() {
-        val port = torPort ?: return
-        runCatching {
-            port.postMessage(JSONObject().put("type", "apex-hide-element"))
-        }.onFailure { Log.w(TAG, "Unable to send hide-element request", it) }
-    }
+    fun sendHideElementRequest() = sendShieldAction("apex-hide-element")
 
     /** Asks the Shield extension to open the autofill panel on the active tab (3-dot menu). */
-    fun sendAutofillRequest() {
-        val port = torPort ?: return
+    fun sendAutofillRequest() = sendShieldAction("apex-autofill")
+
+    private fun sendShieldAction(type: String) {
+        val port = torPort
+        if (port == null) {
+            pendingShieldAction = type // latest action wins
+            Log.w(TAG, "Shield port not connected; queued $type")
+            return
+        }
         runCatching {
-            port.postMessage(JSONObject().put("type", "apex-autofill"))
-        }.onFailure { Log.w(TAG, "Unable to send autofill request", it) }
+            port.postMessage(JSONObject().put("type", type))
+        }.onFailure {
+            if (torPort === port) torPort = null // stale port: requeue
+            pendingShieldAction = type
+            Log.w(TAG, "Unable to send $type request", it)
+        }
     }
 
     fun setShieldEnabled(enabled: Boolean) {
+        // Record first: if the async Shield install has not landed yet,
+        // installShield applies this state when it completes.
+        shieldEnabledDesired = enabled
         val extension = shieldExtension ?: return
         runCatching {
             val operation = if (enabled) {
@@ -287,16 +500,51 @@ class BrowserEngine(context: Context, initial: AppSettings) {
     /**
      * Fail-closed load guard for in-page navigation/redirects (C2/H4):
      * .onion targets are denied unless Tor routing was applied at runtime
-     * creation, and local/unsafe top-level schemes (file/javascript/content/
-     * intent/apex, which the VM renders natively) never load inside Gecko.
-     * http/https/about and other Gecko-internal schemes are left alone here;
-     * the VM's positive whitelist in loadUrl() is the entry-point check.
+     * creation, and local/unsafe schemes (file/javascript/content/intent/
+     * apex/view-source/chrome/resource/…) never load inside Gecko.
+     * Top-level data: navigations (opaque-origin phishing pages) and
+     * non-blank/srcdoc about: pages are denied too; data: stays allowed
+     * for subframes, where embedded data documents are legitimate.
+     * The VM's positive whitelist in loadUrl() is the entry-point check
+     * for app-initiated loads; this gate covers redirects, link clicks,
+     * subframes and popups that never pass through the VM.
      */
-    private fun isBlockedLoad(uri: String): Boolean {
-        if (TorConfig.isOnionUrl(uri) && !torApplied) return true
-        val scheme = uri.substringBefore(':').lowercase()
-        return scheme == "file" || scheme == "javascript" || scheme == "content" ||
-            scheme == "intent" || scheme == "apex" || scheme == "android-app"
+    private fun isBlockedLoad(uri: String, isTopLevel: Boolean = true): Boolean {
+        // WHATWG URL parsing (followed by Gecko) strips leading/trailing
+        // C0 controls and space and removes tab/LF/CR anywhere in the
+        // URL. Normalize the same way before inspecting the scheme, so
+        // obfuscations like "java\tscript:" or " file:..." cannot slip
+        // past while Gecko still parses them as the blocked scheme.
+        // (Gecko normally hands us a serialized spec, but app-initiated
+        // loadUri values reach this delegate raw.)
+        val cleaned = uri.trim { it <= ' ' }
+            .filterNot { it == '\t' || it == '\n' || it == '\r' }
+        if (TorConfig.isOnionUrl(cleaned) && !torApplied) return true
+        val colon = cleaned.indexOf(':')
+        // Schemeless/relative input fails closed: loads reaching this
+        // delegate are absolute specs, so a missing scheme is malformed.
+        if (colon < 0) return true
+        val scheme = cleaned.substring(0, colon).lowercase()
+        return when (scheme) {
+            "http", "https", "blob" -> false
+            "data" -> isTopLevel
+            "about" -> {
+                val path = cleaned.substring(colon + 1)
+                    .substringBefore('?').substringBefore('#')
+                    .trimStart('/').lowercase()
+                path != "blank" && path != "srcdoc" && path != "neterror"
+            }
+            // The PDF.js viewer document is the one legitimate
+            // resource:// load (its load URI is the http(s) PDF, with a
+            // resource://pdf.js principal); every other resource: load
+            // from web content is a local-file disclosure attempt.
+            "resource" -> !cleaned.lowercase().startsWith("resource://pdf.js/")
+            "file", "content", "javascript", "vbscript", "intent",
+            "android-app", "apex", "view-source", "chrome",
+            "chrome-resource", "moz-extension", "jar", "wyciwyg",
+            "filesystem" -> true
+            else -> false
+        }
     }
 
     fun createSession(
@@ -424,7 +672,7 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest
             ): GeckoResult<AllowOrDeny>? {
-                return if (isBlockedLoad(request.uri)) {
+                return if (isBlockedLoad(request.uri, isTopLevel = false)) {
                     GeckoResult.fromValue(AllowOrDeny.DENY)
                 } else {
                     null
@@ -432,6 +680,15 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
+                // Some Gecko popup paths (WindowWatcher/handleNewSession)
+                // reach onNewSession without a prior onLoadRequest on the
+                // source session, so apply the same fail-closed gate here
+                // before asking the listener to create a tab. Blank
+                // targets (window.open("")) become about:blank and are
+                // re-gated on their first real navigation.
+                if (uri.isNotBlank() && isBlockedLoad(uri, isTopLevel = true)) {
+                    return GeckoResult.fromValue<GeckoSession>(null)
+                }
                 return GeckoResult.fromValue<GeckoSession>(listener.onNewSession(uri))
             }
         }
@@ -574,13 +831,27 @@ class BrowserEngine(context: Context, initial: AppSettings) {
                 session: GeckoSession,
                 permission: GeckoSession.PermissionDelegate.ContentPermission
             ): GeckoResult<Int>? {
-                // Keep tracking protection enabled for every site.
-                if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING) {
-                    return GeckoResult.fromValue(
+                // Fail closed, explicitly. Returning null here is converted
+                // by GeckoView to VALUE_PROMPT with no UI ever shown (the
+                // request is denied but stored as prompt-forever, and the
+                // meaning depends on that conversion). Instead: preserve
+                // only an explicit stored ALLOW the user set per-site;
+                // everything still at PROMPT (geolocation, notifications,
+                // persistent storage, DRM, autoplay, …) is DENY. The user
+                // can allow a site afterwards from Site permissions.
+                // Tracking stays denied for every site.
+                val value =
+                    if (permission.permission == GeckoSession.PermissionDelegate.PERMISSION_TRACKING) {
                         GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-                    )
-                }
-                return null
+                    } else if (
+                        permission.value ==
+                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                    ) {
+                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                    } else {
+                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                    }
+                return GeckoResult.fromValue(value)
             }
         }
 
@@ -664,8 +935,13 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             // instead of falling back direct.
             append(TorConfig.geckoProxyPrefs(s.torEnabled, s.torSocksHost, s.torSocksPort))
             append("  ui.systemUsesDarkTheme: ${s.forceDarkSites}\n")
-            // Bundled unsigned Apex Shield extension
-            append("  xpinstall.signatures.required: false\n")
+            // Require Mozilla signatures for user-installed add-ons.
+            // The bundled Apex Shield needs no exception: it is a
+            // built-in (resource://android) add-on, and Gecko exempts
+            // built-ins from signing (XPIInstall.shouldVerifySignedState
+            // returns NOT_REQUIRED for built-in locations and
+            // XPIDatabase.isCorrectlySigned is true for KEY_APP_BUILTINS).
+            append("  xpinstall.signatures.required: true\n")
         }
 
         private fun cookieBehavior(settings: AppSettings): Int = when {
