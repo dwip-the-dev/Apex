@@ -9,6 +9,8 @@
     <!-- Exact alarm for the Tor restart-to-apply relaunch (best-effort;
          falls back to a detached shell relaunch when not granted). -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Auto-granted variant where the system allows it; same purpose. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <!-- Downloads -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

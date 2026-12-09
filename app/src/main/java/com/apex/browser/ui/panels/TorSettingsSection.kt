@@ -1,5 +1,8 @@
 package com.apex.browser.ui.panels
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -546,6 +549,25 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
             }
             if (tor.restartPending()) {
                 Spacer(Modifier.height(8.dp))
+                if (!tor.exactAlarmsAllowed(context)) {
+                    // Exact alarms are denied by default on Android 13+;
+                    // without this grant the relaunch alarm only fires
+                    // when the system batches it (minutes). One tap in
+                    // system Settings makes restart-to-apply instant.
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                                        .setData(Uri.parse("package:" + context.packageName))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) { Text("Allow exact alarms (for auto-restart)") }
+                    Spacer(Modifier.height(8.dp))
+                }
                 Button(
                     onClick = { viewModel.restartApp(context) },
                     modifier = Modifier.fillMaxWidth().height(46.dp)

@@ -444,6 +444,19 @@ class TorController(
     }
 
     /**
+     * True when an exact alarm will actually fire on time. On API 33+
+     * SCHEDULE_EXACT_ALARM is denied until the user grants it in
+     * Settings (Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM), so
+     * restart-to-apply must not assume exact delivery.
+     */
+    fun exactAlarmsAllowed(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            ?: return false
+        return alarm.canScheduleExactAlarms()
+    }
+
+    /**
      * Restarts the process so GeckoView picks up new network-engine
      * prefs. The caller persists tab state first (MainViewModel).
      */
@@ -473,8 +486,7 @@ class TorController(
             // set() is inexact/batched and may not fire for minutes on
             // this device (verified); prefer exact-and-allow-while-idle
             // when permitted, else allow-while-idle inexact.
-            val exactAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                alarm?.canScheduleExactAlarms() == true
+            val exactAllowed = exactAlarmsAllowed(context)
             if (exactAllowed) {
                 alarm?.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
             } else {
