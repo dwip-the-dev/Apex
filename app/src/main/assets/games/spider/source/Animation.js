@@ -22,11 +22,17 @@ export default class Animation {
     move(picked, column) {
         return new Promise((resolve) => {
             const elem = picked.element;
+            let fallback = null;
             const onAnimationEnd = () => {
+                if (fallback !== null) clearTimeout(fallback);
                 elem.removeEventListener("transitionend", onAnimationEnd);
                 elem.style.transition = "";
                 resolve();
             };
+            // Mobile-port fix (Apex): if layout shifts mid-animation the
+            // transition may never run/finish, hanging the awaited deal.
+            // Resolve anyway after a grace period.
+            fallback = setTimeout(onAnimationEnd, 250);
 
             const bounds = column.bounds;
             picked.float();
@@ -49,11 +55,16 @@ export default class Animation {
      */
     deal(card, fromBounds, toBounds, gap, isFast) {
         return new Promise((resolve) => {
+            let fallback = null;
             const onAnimationEnd = () => {
+                if (fallback !== null) clearTimeout(fallback);
                 card.element.removeEventListener("transitionend", onAnimationEnd);
                 card.element.style.transition = "";
                 resolve();
             };
+            // Mobile-port fix (Apex): see move() — never hang the deal
+            // waiting for a transitionend that layout shifts can suppress.
+            fallback = setTimeout(onAnimationEnd, isFast ? 80 : 180);
 
             card.float(fromBounds);
             card.element.getBoundingClientRect();
