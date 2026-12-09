@@ -215,13 +215,21 @@ private fun HtmlGamePage(folder: String) {
             // both unneeded and a needless attack surface here.
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            // Desktop-designed games must fit phone width instead of
-            // rendering at a 980px layout viewport (cropped/zoomed).
-            settings.useWideViewPort = true
-            settings.loadWithOverviewMode = true
+            // No wide-viewport/overview scaling: it squeezes desktop
+            // layouts into a 980px viewport (tiny Bounce). The fit-to-width
+            // zoom injected on page finish handles phone widths instead.
+            settings.useWideViewPort = false
+            settings.loadWithOverviewMode = false
             @Suppress("DEPRECATION")
             settings.setSupportZoom(true)
             settings.mediaPlaybackRequiresUserGesture = false
+            // Games run in this separate Android WebView — Gecko, the
+            // Shield extension, and all page content scripts never apply
+            // here. Block network loads at the WebView level too, so a
+            // game page cannot reach the network (or bypass Tor) at all.
+            settings.blockNetworkLoads = true
+            @Suppress("DEPRECATION")
+            settings.setSafeBrowsingEnabled(false)
             setBackgroundColor(android.graphics.Color.BLACK)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
@@ -261,6 +269,17 @@ private fun HtmlGamePage(folder: String) {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     loadError = null
+                    // Mobile fit: shrink desktop layouts to phone width
+                    // (zoom on <body> only, so injected controls stay
+                    // full-size), and add touch controls for keyboard
+                    // games. Re-runs are idempotent/guarded in-page.
+                    view.evaluateJavascript(GAME_FIT_SCRIPT, null)
+                    if (folder == "tetris" || folder == "pacman" || folder == "bounce") {
+                        view.evaluateJavascript(GAME_DPAD_SCRIPT, null)
+                    }
+                    if (folder == "bounce") {
+                        view.evaluateJavascript(GAME_TOUCH_SCRIPT, null)
+                    }
                 }
             }
         }
@@ -299,3 +318,24 @@ private fun HtmlGamePage(folder: String) {
         }
     }
 }
+
+// Fit desktop-sized game layouts to phone width via CSS zoom on <body>
+// (controls injected on <html> stay full-size). Re-measures on resize
+// and periodically while fonts/assets settle. No-op when already fitting.
+private const val GAME_FIT_SCRIPT =
+    """
+    (function(){function fit(){try{var t=document.body;if(!t)return;t.style.zoom='1';var w=Math.max(t.scrollWidth,document.documentElement.scrollWidth,document.documentElement.clientWidth);var s=window.innerWidth/Math.max(w,1);t.style.zoom=(s<1?s:1);}catch(e){}}fit();window.addEventListener('resize',fit);try{setInterval(fit,1500);}catch(e){}})();
+    """.trim()
+
+// Touch D-pad for keyboard games: dispatches real keydown/keyup events
+// (with legacy keyCode, which older game loops read) on press/release.
+private const val GAME_DPAD_SCRIPT =
+    """
+    (function(){if(document.getElementById('apex-dpad'))return;var d=document.createElement('div');d.id='apex-dpad';d.style.cssText='position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:99999;display:grid;grid-template-columns:52px 52px 52px;grid-template-rows:52px 52px 52px;gap:6px;touch-action:none';var defs=[['▲','ArrowUp',38,'1 / 2'],['◀','ArrowLeft',37,'2 / 1'],['▼','ArrowDown',40,'3 / 2'],['▶','ArrowRight',39,'2 / 3']];defs.forEach(function(b){var btn=document.createElement('button');btn.textContent=b[0];btn.style.cssText='border-radius:14px;border:1px solid rgba(255,255,255,.45);background:rgba(20,20,20,.6);color:#fff;font-size:22px';btn.style.gridArea=b[3];function key(type){var e=new KeyboardEvent(type,{key:b[1],bubbles:true,cancelable:true});try{Object.defineProperty(e,'keyCode',{value:b[2]});Object.defineProperty(e,'which',{value:b[2]});}catch(x){}document.dispatchEvent(e);window.dispatchEvent(e);}btn.addEventListener('pointerdown',function(ev){ev.preventDefault();key('keydown');});btn.addEventListener('pointerup',function(){key('keyup');});btn.addEventListener('pointercancel',function(){key('keyup');});d.appendChild(btn);});(document.documentElement||document.body).appendChild(d);})();
+    """.trim()
+
+// Bounce paddle follows the finger: forward canvas touchmove as mousemove.
+private const val GAME_TOUCH_SCRIPT =
+    """
+    (function(){function attach(){var c=document.querySelector('canvas');if(!c||c.__apexTouch)return true;c.__apexTouch=true;c.addEventListener('touchmove',function(e){var t=e.touches[0];if(!t)return;var m=new MouseEvent('mousemove',{clientX:t.clientX,clientY:t.clientY,bubbles:true,cancelable:true});c.dispatchEvent(m);},{passive:true});return false;}if(!attach()){var n=0;var iv=setInterval(function(){if(attach()||++n>20)clearInterval(iv);},750);}})();
+    """.trim()
