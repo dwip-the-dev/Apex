@@ -11,7 +11,9 @@ class ApexDownloadManagerTest {
         assertEquals(-1, ApexDownloadManager.percentOf(10L, 0L))
         assertEquals(0, ApexDownloadManager.percentOf(0L, 100L))
         assertEquals(42, ApexDownloadManager.percentOf(42L, 100L))
-        assertEquals(100, ApexDownloadManager.percentOf(150L, 100L))
+        // Overshoot (more bytes than Content-Length) is unknown, not a
+        // misleading clamped 100%.
+        assertEquals(-1, ApexDownloadManager.percentOf(150L, 100L))
     }
 
     @Test
