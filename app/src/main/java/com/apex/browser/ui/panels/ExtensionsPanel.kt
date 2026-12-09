@@ -154,7 +154,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(viewModel.extensionList, key = { it.id ?: it.hashCode() }) { extension ->
+                    items(viewModel.extensionList, key = { it.id.orEmpty().ifBlank { it.hashCode().toString() } }) { extension ->
                         val meta = extension.metaData
                         val displayName = listOfNotNull(
                             meta.name.orEmpty().takeIf { it.isNotBlank() },
