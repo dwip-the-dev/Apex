@@ -133,7 +133,7 @@ fun ApexChangelogPage() {
                 item("Original launcher logo restored at all densities from the source artwork.")
             }
             Group("Fixed") {
-                item("Camera/microphone permissions, Brave-style filter engine dead $options rules (~5,000 revived), download notifications with progress/speed/ETA.")
+                item("Camera/microphone permissions, Brave-style filter engine dead dollar-options rules (~5,000 revived), download notifications with progress/speed/ETA.")
                 item("Two full-coverage bug-bounty rounds (5 parallel agents each): session/prompt races, tab caps, PDF save safety, prefs mutexes, dialog hardening, CI hardening.")
             }
             Group("Known issues carried forward") {
