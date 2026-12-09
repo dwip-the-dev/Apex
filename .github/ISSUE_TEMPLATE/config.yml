@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security advisories
+    url: https://github.com/dwip-the-dev/Apex/security/advisories/new
+    about: Privately report a vulnerability. Do not open a public issue for security bugs.
+  - name: Discussions
+    url: https://github.com/dwip-the-dev/Apex/discussions
+    about: Questions, ideas, show-and-tell, and general conversation.
+  - name: Documentation and legal
+    url: https://github.com/dwip-the-dev/Apex/blob/main/README.md#legal
+    about: Feature, privacy, Tor, building, license, and trademark information. The same manual ships inside Apex at apex://docs.

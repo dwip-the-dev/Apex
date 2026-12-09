@@ -31,10 +31,16 @@ val pexelsApiKeyEscaped = buildString(pexelsApiKey.length) {
     }
 }
 
-if (signingFile.isNullOrBlank()) {
+val committedSigningFile = file("signing.p12")
+val hasCommittedSigning = committedSigningFile.exists() &&
+    !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank()
+
+if (signingFile.isNullOrBlank() && !hasCommittedSigning) {
     println(
-        "WARNING: KEYSTORE_FILE is not set; release builds will be unsigned. " +
-            "Set KEYSTORE_FILE/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD env vars to sign release builds."
+        "WARNING: no signing keystore is configured (KEYSTORE_FILE unset and " +
+            "committed app/signing.p12 has no KEYSTORE_PASSWORD); builds will use " +
+            "ephemeral debug signing. Set KEYSTORE_PASSWORD/KEY_PASSWORD secrets " +
+            "(recommended) or KEYSTORE_FILE/KEY_ALIAS env vars for stable signing."
     )
 }
 
@@ -69,7 +75,7 @@ android {
             create("releaseKey") {
                 storeFile = file(signingFile)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS") ?: "apex"
+                keyAlias = System.getenv("KEY_ALIAS") ?: "dwip"
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
         }
