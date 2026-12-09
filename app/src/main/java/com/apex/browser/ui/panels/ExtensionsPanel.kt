@@ -156,7 +156,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 ) {
                     items(viewModel.extensionList, key = { it.id ?: it.hashCode() }) { extension ->
                         val meta = extension.metaData
-                        val displayName = meta.name.ifBlank { null }
+                        val displayName = meta.name?.ifBlank { null }
                             ?: extension.id?.ifBlank { null }
                             ?: "Extension"
                         val subtitle = buildList {
@@ -169,7 +169,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                                 add("Also governed by Shields settings")
                             }
                             meta.version?.ifBlank { null }?.let { add("v$it") }
-                            meta.description.ifBlank { null }?.let { add(it) }
+                            meta.description?.ifBlank { null }?.let { add(it) }
                         }.joinToString(" · ")
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -230,7 +230,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     }
 
     pendingUninstall?.let { extension ->
-        val displayName = extension.metaData.name.ifBlank { null }
+        val displayName = extension.metaData.name?.ifBlank { null }
             ?: extension.id?.ifBlank { null }
             ?: "Extension"
         AlertDialog(
