@@ -57,6 +57,7 @@ import android.view.MotionEvent
 import com.apex.browser.ApexApplication
 import com.apex.browser.apexInternal.ApexPage
 import com.apex.browser.apexInternal.apexPageFor
+import com.apex.browser.apexInternal.docs.ApexDocsPage
 import com.apex.browser.apexInternal.games.ApexGamesPage
 import com.apex.browser.apexInternal.tools.ApexToolsPage
 import com.apex.browser.tor.TorConfig
@@ -239,7 +240,8 @@ private fun BrowserContent(
             viewModel.isFullscreen -> viewModel.exitFullscreen()
             viewModel.findBarVisible -> viewModel.hideFindBar()
             apexPageFor(active?.url) == ApexPage.TOOLS ||
-                apexPageFor(active?.url) == ApexPage.GAMES -> viewModel.loadAddress("apex://home")
+                apexPageFor(active?.url) == ApexPage.GAMES ||
+                apexPageFor(active?.url) == ApexPage.DOCS -> viewModel.loadAddress("apex://home")
             // Page history only on a real web page. On HOME/blank internal
             // pages canGoBack is stale (the about:blank home load): using
             // it ping-pongs home <-> previous page and never closes/exits.
@@ -268,6 +270,7 @@ private fun BrowserContent(
                         torCard = { TorDiagnosticsCard(viewModel) }
                     )
                     ApexPage.GAMES -> ApexGamesPage()
+                    ApexPage.DOCS -> ApexDocsPage()
                     else -> {
                 val blocked = viewModel.shieldsStats.value
                 // C1c: no remote wallpaper fetch for a private tab / under Tor.

@@ -162,7 +162,8 @@ class MainActivity : ComponentActivity() {
                     // independent gate on the raw input.
                     val canonical = canonicalApexUrl(data)
                     val known = setOf(
-                        "apex://home", "apex://tools", "apex://games", "apex://newtab"
+                        "apex://home", "apex://tools", "apex://games", "apex://docs",
+                        "apex://newtab"
                     )
                     if (canonical != null && canonical in known &&
                         apexPageFor(data) != ApexPage.NONE

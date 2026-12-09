@@ -123,6 +123,13 @@ jobs:
         env:
           GRADLE_OPTS: "-Xmx4g"
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          # Stable signing with the committed encrypted keystore
+          # (app/signing.p12, alias dwip). Until these secrets are set,
+          # Gradle falls back to ephemeral debug signing (see
+          # app/build.gradle.kts); passwords must never be committed.
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
 
       - name: Publish compact build diagnostics
         if: always()
