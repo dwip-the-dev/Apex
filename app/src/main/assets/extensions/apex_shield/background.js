@@ -307,6 +307,29 @@
     return null;
   }
 
+  // YouTube essential media must never be collateral damage from broad
+  // ad/tracker rules. Verified on-device: these requests were cancelled
+  // with Shields on (blank player/thumbnails) and worked with Shields off.
+  // Keep ad delivery hosts (doubleclick/googlesyndication/pagead) blocked,
+  // but allow the actual video file, thumbnails and player runtime.
+  function isEssentialYouTubeMedia(url, host) {
+    if (host === 'googlevideo.com' || host.endsWith('.googlevideo.com')) {
+      return url.pathname === '/videoplayback' || url.pathname.startsWith('/videoplayback');
+    }
+    if (host === 'ytimg.com' || host.endsWith('.ytimg.com')) {
+      return true;
+    }
+    if (host === 'youtubei.googleapis.com') {
+      return url.pathname.startsWith('/youtubei/v1/');
+    }
+    if ((host === 'youtube.com' || host.endsWith('.youtube.com')) &&
+        url.pathname.startsWith('/youtubei/v1/')) {
+      // Player metadata/bootstrap is essential; ad-break signalling is not.
+      return !url.pathname.startsWith('/youtubei/v1/player/ad_break');
+    }
+    return false;
+  }
+
   function shouldBlockRequest(details) {
     try {
       if (details.type === 'main_frame') {
@@ -321,6 +344,7 @@
       if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return {};
       const host = url.hostname.toLowerCase();
       if (!host || isLocalHost(host)) return {};
+      if (isEssentialYouTubeMedia(url, host)) return {};
       details._host = host;
 
       const originHost = parseHost(details.originUrl || details.documentUrl) ||

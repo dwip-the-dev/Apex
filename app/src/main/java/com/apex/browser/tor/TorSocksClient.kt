@@ -10,6 +10,7 @@ import java.io.EOFException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Verifies a SOCKS5 endpoint really exits through Tor: SOCKS5 greeting,
@@ -36,13 +37,15 @@ object TorSocksClient {
                 return@withContext TorTestResult(false, message = "Proxy refused SOCKS5")
             }
 
-            // CONNECT to check.torproject.org:80 by domain name (remote DNS).
+            // CONNECT to check.torproject.org:443 by domain name (remote
+            // DNS). Port 80 only returns a 301 to HTTPS, so the JSON
+            // confirmation can never arrive over plain HTTP.
             val name = "check.torproject.org".toByteArray(Charsets.US_ASCII)
             val request = ByteArrayOutputStream().apply {
                 write(0x05); write(0x01); write(0x00); write(0x03)
                 write(name.size)
                 write(name)
-                write(0); write(80)
+                write(0x01); write(0xBB) // 443
             }.toByteArray()
             output.write(request)
             output.flush()
@@ -69,13 +72,24 @@ object TorSocksClient {
                 )
             }
 
-            output.write(
-                ("GET /api/ip HTTP/1.0\r\nHost: check.torproject.org\r\n" +
-                    "User-Agent: ApexTorCheck\r\n\r\n").toByteArray(Charsets.US_ASCII)
+            // TLS-wrap the SOCKS tunnel, then ask over HTTPS.
+            val tlsSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(
+                socket,
+                "check.torproject.org",
+                443,
+                autoClose = true
             )
-            output.flush()
+            tlsSocket.soTimeout = 10_000
+            tlsSocket.startHandshake()
+            val tlsInput = tlsSocket.inputStream
+            val tlsOutput = tlsSocket.outputStream
+            tlsOutput.write(
+                ("GET /api/ip HTTP/1.1\r\nHost: check.torproject.org\r\n" +
+                    "User-Agent: ApexTorCheck\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+            )
+            tlsOutput.flush()
             val body = readUpTo(
-                input, 32 * 1024,
+                tlsInput, 32 * 1024,
                 deadlineNanos = System.nanoTime() + READ_DEADLINE_MS * 1_000_000L
             ).toString(Charsets.UTF_8)
             val exitIp = Regex(""""IP"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)

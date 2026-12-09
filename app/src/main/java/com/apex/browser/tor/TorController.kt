@@ -360,18 +360,12 @@ class TorController(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        val triggerAt = System.currentTimeMillis() + 300
-        // Relaunch via a detached shell first: inexact alarms proved
-        // unreliable on-device (did not fire within 35s+). The shell
-        // outlives this process and starts the new instance after exit.
-        runCatching {
-            val component = launch.component?.flattenToString()
-            if (component != null) {
-                ProcessBuilder("sh", "-c", "sleep 1; am start -n $component")
-                    .redirectErrorStream(true)
-                    .start()
-            }
-        }
+        val triggerAt = System.currentTimeMillis() + 1_500
+        // Primary relaunch path: exact alarm. It must be scheduled before
+        // exitProcess(), so even if the OS defers delivery briefly the
+        // PendingIntent remains queued. (A detached shell helper was
+        // tried, but it stayed in this process group and was killed by
+        // exitProcess before its sleep/am command ran.)
         try {
             // set() is inexact/batched and may not fire for minutes on
             // this device (verified); prefer exact-and-allow-while-idle
@@ -379,7 +373,7 @@ class TorController(
             val exactAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 alarm?.canScheduleExactAlarms() == true
             if (exactAllowed) {
-                alarm!!.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
+                alarm?.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
             } else {
                 alarm?.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
             }
