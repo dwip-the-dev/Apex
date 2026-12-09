@@ -93,10 +93,11 @@ class MainActivity : ComponentActivity() {
      * capable devices) so Compose animations render at full frame rate.
      * Devices without a faster mode are unaffected.
      */
+    @Suppress("DEPRECATION") // defaultDisplay needs API<30 fallback path below via SDK guard; window.display unresolved in this stub set
     private fun preferSmoothestDisplay() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         runCatching {
-            val modes = window.display.supportedModes
+            val modes = windowManager.defaultDisplay.supportedModes
             val best = modes.maxByOrNull { it.refreshRate } ?: return
             val attrs = window.attributes
             attrs.preferredDisplayModeId = best.modeId

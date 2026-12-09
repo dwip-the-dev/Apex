@@ -192,7 +192,7 @@ fun MenuSheet(
             viewModel.addToHomeScreen(context)
             onDismiss()
         },
-        RowAction("Open in external app", Icons.AutoMirrored.Filled.Send) {
+        RowAction("Open in external app", Icons.Default.Send) {
             viewModel.openExternally(context)
             onDismiss()
         }
@@ -219,7 +219,7 @@ fun MenuSheet(
             viewModel.clearBrowsingData()
             onDismiss()
         },
-        RowAction("Exit Apex", Icons.AutoMirrored.Filled.ExitToApp) {
+        RowAction("Exit Apex", Icons.Default.ExitToApp) {
             onDismiss()
             onExit()
         }

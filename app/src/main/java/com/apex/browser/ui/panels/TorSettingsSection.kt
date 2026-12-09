@@ -37,14 +37,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -55,7 +51,6 @@ import com.apex.browser.tor.TorConfig
 import com.apex.browser.tor.engine.TorEnginePhase
 import com.apex.browser.tor.engine.TorEngineSource
 import com.apex.browser.ui.MainViewModel
-import kotlinx.coroutines.launch
 import com.apex.browser.ui.components.SectionTitle
 import androidx.compose.foundation.shape.RoundedCornerShape
 
@@ -69,8 +64,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
     val tor = viewModel.tor
     val context = LocalContext.current
-    val clipboardManager = LocalClipboard.current
-    val clipboardScope = rememberCoroutineScope()
+    val clipboardManager = context.getSystemService(android.content.ClipboardManager::class.java)
     var torHost by remember(settings.torSocksHost) { mutableStateOf(settings.torSocksHost) }
     var torPort by remember(settings.torSocksPort) { mutableStateOf(settings.torSocksPort.toString()) }
     var bridgeText by remember(settings.torBridgeLines) { mutableStateOf(settings.torBridgeLines) }
@@ -700,9 +694,9 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = {
-                    clipboardScope.launch {
-                        clipboardManager.setClipEntry(ClipEntry(AnnotatedString(torrcText)))
-                    }
+                    clipboardManager?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Apex", torrcText)
+                    )
                 }) { Text("Copy") }
             },
             confirmButton = {

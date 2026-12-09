@@ -28,18 +28,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.apex.browser.apexInternal.InternalHeader
 import com.apex.browser.apexInternal.ToolCard
 import java.util.UUID
-import kotlinx.coroutines.launch
 
 @Composable
 fun ApexToolsPage(
@@ -57,8 +53,8 @@ fun ApexToolsPage(
     // Hoisted beside the other tool state: folding the UUID card must not
     // regenerate the UUID the user was about to copy.
     var uuid by remember { mutableStateOf(UUID.randomUUID().toString()) }
-    val clipboard = LocalClipboard.current
-    val clipboardScope = rememberCoroutineScope()
+    val clipboard = LocalContext.current
+        .getSystemService(android.content.ClipboardManager::class.java)
 
     // PDF URL: only enable opening once it is a well-formed http(s) URL.
     val trimmedPdfUrl = pdfUrl.trim()
@@ -156,9 +152,9 @@ fun ApexToolsPage(
                 }
                 OutlinedButton(
                     onClick = {
-                        clipboardScope.launch {
-                            clipboard.setClipEntry(ClipEntry(AnnotatedString(jsonOutput)))
-                        }
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("Apex", jsonOutput)
+                        )
                     },
                     enabled = jsonOutput.isNotEmpty() && !jsonError
                 ) {
@@ -234,9 +230,9 @@ fun ApexToolsPage(
                 }
                 OutlinedButton(
                     onClick = {
-                        clipboardScope.launch {
-                            clipboard.setClipEntry(ClipEntry(AnnotatedString(b64Output)))
-                        }
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("Apex", b64Output)
+                        )
                     },
                     enabled = b64Output.isNotEmpty() && !b64Error
                 ) {
@@ -278,9 +274,9 @@ fun ApexToolsPage(
                 }
                 OutlinedButton(
                     onClick = {
-                        clipboardScope.launch {
-                            clipboard.setClipEntry(ClipEntry(AnnotatedString(uuid)))
-                        }
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("Apex", uuid)
+                        )
                     },
                     enabled = uuid.isNotEmpty()
                 ) {
