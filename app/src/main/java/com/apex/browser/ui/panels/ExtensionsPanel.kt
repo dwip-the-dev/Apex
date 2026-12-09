@@ -157,8 +157,8 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                     items(viewModel.extensionList, key = { it.id ?: it.hashCode() }) { extension ->
                         val meta = extension.metaData
                         val displayName = listOfNotNull(
-                            meta.name.takeIf { it.isNotBlank() },
-                            extension.id?.takeIf { it.isNotBlank() }
+                            meta.name.orEmpty().takeIf { it.isNotBlank() },
+                            extension.id.orEmpty().takeIf { it.isNotBlank() }
                         ).firstOrNull() ?: "Extension"
                         val subtitle = buildList {
                             if (extension.isBuiltIn) add("Built-in — cannot be removed")
@@ -232,8 +232,8 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
 
     pendingUninstall?.let { extension ->
         val displayName = listOfNotNull(
-            extension.metaData.name.takeIf { it.isNotBlank() },
-            extension.id?.takeIf { it.isNotBlank() }
+            extension.metaData.name.orEmpty().takeIf { it.isNotBlank() },
+            extension.id.orEmpty().takeIf { it.isNotBlank() }
         ).firstOrNull() ?: "Extension"
         AlertDialog(
             onDismissRequest = { pendingUninstall = null },
