@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -95,11 +96,13 @@ fun SettingsPanel(
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Row(
-                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.fillMaxSize(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Reserve the check slot when unselected so
-                                // the label does not jump on selection.
+                                // Check slot on the left, balanced by an
+                                // equal trailing spacer, so the label is
+                                // always centered in the pill (selected or
+                                // not) instead of sitting right of center.
                                 Box(Modifier.size(15.dp), contentAlignment = Alignment.Center) {
                                     if (selected) {
                                         Icon(
@@ -114,8 +117,12 @@ fun SettingsPanel(
                                 Text(
                                     label,
                                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(Modifier.width(20.dp))
                             }
                         }
                     }

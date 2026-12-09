@@ -475,6 +475,16 @@ class TorController(
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        // Belt and suspenders: also alarm a broadcast to RelaunchReceiver,
+        // which starts the same launch intent from onReceive. Some OEM
+        // builds drop alarm-delivered activity intents; a system-delivered
+        // broadcast to a manifest receiver is much harder to swallow.
+        val relaunch = PendingIntent.getBroadcast(
+            context,
+            RESTART_RECEIVER_REQUEST_CODE,
+            Intent(context, RelaunchReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         val triggerAt = System.currentTimeMillis() + 1_500
         // Primary relaunch path: exact alarm. It must be scheduled before
@@ -482,23 +492,28 @@ class TorController(
         // PendingIntent remains queued. (A detached shell helper was
         // tried, but it stayed in this process group and was killed by
         // exitProcess before its sleep/am command ran.)
-        try {
-            // set() is inexact/batched and may not fire for minutes on
-            // this device (verified); prefer exact-and-allow-while-idle
-            // when permitted, else allow-while-idle inexact.
-            val exactAllowed = exactAlarmsAllowed(context)
-            if (exactAllowed) {
-                alarm?.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
-            } else {
-                alarm?.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, pending)
+        //
+        // set() is inexact/batched and may not fire for minutes on this
+        // device (verified); prefer exact-and-allow-while-idle when
+        // permitted, else allow-while-idle inexact.
+        fun schedule(target: PendingIntent) {
+            try {
+                if (exactAlarmsAllowed(context)) {
+                    alarm?.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, target)
+                } else {
+                    alarm?.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, target)
+                }
+            } catch (e: SecurityException) {
+                alarm?.set(AlarmManager.RTC, triggerAt, target)
             }
-        } catch (e: SecurityException) {
-            alarm?.set(AlarmManager.RTC, triggerAt, pending)
         }
+        schedule(pending)
+        schedule(relaunch)
         exitProcess(0)
     }
 
     private companion object {
         const val RESTART_REQUEST_CODE = 4242
+        const val RESTART_RECEIVER_REQUEST_CODE = 4243
     }
 }

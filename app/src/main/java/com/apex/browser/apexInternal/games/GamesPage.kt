@@ -1,5 +1,9 @@
 package com.apex.browser.apexInternal.games
 
+import android.content.Context
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,17 +22,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -40,14 +49,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.apex.browser.apexInternal.InternalHeader
-import com.apex.browser.apexInternal.ToolCard
+import java.io.File
 import kotlin.math.min
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Minimum gap (fraction of canvas width) kept between consecutive Dino obstacles. */
 private const val MIN_OBSTACLE_SPACING = 0.35f
@@ -55,47 +69,128 @@ private const val MIN_OBSTACLE_SPACING = 0.35f
 /** Aim Trainer round length in seconds. */
 private const val AIM_ROUND_SECONDS = 15f
 
+private const val HTML_GAME_PREFIX = "html:"
+
+private data class HtmlGame(val folder: String, val title: String)
+
+/**
+ * Games index (styled like the Tools page: a stack of cards) plus one
+ * page per game. Built-in Kotlin games render natively; HTML games are
+ * discovered at runtime from `assets/games/<folder>/index.html`, so a
+ * new game is added by dropping a self-contained folder there and
+ * rebuilding — no Kotlin changes. HTML games are offline-only: the
+ * WebView refuses every non-file navigation, so game code can never
+ * reach the network (and never bypasses Tor routing).
+ */
 @Composable
 fun ApexGamesPage() {
-    var game by remember { mutableStateOf("dino") }
+    val context = LocalContext.current
+    val htmlGames = remember { discoverHtmlGames(context) }
+    var openGame by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Back from a game page returns to the games list, not the browser home.
+    BackHandler(enabled = openGame != null) { openGame = null }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
     ) {
-        InternalHeader("Games", "apex://games · tiny games that run offline")
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Both stay enabled; the filled style marks the current game
-            // instead of looking disabled.
-            if (game == "dino") {
-                Button(onClick = { game = "dino" }) { Text("Dino Runner") }
-            } else {
-                OutlinedButton(onClick = { game = "dino" }) { Text("Dino Runner") }
+        val current = openGame
+        if (current == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                InternalHeader("Games", "apex://games · tiny games that run offline")
+                GameCard("Dino Runner", "Tap to jump over the cacti") { openGame = "dino" }
+                Spacer(Modifier.height(14.dp))
+                GameCard("Aim Trainer", "Tap the targets against the clock") { openGame = "aim" }
+                htmlGames.forEach { game ->
+                    Spacer(Modifier.height(14.dp))
+                    GameCard(game.title, "HTML game · ${game.folder}") {
+                        openGame = HTML_GAME_PREFIX + game.folder
+                    }
+                }
+                Spacer(Modifier.height(28.dp))
             }
-            if (game == "aim") {
-                Button(onClick = { game = "aim" }) { Text("Aim Trainer") }
-            } else {
-                OutlinedButton(onClick = { game = "aim" }) { Text("Aim Trainer") }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        if (game == "dino") {
-            DinoGame()
         } else {
-            AimTrainerGame()
+            val title = when {
+                current == "dino" -> "Dino Runner"
+                current == "aim" -> "Aim Trainer"
+                current.startsWith(HTML_GAME_PREFIX) ->
+                    htmlGames.firstOrNull { it.folder == current.removePrefix(HTML_GAME_PREFIX) }?.title
+                        ?: current.removePrefix(HTML_GAME_PREFIX)
+                else -> "Game"
+            }
+            GamePageHeader(title = title, onBack = { openGame = null })
+            when {
+                current == "dino" -> DinoGamePage()
+                current == "aim" -> AimTrainerPage()
+                current.startsWith(HTML_GAME_PREFIX) ->
+                    HtmlGamePage(folder = current.removePrefix(HTML_GAME_PREFIX))
+                else -> Unit
+            }
         }
-        Spacer(Modifier.height(28.dp))
     }
 }
 
 @Composable
-private fun DinoGame() {
+private fun GameCard(title: String, subtitle: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                "›",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.headlineSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun GamePageHeader(title: String, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TextButton(onClick = onBack) { Text("‹ Games") }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun DinoGamePage() {
     var started by remember { mutableStateOf(false) }
     var gameOver by remember { mutableStateOf(false) }
     var airborneHeight by remember { mutableFloatStateOf(0f) }
@@ -103,7 +198,6 @@ private fun DinoGame() {
     var obstacles by remember { mutableStateOf(listOf(0.85f, 1.25f, 1.7f)) }
     var distance by remember { mutableFloatStateOf(0f) }
     var lastFrame by remember { mutableStateOf(0L) }
-    var expanded by remember { mutableStateOf(true) }
 
     fun reset() {
         airborneHeight = 0f
@@ -122,10 +216,10 @@ private fun DinoGame() {
         }
     }
 
-    LaunchedEffect(started, gameOver, expanded) {
-        if (started && !gameOver && expanded) {
+    LaunchedEffect(started, gameOver) {
+        if (started && !gameOver) {
             lastFrame = withFrameMillis { it }
-            while (started && !gameOver && expanded) {
+            while (started && !gameOver) {
                 withFrameMillis { frame ->
                     val dt = ((frame - lastFrame) / 1000f).coerceIn(0f, 0.05f)
                     lastFrame = frame
@@ -161,10 +255,11 @@ private fun DinoGame() {
         }
     }
 
-    ToolCard(
-        "Dino Runner",
-        initiallyExpanded = true,
-        onExpandedChange = { expanded = it }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
     ) {
         Text(
             "Score: ${(distance * 10).toInt()} · tap to jump",
@@ -264,24 +359,24 @@ private fun DinoGame() {
         ) {
             Text(if (started && !gameOver) "Restart" else "Start")
         }
+        Spacer(Modifier.height(28.dp))
     }
 }
 
 @Composable
-private fun AimTrainerGame() {
+private fun AimTrainerPage() {
     var target by remember { mutableStateOf(0.5f to 0.5f) }
     var score by remember { mutableIntStateOf(0) }
     var timeLeft by remember { mutableFloatStateOf(AIM_ROUND_SECONDS) }
     var running by remember { mutableStateOf(false) }
     var roundStartMillis by remember { mutableLongStateOf(0L) }
-    var expanded by remember { mutableStateOf(true) }
 
     // Timer is derived from the round start timestamp each frame, so
     // frame drops / scheduling delays do not accumulate drift the way a
     // fixed 100ms delay loop would.
-    LaunchedEffect(running, roundStartMillis, expanded) {
-        if (running && expanded) {
-            while (running && expanded) {
+    LaunchedEffect(running, roundStartMillis) {
+        if (running) {
+            while (running) {
                 withFrameMillis {
                     val elapsedSeconds =
                         (System.currentTimeMillis() - roundStartMillis) / 1000f
@@ -297,18 +392,11 @@ private fun AimTrainerGame() {
         target = (0.12f + Random.nextFloat() * 0.76f) to (0.15f + Random.nextFloat() * 0.7f)
     }
 
-    ToolCard(
-        "Aim Trainer",
-        initiallyExpanded = true,
-        onExpandedChange = { newExpanded ->
-            if (newExpanded && running && roundStartMillis > 0L) {
-                // Resume: rewind the start timestamp so folded time does
-                // not drain the round.
-                val elapsedMillis = ((AIM_ROUND_SECONDS - timeLeft) * 1000f).toLong()
-                roundStartMillis = System.currentTimeMillis() - elapsedMillis
-            }
-            expanded = newExpanded
-        }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
     ) {
         Text(
             if (running) "Score: $score · ${"%.1f".format(timeLeft)}s"
@@ -392,6 +480,127 @@ private fun AimTrainerGame() {
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(if (running) "Restart 15s round" else "Start 15s round")
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HTML games: drop-in folders under assets/games/<folder>/index.html
+// ---------------------------------------------------------------------------
+
+private fun discoverHtmlGames(context: Context): List<HtmlGame> {
+    val folders = context.assets.list("games").orEmpty()
+    return folders.mapNotNull { folder ->
+        val indexPath = "games/$folder/index.html"
+        val title = runCatching {
+            context.assets.open(indexPath).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                val read = input.read(buffer)
+                val head = if (read > 0) String(buffer, 0, read, Charsets.UTF_8) else ""
+                val match = Regex("<title[^>]*>([^<]+)</title>", RegexOption.IGNORE_CASE)
+                    .find(head)
+                match?.groupValues?.getOrNull(1)
+                    ?.replace("&amp;", "&")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull() ?: prettyFolderName(folder)
+        // Only folders that actually contain an index.html are games;
+        // list() also surfaces plain files, which the open above rejects.
+        val hasIndex = runCatching {
+            context.assets.open(indexPath).close()
+            true
+        }.getOrDefault(false)
+        if (hasIndex) HtmlGame(folder = folder, title = title) else null
+    }.sortedBy { it.title.lowercase() }
+}
+
+private fun prettyFolderName(folder: String): String =
+    folder.replace('-', ' ').replace('_', ' ')
+        .split(' ')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
+        .ifBlank { folder }
+
+/** Copies a bundled HTML game into cache so WebView can load it from file://. */
+private fun copyAssetGame(context: Context, folder: String): File {
+    val base = File(context.cacheDir, "games/$folder")
+    base.mkdirs()
+
+    fun copyDir(assetPath: String, outDir: File) {
+        val entries = context.assets.list(assetPath).orEmpty()
+        for (entry in entries) {
+            val childPath = "$assetPath/$entry"
+            val childOut = File(outDir, entry)
+            val children = context.assets.list(childPath)
+            if (!children.isNullOrEmpty()) {
+                childOut.mkdirs()
+                copyDir(childPath, childOut)
+            } else {
+                context.assets.open(childPath).use { input ->
+                    childOut.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+
+    copyDir("games/$folder", base)
+    return base
+}
+
+@Composable
+private fun HtmlGamePage(folder: String) {
+    val context = LocalContext.current
+    val gamesRoot = remember { File(context.cacheDir, "games").absolutePath }
+    val gameDir by produceState<File?>(null, folder) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { copyAssetGame(context, folder) }.getOrNull()
+        }
+    }
+    val webView = remember(folder) {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            // Local bundled files only; network stays unreachable from
+            // game pages so nothing can bypass Tor routing.
+            settings.allowFileAccess = true
+            settings.allowContentAccess = false
+            settings.setSupportZoom(true)
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest
+                ): Boolean {
+                    val url = request.url
+                    val path = url.path.orEmpty()
+                    return url.scheme != "file" || !path.startsWith(gamesRoot)
+                }
+            }
+        }
+    }
+    DisposableEffect(webView) {
+        onDispose { webView.destroy() }
+    }
+    val dir = gameDir
+    LaunchedEffect(dir) {
+        if (dir != null) {
+            webView.loadUrl("file://" + File(dir, "index.html").absolutePath)
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (dir == null) {
+            CircularProgressIndicator()
+        } else {
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }
