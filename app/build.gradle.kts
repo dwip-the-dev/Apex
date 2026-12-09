@@ -75,7 +75,7 @@ android {
             create("releaseKey") {
                 storeFile = file(signingFile)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS") ?: "dwip"
+                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "dwip"
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
         }
@@ -87,7 +87,7 @@ android {
             storeFile = file("signing.p12")
             storeType = "PKCS12"
             storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS") ?: "dwip"
+            keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "dwip"
             keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
