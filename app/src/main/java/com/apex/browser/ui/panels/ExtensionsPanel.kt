@@ -156,9 +156,10 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 ) {
                     items(viewModel.extensionList, key = { it.id ?: it.hashCode() }) { extension ->
                         val meta = extension.metaData
-                        val displayName = meta.name?.ifBlank { null }
-                            ?: extension.id?.ifBlank { null }
-                            ?: "Extension"
+                        val displayName = listOfNotNull(
+                            meta.name.takeIf { it.isNotBlank() },
+                            extension.id?.takeIf { it.isNotBlank() }
+                        ).firstOrNull() ?: "Extension"
                         val subtitle = buildList {
                             if (extension.isBuiltIn) add("Built-in — cannot be removed")
                             // The bundled Shield's tracking protection is also
@@ -168,7 +169,7 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                             if (extension.id == "shield@apex.browser") {
                                 add("Also governed by Shields settings")
                             }
-                            meta.version?.ifBlank { null }?.let { add("v$it") }
+                            meta.version.ifBlank { null }?.let { add("v$it") }
                             meta.description?.ifBlank { null }?.let { add(it) }
                         }.joinToString(" · ")
                         Surface(
@@ -230,9 +231,10 @@ fun ExtensionsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     }
 
     pendingUninstall?.let { extension ->
-        val displayName = extension.metaData.name?.ifBlank { null }
-            ?: extension.id?.ifBlank { null }
-            ?: "Extension"
+        val displayName = listOfNotNull(
+            extension.metaData.name.takeIf { it.isNotBlank() },
+            extension.id?.takeIf { it.isNotBlank() }
+        ).firstOrNull() ?: "Extension"
         AlertDialog(
             onDismissRequest = { pendingUninstall = null },
             title = { Text("Uninstall $displayName?") },

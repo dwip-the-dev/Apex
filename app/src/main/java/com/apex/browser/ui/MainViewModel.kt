@@ -1684,7 +1684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun findNext() {
         val tab = activeTab ?: return
         runCatching {
-            tab.session.finder.find(null, 0)?.accept({ result ->
+            tab.session.finder.find(null, 0).accept({ result ->
                 if (activeTab === tab && findBarVisible) {
                     findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
                 }
@@ -1697,7 +1697,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             tab.session.finder
                 .find(null, GeckoSession.FINDER_FIND_BACKWARDS)
-                ?.accept({ result ->
+                .accept({ result ->
                     if (activeTab === tab && findBarVisible) {
                         findResultText = if (result != null && result.total > 0) "${result.current}/${result.total}" else "No matches"
                     }

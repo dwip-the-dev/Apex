@@ -81,7 +81,7 @@ fun ReaderScreen(
                     override fun onDone(utteranceId: String?) {
                         if (utteranceId == lastUtteranceId) speaking = false
                     }
-                    @Suppress("DEPRECATION")
+                    @Deprecated("Overrides the deprecated Android listener method; kept so older Android versions still get error callbacks.")
                     override fun onError(utteranceId: String?) {
                         if (utteranceId == lastUtteranceId) speaking = false
                     }

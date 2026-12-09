@@ -207,8 +207,8 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
                         builtin.socksEndpoint?.let { "Built-in tor connected · $it" }
                             ?: "Built-in tor connected"
                     phase == TorEnginePhase.FAILED ->
-                        (builtin.message ?: "").ifBlank { "Built-in tor failed to start." }
-                    else -> (builtin.message ?: "").ifBlank {
+                        builtin.message.ifBlank { "Built-in tor failed to start." }
+                    else -> builtin.message.ifBlank {
                         "Built-in tor: ${phase?.name?.lowercase() ?: "unavailable"}"
                     }
                 }
