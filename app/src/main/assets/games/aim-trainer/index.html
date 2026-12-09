@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Aim Trainer (HTML)</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: #101318; color: #f3f4f6;
+    font-family: system-ui, sans-serif; height: 100%; overflow: hidden; }
+  #wrap { display: flex; flex-direction: column; align-items: center;
+    height: 100%; padding: 12px; gap: 10px; }
+  #hud { display: flex; gap: 18px; font-size: 15px; font-weight: 600; }
+  #hud b { color: #8fd8b6; }
+  #arena { position: relative; width: min(92vw, 420px); height: 46vh; min-height: 260px;
+    background: #171a20; border: 1px solid rgba(255,255,255,.15);
+    border-radius: 14px; overflow: hidden; touch-action: manipulation; }
+  #target { position: absolute; width: 52px; height: 52px; border-radius: 50%;
+    background: radial-gradient(circle, #ffffff 0 22%, #b3261e 23% 62%, #7d1a15 63% 100%);
+    transform: translate(-50%, -50%); display: none; cursor: pointer; }
+  #msg { min-height: 20px; font-size: 14px; color: #b6bbc4; text-align: center; }
+  #start { border: 0; border-radius: 999px; padding: 12px 26px;
+    background: #8fd8b6; color: #10251c; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <span>Score <b id="score">0</b></span>
+    <span>Time <b id="time">15.0s</b></span>
+    <span>Best <b id="best">0</b></span>
+  </div>
+  <div id="arena"><div id="target"></div></div>
+  <div id="msg">Tap Start, then tap the target as fast as you can.</div>
+  <button id="start">Start 15s round</button>
+</div>
+<script>
+(function () {
+  'use strict';
+  var ROUND_MS = 15000;
+  var arena = document.getElementById('arena');
+  var target = document.getElementById('target');
+  var scoreEl = document.getElementById('score');
+  var timeEl = document.getElementById('time');
+  var bestEl = document.getElementById('best');
+  var msgEl = document.getElementById('msg');
+  var startBtn = document.getElementById('start');
+
+  var best = 0;
+  try { best = parseInt(localStorage.getItem('aim-best') || '0', 10) || 0; } catch (e) {}
+  bestEl.textContent = best;
+
+  var score = 0, running = false, startStamp = 0, rafId = null;
+
+  function placeTarget() {
+    var w = arena.clientWidth, h = arena.clientHeight, r = 34;
+    var x = r + Math.random() * Math.max(1, w - r * 2);
+    var y = r + Math.random() * Math.max(1, h - r * 2);
+    target.style.left = x + 'px';
+    target.style.top = y + 'px';
+  }
+
+  function loop() {
+    if (!running) return;
+    var left = ROUND_MS - (Date.now() - startStamp);
+    if (left <= 0) { finish(); return; }
+    timeEl.textContent = (left / 1000).toFixed(1) + 's';
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function finish() {
+    running = false;
+    target.style.display = 'none';
+    timeEl.textContent = '0.0s';
+    startBtn.textContent = 'Start 15s round';
+    if (score > best) {
+      best = score;
+      bestEl.textContent = best;
+      try { localStorage.setItem('aim-best', String(best)); } catch (e) {}
+    }
+    msgEl.textContent = 'Time up · score ' + score + ' — tap Start to go again.';
+    if (rafId) cancelAnimationFrame(rafId);
+  }
+
+  function start() {
+    score = 0;
+    scoreEl.textContent = '0';
+    running = true;
+    startStamp = Date.now();
+    target.style.display = 'block';
+    startBtn.textContent = 'Restart 15s round';
+    msgEl.textContent = 'Tap the target!';
+    placeTarget();
+    if (rafId) cancelAnimationFrame(rafId);
+    loop();
+  }
+
+  target.addEventListener('pointerdown', function (e) {
+    e.stopPropagation();
+    if (!running) return;
+    score += 1;
+    scoreEl.textContent = score;
+    placeTarget();
+  });
+
+  arena.addEventListener('pointerdown', function () {
+    if (running) msgEl.textContent = 'Missed — hit the target!';
+  });
+
+  startBtn.addEventListener('click', start);
+})();
+</script>
+</body>
+</html>

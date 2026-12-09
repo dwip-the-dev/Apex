@@ -546,6 +546,13 @@ private fun copyAssetGame(context: Context, folder: String): File {
     }
 
     copyDir("games/$folder", base)
+    // Shared libraries (e.g. TomMalbran/games imports ../../utils/*.js
+    // relative to each game) live beside the game folders; copy them
+    // into the same relative spot so those imports keep resolving.
+    val utilsOut = File(base.parentFile, "utils")
+    if (!File(utilsOut, "Utils.js").exists()) {
+        runCatching { copyDir("games/utils", utilsOut) }
+    }
     return base
 }
 
