@@ -10,6 +10,7 @@ import java.io.EOFException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 /**
@@ -73,12 +74,8 @@ object TorSocksClient {
             }
 
             // TLS-wrap the SOCKS tunnel, then ask over HTTPS.
-            val tlsSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(
-                socket,
-                "check.torproject.org",
-                443,
-                autoClose = true
-            )
+            val tlsSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(socket, "check.torproject.org", 443, true) as SSLSocket
             tlsSocket.soTimeout = 10_000
             tlsSocket.startHandshake()
             val tlsInput = tlsSocket.inputStream
