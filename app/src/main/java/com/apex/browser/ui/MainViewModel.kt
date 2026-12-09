@@ -976,7 +976,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // on internal/blank pages — their about:blank load leaves a stale
         // canGoBack that would ping-pong home <-> previous page forever.
         val page = apexPageFor(tab.url)
-        if (page == ApexPage.TOOLS || page == ApexPage.GAMES || page == ApexPage.DOCS) {
+        if (page == ApexPage.TOOLS || page == ApexPage.GAMES || page == ApexPage.DOCS ||
+            page == ApexPage.CHANGELOG
+        ) {
             loadAddress("apex://home")
             return true
         }
@@ -1271,6 +1273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ApexPage.TOOLS -> "Tools"
             ApexPage.GAMES -> "Games"
             ApexPage.DOCS -> "Docs"
+            ApexPage.CHANGELOG -> "Changelog"
             else -> "New Tab"
         }
         tab.scrollY = 0

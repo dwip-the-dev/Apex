@@ -1,6 +1,6 @@
 package com.apex.browser.apexInternal
 
-enum class ApexPage { HOME, TOOLS, GAMES, DOCS, NONE }
+enum class ApexPage { HOME, TOOLS, GAMES, DOCS, CHANGELOG, NONE }
 
 /** Maps an internal apex:// URL to its native page (pure, unit-tested). */
 fun apexPageFor(url: String?): ApexPage {
@@ -10,6 +10,7 @@ fun apexPageFor(url: String?): ApexPage {
         normalized == "apex://tools" || normalized.startsWith("apex://tools/") -> ApexPage.TOOLS
         normalized == "apex://games" || normalized.startsWith("apex://games/") -> ApexPage.GAMES
         normalized == "apex://docs" || normalized.startsWith("apex://docs/") -> ApexPage.DOCS
+        normalized == "apex://changelog" || normalized.startsWith("apex://changelog/") -> ApexPage.CHANGELOG
         else -> ApexPage.NONE
     }
 }
@@ -27,6 +28,7 @@ fun canonicalApexUrl(input: String): String? {
         ApexPage.TOOLS -> "apex://tools"
         ApexPage.GAMES -> "apex://games"
         ApexPage.DOCS -> "apex://docs"
+        ApexPage.CHANGELOG -> "apex://changelog"
         ApexPage.HOME -> "apex://home"
         ApexPage.NONE -> null
     }

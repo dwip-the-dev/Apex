@@ -170,6 +170,7 @@ against EasyList + EasyPrivacy + uBlock lists, compiled by
 | `apex://tools` | PDF editor opener, calculator, JSON, Base64, UUID, Tor diagnostics |
 | `apex://games` | Game list → per-game pages |
 | `apex://docs` | This manual, in-app (privacy, Tor, Shields, legal, …) |
+| `apex://changelog` | GitHub-style changelog (Added/Changed/Fixed/Security per release) |
 
 Unknown `apex://` hosts are refused rather than canonicalised to home, and
 external `VIEW` deep links are whitelist-checked (scheme, host, no userinfo,

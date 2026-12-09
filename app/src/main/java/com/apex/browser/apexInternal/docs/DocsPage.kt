@@ -172,7 +172,7 @@ Copy-link hygiene: context-menu Copy clean link strips known tracking parameters
 
 Home page: rotating Pexels-backed wallpapers (tap the lock strip for photo credit; pull to refresh for a new one), Recent capped at five entries with See all → History, a blocked-trackers/ads chart when Shields is on, manual bookmark adding (typed URL + name), real favicons everywhere, and shortcuts to apex://tools, apex://games, and this manual (type apex://docs).
 
-Internal pages: apex://home (new tab), apex://tools (PDF, calculator, JSON formatter with error-aware output and copy of results, Base64 encode/decode, UUID generator that survives collapsing the card, and Tor diagnostics), apex://games (chapter 6), apex://docs (this page). Unknown apex:// hosts are refused, and external deep links can only open the canonical internal pages."""
+Internal pages: apex://home (new tab), apex://tools (PDF, calculator, JSON formatter with error-aware output and copy of results, Base64 encode/decode, UUID generator that survives collapsing the card, and Tor diagnostics), apex://games (chapter 6), apex://docs (this page), apex://changelog (GitHub-style release changelog). Unknown apex:// hosts are refused, and external deep links can only open the canonical internal pages."""
         )
         Spacer(Modifier.height(14.dp))
 

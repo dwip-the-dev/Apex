@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
                     val canonical = canonicalApexUrl(data)
                     val known = setOf(
                         "apex://home", "apex://tools", "apex://games", "apex://docs",
-                        "apex://newtab"
+                        "apex://changelog", "apex://newtab"
                     )
                     if (canonical != null && canonical in known &&
                         apexPageFor(data) != ApexPage.NONE
