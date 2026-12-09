@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,14 +38,14 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun InternalHeader(title: String, subtitle: String) {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
         Text(
             title,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             subtitle,
             style = MaterialTheme.typography.bodyMedium,
@@ -57,8 +59,13 @@ internal fun InternalHeader(title: String, subtitle: String) {
  * press the title to open that tool/game, press again to fold it away.
  */
 @Composable
-internal fun ToolCard(title: String, initiallyExpanded: Boolean = true, content: @Composable () -> Unit) {
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
+internal fun ToolCard(
+    title: String,
+    initiallyExpanded: Boolean = true,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
     val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(220), label = "toolCardChevron")
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -69,7 +76,11 @@ internal fun ToolCard(title: String, initiallyExpanded: Boolean = true, content:
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .heightIn(min = 48.dp)
+                    .clickable {
+                        expanded = !expanded
+                        onExpandedChange?.invoke(expanded)
+                    },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(

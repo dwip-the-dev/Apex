@@ -2253,6 +2253,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Tap an element to hide it")
     }
 
+    /** Opens the Shield autofill panel on the active tab (menu action). */
+    fun requestAutofill() {
+        val tab = activeTab ?: return
+        if (tab.url.isBlank()) {
+            toast("Open a website first")
+            return
+        }
+        engine?.sendAutofillRequest()
+        toast("Autofill — fill this form")
+    }
+
     fun openReader() {
         val tab = activeTab ?: return
         if (tab.url.isBlank()) return

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
@@ -109,15 +111,9 @@ fun MenuSheet(
         }
     )
 
+    // New tab / Private tab stay as quick tiles above (and in TabsSheet);
+    // repeating them here made the Tabs section duplicate the tile row.
     val tabActions = mutableListOf(
-        RowAction("New tab", Icons.Default.Add) {
-            viewModel.newTab()
-            onDismiss()
-        },
-        RowAction("New private tab", Icons.Default.Lock) {
-            viewModel.newTab(isPrivate = true)
-            onDismiss()
-        },
         RowAction("Duplicate tab", Icons.Default.Add) {
             viewModel.activeTab?.let { viewModel.duplicateTab(it) }
             onDismiss()
@@ -151,6 +147,10 @@ fun MenuSheet(
         },
         RowAction("Hide element", Icons.Default.Close) {
             viewModel.hideElement()
+            onDismiss()
+        },
+        RowAction("Autofill", Icons.Default.Person) {
+            viewModel.requestAutofill()
             onDismiss()
         },
         RowAction(
@@ -193,12 +193,9 @@ fun MenuSheet(
         }
     )
 
+    // Bookmarks / History / Downloads stay as quick tiles above; listing
+    // them again here duplicated the tile row inside the Library section.
     val libraryActions = listOf(
-        RowAction("Bookmarks", Icons.Default.Star) { onOpenPanel(BrowserPanel.BOOKMARKS) },
-        RowAction("History", Icons.Default.DateRange) { onOpenPanel(BrowserPanel.HISTORY) },
-        RowAction("Downloads", Icons.Default.KeyboardArrowDown) {
-            onOpenPanel(BrowserPanel.DOWNLOADS)
-        },
         RowAction("Extensions", Icons.Default.Build) {
             onOpenPanel(BrowserPanel.EXTENSIONS)
         },
@@ -312,10 +309,10 @@ fun MenuSheet(
                             .padding(horizontal = 12.dp)
                     ) {
                         repeat(2) { row ->
-                            if (row > 0) Spacer(Modifier.height(8.dp))
+                            if (row > 0) Spacer(Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
                             ) {
                                 quick.drop(row * 3).take(3).forEach { action ->
                                     MenuTile(action, Modifier.weight(1f))
@@ -379,7 +376,7 @@ fun MenuSheet(
                             .padding(horizontal = 12.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .padding(vertical = 6.dp, horizontal = 16.dp)
+                            .padding(vertical = 8.dp, horizontal = 16.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -471,8 +468,9 @@ private fun CollapsibleSectionTitle(text: String, expanded: Boolean, onClick: ()
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
-            .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -504,7 +502,7 @@ private fun MenuGroup(
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(vertical = 4.dp)
+            .padding(vertical = 8.dp)
     ) {
         actions.forEach { action ->
             Row(
@@ -543,7 +541,7 @@ private fun MenuTile(action: QuickAction, modifier: Modifier) {
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .height(78.dp)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 4.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -558,7 +556,8 @@ private fun MenuTile(action: QuickAction, modifier: Modifier) {
             action.label,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

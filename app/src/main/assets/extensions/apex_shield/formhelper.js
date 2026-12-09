@@ -3,6 +3,8 @@
  * Drafts are kept in sessionStorage (this tab only, never passwords), so if
  * a submission fails or the page reloads, typed entries come back instead
  * of being lost. The autofill profile lives in extension storage on-device.
+ * Autofill is menu-invoked only (3-dot menu -> apex-autofill message);
+ * no chip is shown automatically on pages with forms.
  */
 (function () {
   'use strict';
@@ -179,6 +181,7 @@
 
   function openProfilePanel() {
     if (document.getElementById('apex-form-panel')) return;
+    hideChip();
     const panel = el('div',
       'position:fixed;inset:auto 12px calc(12px + env(safe-area-inset-bottom)) 12px;' +
       'z-index:2147483647;background:#171a20;color:#f3f4f6;border:1px solid rgba(255,255,255,.18);' +
@@ -226,32 +229,35 @@
       fields.forEach(([key]) => { profile[key] = inputs[key].value.trim(); });
       return profile;
     };
+    function onPanelKey(event) {
+      if (event.key === 'Escape') closePanel();
+    }
+    function closePanel() {
+      document.removeEventListener('keydown', onPanelKey, true);
+      panel.remove();
+    }
     saveFill.addEventListener('click', () => {
       const profile = collect();
       if (browser.storage && browser.storage.local) {
         browser.storage.local.set({ [PROFILE_KEY]: profile }).catch(() => {});
       }
       const filled = fillForms(profile);
-      panel.remove();
+      closePanel();
       showChip(filled ? ('Filled ' + filled + ' field' + (filled === 1 ? '' : 's')) : 'Nothing to fill yet');
     });
     fillOnly.addEventListener('click', () => {
       const filled = fillForms(collect());
-      panel.remove();
+      closePanel();
       showChip(filled ? ('Filled ' + filled + ' field' + (filled === 1 ? '' : 's')) : 'Nothing to fill yet');
     });
-    close.addEventListener('click', () => panel.remove());
+    close.addEventListener('click', () => closePanel());
     row.appendChild(saveFill);
     row.appendChild(fillOnly);
     row.appendChild(close);
     panel.appendChild(row);
     (document.body || document.documentElement).appendChild(panel);
-  }
-
-  function maybeShowAutofillChip() {
-    if (document.querySelector('form')) {
-      showChip('Autofill', openProfilePanel, true);
-    }
+    document.addEventListener('keydown', onPanelKey, true);
+    if (inputs.name) inputs.name.focus();
   }
 
   let saveTimer = null;
@@ -289,25 +295,23 @@
         });
         hideChip();
       }, true);
-    } else {
-      maybeShowAutofillChip();
     }
-    // Forms often appear after scripts run; watch briefly for the first one.
-    let waited = 0;
-    const watcher = setInterval(() => {
-      waited += 500;
-      if (chip || document.getElementById('apex-form-panel')) {
-        clearInterval(watcher);
-        return;
-      }
-      if (document.querySelector('form')) {
-        maybeShowAutofillChip();
-        clearInterval(watcher);
-      } else if (waited > 4000) {
-        clearInterval(watcher);
-      }
-    }, 500);
+    // No always-on Autofill chip: the panel opens only from the 3-dot menu
+    // (apex-autofill runtime message below). The restore chip above stays
+    // so restored draft entries can be cleared with one tap.
   }
+
+  // Menu-invoked autofill: torproxy.js forwards the native port message
+  // {type:'apex-autofill'} to this content script on the active tab.
+  try {
+    if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
+      browser.runtime.onMessage.addListener((message) => {
+        if (message && message.type === 'apex-autofill') {
+          openProfilePanel();
+        }
+      });
+    }
+  } catch (e) { /* menu bridge unavailable: draft restore still works */ }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init, { once: true });

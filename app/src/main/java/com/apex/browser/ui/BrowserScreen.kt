@@ -118,6 +118,22 @@ private fun BrowserContent(
     val showPage = active != null && active.url.isNotBlank()
 
     var panel by remember { mutableStateOf<BrowserPanel?>(null) }
+    // Panels opened from Settings (Search engines / Shields / Extensions /
+    // Site permissions) pop back to Settings instead of exiting to the page.
+    var panelBackStack by remember { mutableStateOf<List<BrowserPanel>>(emptyList()) }
+    val openPanelFromSettings: (BrowserPanel) -> Unit = { next ->
+        panelBackStack = listOf(BrowserPanel.SETTINGS)
+        panel = next
+    }
+    val closePanel: () -> Unit = {
+        val parent = panelBackStack.lastOrNull()
+        panelBackStack = panelBackStack.dropLast(1)
+        panel = parent
+    }
+    val closeAllPanels: () -> Unit = {
+        panelBackStack = emptyList()
+        panel = null
+    }
     var showMenu by remember { mutableStateOf(false) }
     var showTabs by remember { mutableStateOf(false) }
     var addressText by remember { mutableStateOf("") }
@@ -139,6 +155,7 @@ private fun BrowserContent(
 
     LaunchedEffect(viewModel.downloadsPanelRequested) {
         if (viewModel.downloadsPanelRequested) {
+            panelBackStack = emptyList()
             panel = BrowserPanel.DOWNLOADS
             viewModel.consumeDownloadsPanelRequest()
         }
@@ -206,7 +223,7 @@ private fun BrowserContent(
             viewModel.imageViewerUrl != null -> viewModel.closeImageViewer()
             viewModel.prompt != null -> viewModel.dismissPrompt()
             viewModel.contextLink != null -> viewModel.contextLink = null
-            panel != null -> panel = null
+            panel != null -> closePanel()
             showMenu -> showMenu = false
             showTabs -> showTabs = false
             viewModel.findBarVisible -> viewModel.hideFindBar()
@@ -272,11 +289,11 @@ private fun BrowserContent(
                     // #30 home side: TAB suggestions on the home search field
                     // switch tabs via the id the UI agent threads through.
                     onSwitchTab = { viewModel.selectTabById(it) },
-                    onShields = { panel = BrowserPanel.SHIELDS },
-                    onHistory = { panel = BrowserPanel.HISTORY },
+                    onShields = { panelBackStack = emptyList(); panel = BrowserPanel.SHIELDS },
+                    onHistory = { panelBackStack = emptyList(); panel = BrowserPanel.HISTORY },
                     onTabs = { showTabs = true },
                     onMenu = { showMenu = true },
-                    onAddShortcut = { panel = BrowserPanel.BOOKMARKS },
+                    onAddShortcut = { panelBackStack = emptyList(); panel = BrowserPanel.BOOKMARKS },
                     onRemoveBookmark = { viewModel.removeBookmark(it) },
                     onRefreshHome = { viewModel.rotateWallpaper() },
                     onOpenInternal = { viewModel.loadAddress(it) }
@@ -333,6 +350,7 @@ private fun BrowserContent(
                                         showSuggestions = false
                                         addressFocused = false
                                         focusManager.clearFocus()
+                                        panelBackStack = emptyList()
                                         panel = BrowserPanel.SHIELDS
                                     },
                                     shieldsEnabled = settings.shieldsEnabled && settings.blockTrackers,
@@ -394,7 +412,9 @@ private fun BrowserContent(
                         if (!viewModel.findBarVisible &&
                             active.translationOffered &&
                             !active.translationBubbleDismissed &&
-                            !active.isTranslated
+                            !active.isTranslated &&
+                            active.pullRefreshProgress <= 0f &&
+                            !active.isPullRefreshing
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
@@ -543,6 +563,7 @@ private fun BrowserContent(
                 onDismiss = { showMenu = false },
                 onOpenPanel = {
                     showMenu = false
+                    panelBackStack = emptyList()
                     panel = it
                 },
                 onExit = onExit
@@ -573,41 +594,41 @@ private fun BrowserContent(
                     BrowserPanel.TABS, BrowserPanel.MENU -> Unit
                     BrowserPanel.EXTENSIONS -> ExtensionsPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null }
+                        onClose = closePanel
                     )
                     BrowserPanel.SITE_PERMISSIONS -> SitePermissionsPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null }
+                        onClose = closePanel
                     )
                     BrowserPanel.BOOKMARKS -> BookmarksPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null },
+                        onClose = closePanel,
                         onOpenUrl = { viewModel.loadAddress(it) }
                     )
                     BrowserPanel.HISTORY -> HistoryPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null },
+                        onClose = closePanel,
                         onOpenUrl = { viewModel.loadAddress(it) }
                     )
                     BrowserPanel.DOWNLOADS -> DownloadsPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null }
+                        onClose = closePanel
                     )
                     BrowserPanel.SEARCH_ENGINES -> SearchEnginesPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null }
+                        onClose = closePanel
                     )
                     BrowserPanel.SHIELDS -> ShieldsPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null }
+                        onClose = closePanel
                     )
                     BrowserPanel.SETTINGS -> SettingsPanel(
                         viewModel = viewModel,
-                        onClose = { panel = null },
-                        onOpenSearchEngines = { panel = BrowserPanel.SEARCH_ENGINES },
-                        onOpenShields = { panel = BrowserPanel.SHIELDS },
-                        onOpenExtensions = { panel = BrowserPanel.EXTENSIONS },
-                        onOpenPermissions = { panel = BrowserPanel.SITE_PERMISSIONS }
+                        onClose = closeAllPanels,
+                        onOpenSearchEngines = { openPanelFromSettings(BrowserPanel.SEARCH_ENGINES) },
+                        onOpenShields = { openPanelFromSettings(BrowserPanel.SHIELDS) },
+                        onOpenExtensions = { openPanelFromSettings(BrowserPanel.EXTENSIONS) },
+                        onOpenPermissions = { openPanelFromSettings(BrowserPanel.SITE_PERMISSIONS) }
                     )
                 }
             }

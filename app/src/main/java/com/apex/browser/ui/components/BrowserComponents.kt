@@ -424,25 +424,29 @@ fun AddressBar(
             }
         }
 
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
-            ) {
+        // Reserve the 7dp progress slot even when idle so the page does
+        // not jump when loading starts/stops.
+        Box(modifier = Modifier.fillMaxWidth().height(7.dp)) {
+            if (isLoading) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(animatedProgress.coerceIn(0.02f, 1f))
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
                         .height(3.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(ApexSemanticColors.privateAccent, ApexSemanticColors.privateAccent.copy(alpha = 0.35f))
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedProgress.coerceIn(0.02f, 1f))
+                            .height(3.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(ApexSemanticColors.privateAccent, ApexSemanticColors.privateAccent.copy(alpha = 0.35f))
+                                )
                             )
-                        )
-                )
+                    )
+                }
             }
         }
     }
@@ -712,7 +716,7 @@ fun NewTabPage(
         ) {
             item {
                 EnterAnimation(delayMs = 0) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         onClick = onShields,
                         shape = CircleShape,
@@ -874,7 +878,7 @@ fun NewTabPage(
                         delayMs = 210 + rowIndex * 70,
                         modifier = Modifier.animateItem()
                     ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         rowBookmarks.forEach { bookmark ->
                             Surface(
                                 onClick = { onOpenBookmark(bookmark.url) },
@@ -1210,14 +1214,20 @@ fun SettingSwitchRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = MaterialTheme.colorScheme.onSurface)
+            Text(title, color = titleColor)
             if (subtitle != null) {
                 Text(
                     subtitle,
@@ -1226,7 +1236,7 @@ fun SettingSwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }
 

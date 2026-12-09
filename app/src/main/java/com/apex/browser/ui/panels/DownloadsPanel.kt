@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -23,6 +24,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,29 +41,40 @@ import com.apex.browser.ui.components.PanelScaffold
 @Composable
 fun DownloadsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     val downloads by viewModel.downloadsList.collectAsState()
-    val activeCount = downloads.count { entry ->
-        entry.status == ApexDownloadManager.STATUS_QUEUED ||
-            entry.status == ApexDownloadManager.STATUS_DOWNLOADING
+    val downloadingCount = downloads.count { entry ->
+        entry.status == ApexDownloadManager.STATUS_DOWNLOADING
+    }
+    val queuedCount = downloads.count { entry ->
+        entry.status == ApexDownloadManager.STATUS_QUEUED
     }
     val pausedCount = downloads.count { entry ->
         entry.status == ApexDownloadManager.STATUS_PAUSED
     }
+    val completedCount = downloads.count { entry ->
+        entry.status == ApexDownloadManager.STATUS_COMPLETED
+    }
+    val summaryParts = buildList {
+        if (downloadingCount > 0) {
+            add(if (downloadingCount == 1) "1 downloading" else "$downloadingCount downloading")
+        }
+        if (queuedCount > 0) {
+            add(if (queuedCount == 1) "1 queued" else "$queuedCount queued")
+        }
+        if (pausedCount > 0) {
+            add(if (pausedCount == 1) "1 paused" else "$pausedCount paused")
+        }
+        if (completedCount > 0) {
+            add(if (completedCount == 1) "1 completed" else "$completedCount completed")
+        }
+    }
 
     PanelScaffold(title = "Downloads", onClose = onClose) {
         if (downloads.isEmpty()) {
-            EmptyState("No downloads yet")
+            EmptyState("No downloads yet. Files you download will appear here.")
         } else {
-            if (activeCount > 0) {
+            if (summaryParts.isNotEmpty()) {
                 Text(
-                    if (activeCount == 1) "1 download in progress" else "$activeCount downloads in progress",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
-            if (pausedCount > 0) {
-                Text(
-                    if (pausedCount == 1) "1 paused download" else "$pausedCount paused downloads",
+                    summaryParts.joinToString(" · "),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(bottom = 10.dp)
@@ -98,8 +113,24 @@ private fun DownloadRow(
     val isActive = status == ApexDownloadManager.STATUS_QUEUED ||
         status == ApexDownloadManager.STATUS_DOWNLOADING ||
         status == ApexDownloadManager.STATUS_PAUSED
-    val percent = ApexDownloadManager.percentOf(entry.downloadedBytes, entry.totalBytes)
+    // Determinate only for a known total that has not been over-reported.
+    // Unknown-size downloads are indeterminate, and a paused download with
+    // an unknown size shows no moving bar (it is not progressing).
+    val hasKnownTotal = entry.totalBytes > 0L
+    val hasUsableProgress = entry.downloadedBytes >= 0L &&
+        (!hasKnownTotal || entry.downloadedBytes <= entry.totalBytes)
+    val determinate = hasKnownTotal && hasUsableProgress
+    val percent = if (determinate) {
+        ApexDownloadManager.percentOf(entry.downloadedBytes, entry.totalBytes).coerceIn(0, 100)
+    } else {
+        -1
+    }
+    val showProgressBar = determinate ||
+        (status != ApexDownloadManager.STATUS_PAUSED && isActive)
     val host = runCatching { android.net.Uri.parse(entry.url).host.orEmpty() }.getOrNull().orEmpty()
+    val displayName = entry.fileName.ifBlank { host.ifBlank { "Download" } }
+    val isCompleted = status == ApexDownloadManager.STATUS_COMPLETED
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -110,7 +141,7 @@ private fun DownloadRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        entry.fileName,
+                        displayName,
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
@@ -124,10 +155,22 @@ private fun DownloadRow(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onRemove, modifier = Modifier.size(44.dp)) {
+                // ApexDownloadManager.remove() deletes the local/system file
+                // (deleteLocal + manager.remove), so completed downloads really
+                // delete the file; other statuses remove the entry/partial file.
+                IconButton(
+                    onClick = {
+                        if (isCompleted) {
+                            showDeleteConfirm = true
+                        } else {
+                            onRemove()
+                        }
+                    },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         Icons.Default.Delete,
-                        "Delete file",
+                        if (isCompleted) "Delete file" else "Remove download",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -136,21 +179,23 @@ private fun DownloadRow(
             Spacer(Modifier.height(10.dp))
 
             if (isActive) {
-                val progressModifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                if (percent >= 0) {
-                    LinearProgressIndicator(
-                        progress = { percent / 100f },
-                        modifier = progressModifier
-                    )
-                } else {
-                    LinearProgressIndicator(modifier = progressModifier)
+                if (showProgressBar) {
+                    val progressModifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                    if (determinate) {
+                        LinearProgressIndicator(
+                            progress = { percent.coerceIn(0, 100) / 100f },
+                            modifier = progressModifier
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = progressModifier)
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    ApexDownloadManager.progressText(entry),
+                    activeProgressText(entry, percent, determinate),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -166,48 +211,101 @@ private fun DownloadRow(
                 )
             }
 
+            Spacer(Modifier.height(8.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (status) {
                     ApexDownloadManager.STATUS_COMPLETED -> {
-                        TextButton(onClick = onOpen) {
+                        TextButton(onClick = onOpen, modifier = Modifier.height(48.dp)) {
                             Text("Open")
                         }
                         if (entry.mimeType?.contains("pdf", ignoreCase = true) == true ||
-                            entry.fileName.endsWith(".pdf", ignoreCase = true)
+                            displayName.endsWith(".pdf", ignoreCase = true)
                         ) {
-                            TextButton(onClick = onEditPdf) {
+                            TextButton(onClick = onEditPdf, modifier = Modifier.height(48.dp)) {
                                 Text("Edit")
                             }
                         }
                     }
                     ApexDownloadManager.STATUS_FAILED,
-                    ApexDownloadManager.STATUS_CANCELLED -> TextButton(onClick = onRetry) {
+                    ApexDownloadManager.STATUS_CANCELLED -> TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.height(48.dp)
+                    ) {
                         Text("Retry")
                     }
                     ApexDownloadManager.STATUS_QUEUED,
                     ApexDownloadManager.STATUS_DOWNLOADING,
-                    ApexDownloadManager.STATUS_PAUSED -> TextButton(onClick = onCancel) {
+                    ApexDownloadManager.STATUS_PAUSED -> TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.height(48.dp)
+                    ) {
                         Text("Cancel")
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                if (isActive && percent >= 0) {
-                    Text(
-                        "$percent%",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                } else if (status == ApexDownloadManager.STATUS_COMPLETED && entry.totalBytes > 0) {
-                    Text(
-                        ApexDownloadManager.formatBytes(entry.downloadedBytes),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
             }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete this file?") },
+            text = {
+                Text(
+                    "“$displayName” will be permanently deleted from this device. " +
+                        "This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onRemove()
+                }) { Text("Delete file") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+private fun activeProgressText(entry: DownloadEntry, percent: Int, determinate: Boolean): String {
+    return when (entry.status) {
+        ApexDownloadManager.STATUS_QUEUED -> "Queued · Waiting to start"
+        ApexDownloadManager.STATUS_PAUSED -> {
+            val parts = mutableListOf("Paused")
+            if (determinate) {
+                parts += "$percent%"
+                parts += "${ApexDownloadManager.formatBytes(entry.downloadedBytes)} of " +
+                    ApexDownloadManager.formatBytes(entry.totalBytes)
+            } else if (entry.downloadedBytes > 0L) {
+                parts += ApexDownloadManager.formatBytes(entry.downloadedBytes)
+            }
+            parts.joinToString(" · ")
+        }
+        else -> {
+            // Downloading: reuse the manager's speed/ETA formatting, but only
+            // claim a percent/size pair when the total is usable (see above).
+            val parts = mutableListOf("Downloading")
+            if (determinate) {
+                parts += "$percent%"
+                parts += "${ApexDownloadManager.formatBytes(entry.downloadedBytes)} of " +
+                    ApexDownloadManager.formatBytes(entry.totalBytes)
+            } else if (entry.downloadedBytes > 0L) {
+                parts += ApexDownloadManager.formatBytes(entry.downloadedBytes)
+            }
+            if (entry.speedBytesPerSec > 0L) {
+                parts += "${ApexDownloadManager.formatBytes(entry.speedBytesPerSec)}/s"
+            }
+            if (entry.etaSeconds >= 0L && determinate) {
+                val eta = ApexDownloadManager.formatEta(entry.etaSeconds)
+                if (eta.isNotBlank()) parts += "$eta left"
+            }
+            parts.joinToString(" · ")
         }
     }
 }

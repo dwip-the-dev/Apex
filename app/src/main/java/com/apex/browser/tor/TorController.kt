@@ -16,11 +16,13 @@ import com.apex.browser.tor.engine.TorBinaryInstaller
 import com.apex.browser.tor.engine.TorEngineSource
 import com.apex.browser.tor.engine.TorEngineState
 import com.apex.browser.tor.engine.TorInstallResult
+import com.apex.browser.tor.engine.TorPluggableTransports
 import com.apex.browser.tor.engine.TorProcessSupervisor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.system.exitProcess
 
@@ -51,6 +53,36 @@ class TorController(
         private set
     var confirmed by mutableStateOf(false)
         private set
+
+    /**
+     * Built-in tor install (local extract/prepare, not a download) in
+     * flight. Manual Install and the auto-start-on-enable path share
+     * this, so a second install can never race the first.
+     */
+    var installing by mutableStateOf(false)
+        private set
+
+    /** Bytes copied so far by the in-flight install (0 when idle). */
+    var installBytesCopied by mutableStateOf(0L)
+        private set
+
+    /** Total bytes to copy, or -1 when the bundled source length is unknown. */
+    var installBytesTotal by mutableStateOf(-1L)
+        private set
+
+    /** Human-readable install status; null when there is nothing to show. */
+    var installMessage by mutableStateOf<String?>(null)
+        private set
+
+    /** Built-in tor deletion (extracted files) in flight. */
+    var deleting by mutableStateOf(false)
+        private set
+
+    /** Determinate install percent 0..100, or null when the total is unknown. */
+    val installPercent: Int?
+        get() = installBytesTotal.takeIf { it > 0 }?.let { total ->
+            (installBytesCopied * 100 / total).toInt().coerceIn(0, 100)
+        }
 
     /**
      * Bumped whenever the SOCKS endpoint or engine selection changes
@@ -104,9 +136,14 @@ class TorController(
                 currentSettings().torEngineSource == TorEngineSource.BUILTIN
             ) {
                 if (TorBinaryInstaller.resolveBinary(context) == null) {
-                    TorBinaryInstaller.install(context)
+                    // Shares the manual-install guard/progress state:
+                    // if an install is already running this is a no-op
+                    // and we simply don't start until a binary exists.
+                    runInstall(context)
                 }
-                builtinSupervisor?.start(context, currentSettings())
+                if (TorBinaryInstaller.resolveBinary(context) != null) {
+                    builtinSupervisor?.start(context, currentSettings())
+                }
             }
         }
         refreshOrbot(context)
@@ -218,16 +255,82 @@ class TorController(
     fun builtinState(): TorEngineState? = builtinSupervisor?.state
 
     fun installBuiltinTor(context: Context) {
-        scope.launch {
-            when (val result = TorBinaryInstaller.install(context)) {
-                is TorInstallResult.Installed ->
-                    toast("Built-in tor installed (${result.abi}, ${result.bytes / 1024} KB)")
-                TorInstallResult.AssetMissing ->
-                    toast("No built-in tor binary for this device — use Orbot")
-                is TorInstallResult.Failed ->
-                    toast("Built-in tor install failed: ${result.message}")
+        if (installing) return // duplicate taps / auto-start race: one install at a time
+        scope.launch { runInstall(context) }
+    }
+
+    /**
+     * The one install path (manual button and auto-start-on-enable):
+     * publishes byte progress, prevents duplicates, refreshes the
+     * supervisor afterwards. Returns null when an install was already
+     * in flight (caller must not start the daemon on that basis).
+     */
+    private suspend fun runInstall(context: Context): TorInstallResult? {
+        if (installing) return null
+        installing = true
+        installBytesCopied = 0L
+        installBytesTotal = -1L
+        installMessage = "Preparing built-in tor…"
+        try {
+            val result = TorBinaryInstaller.install(context) { copied, total ->
+                installBytesCopied = copied
+                installBytesTotal = total
+                installMessage = "Installing built-in tor…"
             }
-            builtinSupervisor?.refreshInstalled(context)
+            when (result) {
+                is TorInstallResult.Installed -> {
+                    installMessage = null
+                    toast("Built-in tor installed (${result.abi}, ${result.bytes / 1024} KB)")
+                    builtinSupervisor?.refreshInstalled(context, force = true)
+                }
+                TorInstallResult.AssetMissing -> {
+                    installMessage = "No built-in tor binary for this device — use Orbot"
+                    toast("No built-in tor binary for this device — use Orbot")
+                    builtinSupervisor?.refreshInstalled(context)
+                }
+                is TorInstallResult.Failed -> {
+                    installMessage = "Built-in tor install failed: ${result.message}"
+                    toast("Built-in tor install failed: ${result.message}")
+                    builtinSupervisor?.refreshInstalled(context)
+                }
+            }
+            return result
+        } finally {
+            installing = false
+            installBytesCopied = 0L
+            installBytesTotal = -1L
+        }
+    }
+
+    /**
+     * Deletes the built-in tor install: stops the daemon first if it
+     * is running, then removes the extracted tor binary, the extracted
+     * obfs4/snowflake transports and markers, and the daemon data/logs
+     * from app storage. The copy bundled in the APK (nativeLibraryDir)
+     * belongs to Android and stays on disk; the installer's
+     * removed-marker makes built-in tor report not-installed until
+     * Install is tapped again. Confirmation is the UI's job.
+     */
+    fun deleteBuiltInTor(context: Context) {
+        if (deleting) return
+        if (installing) {
+            toast("Wait for built-in tor to finish installing")
+            return
+        }
+        deleting = true
+        scope.launch {
+            try {
+                builtinSupervisor?.shutdownAndWait()
+                withContext(Dispatchers.IO) {
+                    TorBinaryInstaller.deleteInstalled(context)
+                    TorPluggableTransports.deleteInstalled(context)
+                }
+                builtinSupervisor?.refreshInstalled(context, force = true)
+                installMessage = null
+                toast("Built-in tor deleted — tap Install to use the bundled copy again")
+            } finally {
+                deleting = false
+            }
         }
     }
 

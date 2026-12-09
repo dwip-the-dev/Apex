@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -45,8 +47,13 @@ fun ApexToolsPage(
     var pdfUrl by remember { mutableStateOf("") }
     var jsonInput by remember { mutableStateOf("") }
     var jsonOutput by remember { mutableStateOf("") }
+    var jsonError by remember { mutableStateOf(false) }
     var b64Input by remember { mutableStateOf("") }
     var b64Output by remember { mutableStateOf("") }
+    var b64Error by remember { mutableStateOf(false) }
+    // Hoisted beside the other tool state: folding the UUID card must not
+    // regenerate the UUID the user was about to copy.
+    var uuid by remember { mutableStateOf(UUID.randomUUID().toString()) }
     val clipboard = LocalClipboardManager.current
 
     // PDF URL: only enable opening once it is a well-formed http(s) URL.
@@ -68,11 +75,13 @@ fun ApexToolsPage(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
     ) {
         InternalHeader("Tools", "apex://tools · small utilities that run entirely on your device")
         torCard()
-        ToolCard("PDF editor") {
+        ToolCard("PDF editor", initiallyExpanded = true) {
             Text(
                 "Open a PDF from a URL to draw, add text and signatures. Saved copies go to Downloads.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -85,7 +94,7 @@ fun ApexToolsPage(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("PDF URL") },
-                placeholder = { Text("https://example.com/file.pdf") },
+                placeholder = { Text("Paste a PDF link") },
                 isError = pdfUrlError != null,
                 supportingText = {
                     if (pdfUrlError != null) {
@@ -105,20 +114,24 @@ fun ApexToolsPage(
         Spacer(Modifier.height(14.dp))
         CalculatorTool()
         Spacer(Modifier.height(14.dp))
-        ToolCard("JSON formatter") {
+        ToolCard("JSON formatter", initiallyExpanded = false) {
             OutlinedTextField(
                 value = jsonInput,
                 onValueChange = { jsonInput = it },
                 modifier = Modifier.fillMaxWidth().height(110.dp),
-                label = { Text("JSON") }
+                label = { Text("JSON") },
+                placeholder = { Text("Paste JSON") }
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        jsonOutput = runCatching {
-                            JsonTools.format(jsonInput)
-                        }.getOrElse { "Invalid JSON: ${it.message}" }
+                        runCatching { JsonTools.format(jsonInput) }
+                            .onSuccess { jsonOutput = it; jsonError = false }
+                            .onFailure {
+                                jsonOutput = "Invalid JSON: ${it.message}"
+                                jsonError = true
+                            }
                     },
                     enabled = jsonInput.isNotBlank()
                 ) {
@@ -126,13 +139,22 @@ fun ApexToolsPage(
                 }
                 OutlinedButton(
                     onClick = {
-                        jsonOutput = runCatching {
-                            JsonTools.minify(jsonInput)
-                        }.getOrElse { "Invalid JSON: ${it.message}" }
+                        runCatching { JsonTools.minify(jsonInput) }
+                            .onSuccess { jsonOutput = it; jsonError = false }
+                            .onFailure {
+                                jsonOutput = "Invalid JSON: ${it.message}"
+                                jsonError = true
+                            }
                     },
                     enabled = jsonInput.isNotBlank()
                 ) {
                     Text("Minify")
+                }
+                OutlinedButton(
+                    onClick = { clipboard.setText(AnnotatedString(jsonOutput)) },
+                    enabled = jsonOutput.isNotEmpty() && !jsonError
+                ) {
+                    Text("Copy")
                 }
             }
             if (jsonOutput.isNotEmpty()) {
@@ -147,19 +169,21 @@ fun ApexToolsPage(
                             jsonOutput,
                             modifier = Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (jsonError) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
-        ToolCard("Base64") {
+        ToolCard("Base64", initiallyExpanded = false) {
             OutlinedTextField(
                 value = b64Input,
                 onValueChange = { b64Input = it },
                 modifier = Modifier.fillMaxWidth().height(90.dp),
-                label = { Text("Text") }
+                label = { Text("Text") },
+                placeholder = { Text("Text to encode or decode") }
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -169,6 +193,7 @@ fun ApexToolsPage(
                             b64Input.toByteArray(Charsets.UTF_8),
                             Base64.NO_WRAP
                         )
+                        b64Error = false
                     },
                     enabled = b64Input.isNotEmpty()
                 ) {
@@ -176,7 +201,7 @@ fun ApexToolsPage(
                 }
                 OutlinedButton(
                     onClick = {
-                        b64Output = runCatching {
+                        runCatching {
                             // Whitespace (e.g. wrapped/pasted lines) and
                             // URL-safe alphabets are both accepted on decode.
                             val stripped = b64Input.filterNot { it.isWhitespace() }
@@ -189,7 +214,11 @@ fun ApexToolsPage(
                                 )
                             }.getOrThrow()
                             String(decoded, Charsets.UTF_8)
-                        }.getOrElse { "Invalid Base64: ${it.message}" }
+                        }.onSuccess { b64Output = it; b64Error = false }
+                            .onFailure {
+                                b64Output = "Invalid Base64: ${it.message}"
+                                b64Error = true
+                            }
                     },
                     enabled = b64Input.isNotEmpty()
                 ) {
@@ -197,7 +226,7 @@ fun ApexToolsPage(
                 }
                 OutlinedButton(
                     onClick = { clipboard.setText(AnnotatedString(b64Output)) },
-                    enabled = b64Output.isNotEmpty()
+                    enabled = b64Output.isNotEmpty() && !b64Error
                 ) {
                     Text("Copy")
                 }
@@ -214,15 +243,15 @@ fun ApexToolsPage(
                             b64Output,
                             modifier = Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (b64Error) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
-        ToolCard("UUID generator") {
-            var uuid by remember { mutableStateOf(UUID.randomUUID().toString()) }
+        ToolCard("UUID generator", initiallyExpanded = false) {
             SelectionContainer {
                 Text(
                     uuid,
@@ -251,6 +280,7 @@ fun ApexToolsPage(
 private fun CalculatorTool() {
     var expression by remember { mutableStateOf("") }
     var resultText by remember { mutableStateOf("") }
+    var resultError by remember { mutableStateOf(false) }
     val keys = listOf(
         listOf("C", "(", ")", "/"),
         listOf("7", "8", "9", "*"),
@@ -258,7 +288,7 @@ private fun CalculatorTool() {
         listOf("1", "2", "3", "+"),
         listOf("0", ".", "%", "=")
     )
-    ToolCard("Calculator") {
+    ToolCard("Calculator", initiallyExpanded = false) {
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -272,11 +302,12 @@ private fun CalculatorTool() {
                     maxLines = 2
                 )
                 if (resultText.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         resultText,
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (resultError) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -284,8 +315,8 @@ private fun CalculatorTool() {
         Spacer(Modifier.height(10.dp))
         keys.forEach { row ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 row.forEach { key ->
                     Surface(
@@ -294,19 +325,27 @@ private fun CalculatorTool() {
                                 "C" -> {
                                     expression = ""
                                     resultText = ""
+                                    resultError = false
                                 }
                                 "=" -> {
-                                    resultText = runCatching {
+                                    runCatching {
                                         val value = CalculatorEngine.evaluate(expression)
                                         if (value == value.toLong().toDouble()) {
                                             value.toLong().toString()
                                         } else {
                                             value.toString()
                                         }
-                                    }.getOrElse { "Error: ${it.message}" }
+                                    }.onSuccess {
+                                        resultText = it
+                                        resultError = false
+                                    }.onFailure {
+                                        resultText = "Error: ${it.message}"
+                                        resultError = true
+                                    }
                                 }
                                 else -> {
                                     resultText = ""
+                                    resultError = false
                                     expression += key
                                 }
                             }

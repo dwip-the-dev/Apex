@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 
 /**
@@ -24,11 +25,24 @@ object TorBinaryInstaller {
     private const val ASSET_ROOT = "tor"
     private const val MARKER_NAME = "tor.version"
     private const val NATIVE_LIB_NAME = "libtor.so"
+    private const val REMOVED_MARKER_NAME = ".removed"
 
     fun isInstalled(filesDir: File): Boolean {
         val binary = TorrcBuilder.binaryFile(filesDir)
         return binary.isFile && binary.length() > 0 && binary.canExecute()
     }
+
+    /**
+     * Marker written by [deleteExtracted]: the user deleted built-in
+     * tor, so the APK-bundled copy in nativeLibraryDir must be treated
+     * as not installed until [install] runs again. The bundled file
+     * itself belongs to the APK (Android owns it) and cannot be removed
+     * from app storage — it stays on disk and Install reuses it.
+     */
+    internal fun removedMarker(filesDir: File): File =
+        File(TorrcBuilder.binaryDir(filesDir), REMOVED_MARKER_NAME)
+
+    fun isRemoved(filesDir: File): Boolean = removedMarker(filesDir).isFile
 
     /** The jniLibs-bundled binary in the APK install dir, if present. */
     fun bundledNativeLib(context: Context, fileName: String): File? {
@@ -40,10 +54,14 @@ object TorBinaryInstaller {
      * The tor executable to actually run: nativeLibraryDir first
      * (exec-allowed), then the extracted filesDir copy.
      */
-    fun resolveBinary(context: Context): File? =
-        bundledNativeLib(context, NATIVE_LIB_NAME)
+    fun resolveBinary(context: Context): File? {
+        // Deleted via Settings: report not-installed even though the
+        // APK-bundled copy still exists, until Install runs again.
+        if (isRemoved(context.filesDir)) return null
+        return bundledNativeLib(context, NATIVE_LIB_NAME)
             ?: TorrcBuilder.binaryFile(context.filesDir)
                 .takeIf { it.isFile && it.length() > 0 }
+    }
 
     /**
      * True when the installed binary does not match what this build
@@ -53,6 +71,8 @@ object TorBinaryInstaller {
      * marker (a stale binary left over from an older build).
      */
     fun isStale(context: Context): Boolean {
+        // Deleted in Settings: needs a fresh Install before it can run.
+        if (isRemoved(context.filesDir)) return true
         // jniLibs binaries are replaced atomically with every APK
         // update by the package manager — never stale.
         if (bundledNativeLib(context, NATIVE_LIB_NAME) != null) return false
@@ -116,11 +136,17 @@ object TorBinaryInstaller {
         return null
     }
 
-    suspend fun install(context: Context): TorInstallResult = withContext(Dispatchers.IO) {
+    suspend fun install(
+        context: Context,
+        onProgress: TorInstallProgress? = null
+    ): TorInstallResult = withContext(Dispatchers.IO) {
         runCatching {
+            // (Re-)installing clears a previous Settings → Delete.
+            removedMarker(context.filesDir).delete()
             // Preferred: already bundled as a jniLib — nothing to copy,
             // and it is the only location execve() reliably allows.
             bundledNativeLib(context, NATIVE_LIB_NAME)?.let { native ->
+                onProgress?.invoke(native.length(), native.length())
                 return@runCatching TorInstallResult.Installed(
                     native.absolutePath,
                     native.length(),
@@ -134,12 +160,23 @@ object TorBinaryInstaller {
 
             val dir = TorrcBuilder.binaryDir(context.filesDir).apply { mkdirs() }
             val target = TorrcBuilder.binaryFile(context.filesDir)
+            val assetPath = "$ASSET_ROOT/$abi/tor"
+            // AssetFileDescriptor length is -1 for compressed assets;
+            // jar resources have no length at all. Unknown total means
+            // the UI shows an indeterminate bar (copied bytes only).
+            val total = if (abi in assetAbis) {
+                runCatching { context.assets.openFd(assetPath).use { it.length } }
+                    .getOrDefault(-1L)
+            } else {
+                -1L
+            }
             val input = if (abi in assetAbis) {
-                context.assets.open("$ASSET_ROOT/$abi/tor")
+                context.assets.open(assetPath)
             } else {
                 openJarBinary(abi)
             } ?: return@runCatching TorInstallResult.AssetMissing
-            if (!extractExecutable(input, target)) {
+            onProgress?.invoke(0L, total)
+            if (!extractExecutable(input, target, total, onProgress)) {
                 return@runCatching TorInstallResult.Failed("Could not install tor executable")
             }
             val bytes = target.length()
@@ -148,6 +185,48 @@ object TorBinaryInstaller {
         }.getOrElse { error ->
             TorInstallResult.Failed(error.message ?: error.javaClass.simpleName)
         }
+    }
+
+    /**
+     * Deletes the extracted built-in tor from app storage: the filesDir
+     * binary and its install marker, the generated torrc, leftover
+     * `*.tmp-*` files from interrupted extracts, and the daemon data
+     * directory (keys/caches/logs under `tor-data`). The APK-bundled
+     * copy in nativeLibraryDir is never touched (Android owns it); a
+     * removed-marker is written instead so [resolveBinary] reports
+     * not-installed until [install] clears it. Call from IO. Returns
+     * the extracted files/directories that were deleted.
+     */
+    fun deleteInstalled(context: Context): List<File> = deleteExtracted(context.filesDir)
+
+    internal fun deleteExtracted(filesDir: File): List<File> {
+        val deleted = mutableListOf<File>()
+        val dir = TorrcBuilder.binaryDir(filesDir)
+        val targets = listOf(
+            TorrcBuilder.binaryFile(filesDir),
+            File(dir, MARKER_NAME),
+            TorrcBuilder.torrcFile(filesDir)
+        )
+        for (file in targets) {
+            if (file.isFile && file.delete()) deleted += file
+        }
+        dir.listFiles()
+            ?.filter { it.isFile && it.name.contains(".tmp-") }
+            ?.forEach { file ->
+                if (file.delete()) deleted += file
+            }
+        val dataDir = TorrcBuilder.dataDir(filesDir)
+        if (dataDir.exists()) {
+            dataDir.deleteRecursively()
+            deleted += dataDir
+        }
+        // Written last: [resolveBinary] honours it over the bundled
+        // native lib, which cannot be deleted from here.
+        runCatching {
+            dir.mkdirs()
+            removedMarker(filesDir).writeText("${System.currentTimeMillis()}\n")
+        }
+        return deleted
     }
 
     private fun hasJarBinary(abi: String): Boolean {
@@ -163,13 +242,39 @@ object TorBinaryInstaller {
      * and marks it executable. Shared with TorPluggableTransports.
      * Caller owns closing [input] via this function (it is consumed).
      */
-    internal fun extractExecutable(input: InputStream, target: File): Boolean {
+    /** Copies [input] to [output], reporting cumulative bytes copied. */
+    internal fun copyWithProgress(
+        input: InputStream,
+        output: OutputStream,
+        totalBytes: Long = -1L,
+        onProgress: TorInstallProgress? = null
+    ): Long {
+        var copied = 0L
+        val buffer = ByteArray(8192)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            copied += read
+            onProgress?.invoke(copied, totalBytes)
+        }
+        return copied
+    }
+
+    internal fun extractExecutable(
+        input: InputStream,
+        target: File,
+        totalBytes: Long = -1L,
+        onProgress: TorInstallProgress? = null
+    ): Boolean {
         val dir = target.parentFile?.apply { mkdirs() } ?: return false
         // Unique temp name: concurrent installs must not share a suffix.
         val temp = File(dir, target.name + ".tmp-" + UUID.randomUUID())
         runCatching {
             input.use { stream ->
-                temp.outputStream().use { output -> stream.copyTo(output) }
+                temp.outputStream().use { output ->
+                    copyWithProgress(stream, output, totalBytes, onProgress)
+                }
             }
         }.onFailure {
             temp.delete()

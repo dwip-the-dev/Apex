@@ -18,7 +18,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -64,6 +68,7 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
     var torPort by remember(settings.torSocksPort) { mutableStateOf(settings.torSocksPort.toString()) }
     var bridgeText by remember(settings.torBridgeLines) { mutableStateOf(settings.torBridgeLines) }
     var showTorrc by remember { mutableStateOf(false) }
+    var showDeleteBuiltinTor by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         tor.refreshOrbot(context)
@@ -178,43 +183,218 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
             }
             if (settings.torEngineSource == TorEngineSource.BUILTIN) {
                 val builtin = tor.builtinState()
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    when {
-                        builtin == null -> "Built-in engine unavailable in this build."
-                        builtin.phase == TorEnginePhase.BOOTSTRAPPING ->
-                            "Built-in tor bootstrapping… ${builtin.bootstrapPercent}%"
-                        builtin.message.isNotBlank() -> builtin.message
-                        else -> "Built-in tor: ${builtin.phase.name.lowercase()}"
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { tor.installBuiltinTor(context) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Install built-in tor") }
-                    OutlinedButton(
-                        onClick = { tor.startBuiltinTor(context) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Start built-in") }
+                val phase = builtin?.phase
+                val installing = tor.installing
+                val installPercent = tor.installPercent
+                val installTotal = tor.installBytesTotal
+                val installCopied = tor.installBytesCopied
+                val bootstrapPercent = builtin?.bootstrapPercent ?: 0
+                val live = phase == TorEnginePhase.RUNNING ||
+                    phase == TorEnginePhase.BOOTSTRAPPING ||
+                    phase == TorEnginePhase.STARTING
+                val statusText = when {
+                    builtin == null -> "Built-in engine unavailable in this build."
+                    installing -> tor.installMessage ?: "Installing built-in tor…"
+                    phase == TorEnginePhase.NOT_INSTALLED ->
+                        "Built-in tor is not installed."
+                    phase == TorEnginePhase.STOPPED ->
+                        "Built-in tor installed — stopped."
+                    phase == TorEnginePhase.STARTING -> "Starting built-in tor…"
+                    phase == TorEnginePhase.BOOTSTRAPPING ->
+                        "Bootstrapping Tor… ${bootstrapPercent}%"
+                    phase == TorEnginePhase.RUNNING ->
+                        builtin?.socksEndpoint?.let { "Built-in tor connected · $it" }
+                            ?: "Built-in tor connected"
+                    phase == TorEnginePhase.FAILED ->
+                        (builtin?.message ?: "").ifBlank { "Built-in tor failed to start." }
+                    else -> (builtin?.message ?: "").ifBlank {
+                        "Built-in tor: ${phase?.name?.lowercase() ?: "unavailable"}"
+                    }
+                }
+                val helperText = when {
+                    installing ->
+                        "The tor binary is bundled in this APK — nothing is " +
+                            "downloaded; this prepares it in app storage."
+                    phase == TorEnginePhase.NOT_INSTALLED ->
+                        "Bundled in this APK — no separate download. Install " +
+                            "prepares it locally, then you can start it."
+                    phase == TorEnginePhase.STOPPED || phase == TorEnginePhase.FAILED ->
+                        "Delete removes the extracted copy, transports, and " +
+                            "built-in tor's data/logs. The copy bundled in the " +
+                            "APK remains — Install can be used again."
+                    live ->
+                        "Built-in tor and Orbot both use port 9050 — run one at a time."
+                    else -> null
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { tor.stopBuiltinTor() },
-                    enabled = builtin?.phase == TorEnginePhase.RUNNING ||
-                        builtin?.phase == TorEnginePhase.BOOTSTRAPPING ||
-                        builtin?.phase == TorEnginePhase.STARTING,
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Stop built-in tor") }
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(
+                            statusText,
+                            color = if (phase == TorEnginePhase.FAILED && !installing) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            fontSize = 12.sp
+                        )
+                        helperText?.let { helper ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                helper,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+                        }
+                        if (installing) {
+                            Spacer(Modifier.height(8.dp))
+                            if (installPercent != null) {
+                                LinearProgressIndicator(
+                                    progress = { installPercent / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .semantics {
+                                            contentDescription =
+                                                "Installing built-in tor, $installPercent percent"
+                                        }
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Installing… ${formatTorBytes(installCopied)} / " +
+                                        "${formatTorBytes(installTotal)} ($installPercent%)",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .semantics {
+                                            contentDescription = "Installing built-in tor"
+                                        }
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Installing… ${formatTorBytes(installCopied)} copied",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        } else if (phase == TorEnginePhase.BOOTSTRAPPING) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { bootstrapPercent / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .semantics {
+                                        contentDescription =
+                                            "Tor bootstrap, ${bootstrapPercent} percent"
+                                    }
+                            )
+                        } else if (phase == TorEnginePhase.STARTING) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .semantics {
+                                        contentDescription = "Starting built-in tor"
+                                    }
+                            )
+                        }
+                        if (!installing) {
+                            tor.installMessage?.let { message ->
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                when {
+                    installing -> Button(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Installing built-in tor…")
+                    }
+                    builtin == null -> {
+                        // Status card above already explains; no action fits.
+                    }
+                    phase == TorEnginePhase.NOT_INSTALLED -> Button(
+                        onClick = { tor.installBuiltinTor(context) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Install built-in tor") }
+                    live -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                when (phase) {
+                                    TorEnginePhase.STARTING -> "Starting…"
+                                    TorEnginePhase.BOOTSTRAPPING ->
+                                        "Bootstrapping… ${bootstrapPercent}%"
+                                    else -> "Connected"
+                                }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { tor.stopBuiltinTor() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Stop built-in tor") }
+                    }
+                    else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Installed and stopped (or failed): Start is the
+                        // one primary action; Delete is the red destructive.
+                        Button(
+                            onClick = { tor.startBuiltinTor(context) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                if (phase == TorEnginePhase.FAILED) {
+                                    "Try starting again"
+                                } else {
+                                    "Start built-in tor"
+                                }
+                            )
+                        }
+                        TextButton(
+                            onClick = { showDeleteBuiltinTor = true },
+                            enabled = !tor.deleting,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                if (tor.deleting) "Deleting…" else "Delete built-in tor",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Built-in is the default daemon (tor 0.4.8 ships in the APK): " +
-                        "install it once, then start it here — no Orbot needed. " +
-                        "Orbot remains available as an alternative. Built-in tor " +
-                        "and Orbot both use port 9050 — run one at a time.",
+                    "Built-in is the default daemon (tor 0.4.8 ships in the APK) — " +
+                        "no Orbot needed. Orbot remains available as an " +
+                        "alternative. Built-in tor and Orbot both use port 9050 — " +
+                        "run one at a time.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
@@ -485,6 +665,39 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
             }
         )
     }
+
+    if (showDeleteBuiltinTor) {
+        AlertDialog(
+            onDismissRequest = { showDeleteBuiltinTor = false },
+            title = { Text("Delete built-in tor?") },
+            text = {
+                Text(
+                    "This removes the extracted built-in tor binary, its " +
+                        "pluggable transports, and built-in tor's data and " +
+                        "logs from app storage, and stops the daemon first " +
+                        "if it is running.\n\n" +
+                        "The copy bundled in the APK stays on disk (Android " +
+                        "owns that file) — tap Install built-in tor any time " +
+                        "to use it again. Nothing is downloaded.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteBuiltinTor = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteBuiltinTor = false
+                        tor.deleteBuiltInTor(context)
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
+    }
 }
 
 /**
@@ -567,4 +780,11 @@ fun TorDiagnosticsCard(viewModel: MainViewModel) {
             }
         }
     }
+}
+
+/** Short byte size for install progress text (e.g. "1.2 MB"). */
+private fun formatTorBytes(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> "%.1f KB".format(bytes / 1024.0)
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
 }

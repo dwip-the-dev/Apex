@@ -148,17 +148,20 @@
     const port = browser.runtime.connectNative('apex-tor');
     port.onMessage.addListener((message) => {
       if (!message || typeof message !== 'object') return;
-      if (message.type === 'apex-hide-element') {
-        // Forward to the active tab's hideelement.js content script.
-        console.log('[apex-hideelement] background received request; hasProxyApi=' + hasProxyApi);
+      if (message.type === 'apex-hide-element' || message.type === 'apex-autofill') {
+        // Forward to the active tab's content script (hideelement.js for
+        // apex-hide-element, formhelper.js for apex-autofill).
+        const forwardType = message.type;
+        const tag = forwardType === 'apex-autofill' ? '[apex-autofill]' : '[apex-hideelement]';
+        console.log(tag + ' background received request; hasProxyApi=' + hasProxyApi);
         try {
           const done = (tabs) => {
-            console.log('[apex-hideelement] active tabs=' + JSON.stringify((tabs || []).map((tab) => tab.id)));
+            console.log(tag + ' active tabs=' + JSON.stringify((tabs || []).map((tab) => tab.id)));
             (tabs || []).forEach((tab) => {
             try {
-              const pending = browser.tabs.sendMessage(tab.id, { type: 'apex-hide-element' });
-              if (pending && pending.catch) pending.catch((error) => console.log('[apex-hideelement] send failed tab=' + tab.id + ' error=' + error));
-            } catch (e) { console.log('[apex-hideelement] send threw tab=' + tab.id + ' error=' + e); }
+              const pending = browser.tabs.sendMessage(tab.id, { type: forwardType });
+              if (pending && pending.catch) pending.catch((error) => console.log(tag + ' send failed tab=' + tab.id + ' error=' + error));
+            } catch (e) { console.log(tag + ' send threw tab=' + tab.id + ' error=' + e); }
             });
           };
           const queried = browser.tabs.query({ active: true, currentWindow: true });

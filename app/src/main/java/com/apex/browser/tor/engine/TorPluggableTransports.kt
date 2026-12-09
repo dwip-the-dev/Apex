@@ -47,6 +47,36 @@ object TorPluggableTransports {
      * Ensures every available transport binary is installed and returns
      * transport name -> executable file for those present.
      */
+    /**
+     * Deletes the extracted transport binaries (obfs4/snowflake) and
+     * their install markers from app storage. jniLibs copies in
+     * nativeLibraryDir belong to the APK and are never touched; going
+     * through [TorBinaryInstaller.deleteInstalled] (which writes the
+     * removed-marker) is what makes built-in tor itself report
+     * not-installed. Call from IO. Returns the files deleted.
+     */
+    fun deleteInstalled(context: Context): List<File> = deleteExtracted(context.filesDir)
+
+    internal fun deleteExtracted(filesDir: File): List<File> {
+        val dir = TorrcBuilder.binaryDir(filesDir)
+        val deleted = mutableListOf<File>()
+        for (transport in REGISTRY) {
+            val candidates = listOf(
+                File(dir, transport.binaryName),
+                markerFile(filesDir, transport)
+            )
+            for (file in candidates) {
+                if (file.isFile && file.delete()) deleted += file
+            }
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith(transport.binaryName + ".tmp-") }
+                ?.forEach { file ->
+                    if (file.delete()) deleted += file
+                }
+        }
+        return deleted
+    }
+
     suspend fun installAll(context: Context): Map<String, File> = withContext(Dispatchers.IO) {
         val result = mutableMapOf<String, File>()
         for (transport in REGISTRY) {

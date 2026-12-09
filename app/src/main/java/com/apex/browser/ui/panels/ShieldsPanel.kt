@@ -9,15 +9,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,6 +35,7 @@ import com.apex.browser.ui.components.SectionTitle
 fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
     val stats by viewModel.shieldsStats
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     PanelScaffold(title = "Shields", onClose = onClose) {
         Column(
@@ -42,21 +48,45 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StatCard("Trackers \u00b7 All time", stats.trackersBlocked.toString(), Modifier.weight(1f))
-                StatCard("Ads \u00b7 All time", stats.adsBlocked.toString(), Modifier.weight(1f))
-                StatCard("HTTPS upgrades \u00b7 All time", stats.httpsUpgrades.toString(), Modifier.weight(1f))
+                // Counters in ShieldsStats are cumulative until reset() zeroes
+                // them (the 6-hour rolling window only ages the chart series),
+                // so "since reset" — not "all time" — is the accurate scope.
+                StatCard("Trackers \u00b7 Since reset", stats.trackersBlocked.toString(), Modifier.weight(1f))
+                StatCard("Ads \u00b7 Since reset", stats.adsBlocked.toString(), Modifier.weight(1f))
+                StatCard("HTTPS upgrades \u00b7 Since reset", stats.httpsUpgrades.toString(), Modifier.weight(1f))
             }
 
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Counts come from GeckoView content-blocking events and are stored " +
-                    "on this device. Tracking protection, cookie isolation, query stripping, " +
-                    "Global Privacy Control and Do Not Track are applied by the browser engine.",
+                text = "Counts come from GeckoView content-blocking events, are stored " +
+                    "on this device, and add up since you last reset statistics. Tracking " +
+                    "protection, cookie isolation, query stripping, Global Privacy Control " +
+                    "and Do Not Track are applied by the browser engine.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             SectionTitle("Protection")
+            // The engine applies tracker blocking (incl. the Shield extension)
+            // only when shieldsEnabled && blockTrackers, so say so instead of
+            // letting the toggles below look effective while they are gated off.
+            if (!settings.shieldsEnabled) {
+                Text(
+                    text = "Shields is off \u2014 the options below are saved but won't " +
+                        "apply until you turn Shields on.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            } else if (!settings.blockTrackers) {
+                Text(
+                    text = "Shields is on, but \u201cBlock trackers\u201d is off below, so " +
+                        "tracker blocking and the Shield extension are paused.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
             SettingSwitchRow(
                 title = "Shields",
                 subtitle = "Master switch for privacy protections",
@@ -67,6 +97,7 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 title = "Block trackers",
                 subtitle = "Stop cross-site tracking scripts",
                 checked = settings.blockTrackers,
+                enabled = settings.shieldsEnabled,
                 onCheckedChange = { viewModel.setBlockTrackers(it) }
             )
             SettingSwitchRow(
@@ -79,6 +110,7 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
                 title = "Block fingerprinting",
                 subtitle = "Make your browser harder to identify",
                 checked = settings.blockFingerprinting,
+                enabled = settings.shieldsEnabled && settings.blockTrackers,
                 onCheckedChange = { viewModel.setBlockFingerprinting(it) }
             )
             SettingSwitchRow(
@@ -89,10 +121,10 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             )
 
             HorizontalDivider()
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             Button(
-                onClick = { viewModel.resetShieldsStatistics() },
-                modifier = Modifier.fillMaxWidth()
+                onClick = { showResetConfirm = true },
+                modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Text("Reset statistics")
             }
@@ -105,6 +137,28 @@ fun ShieldsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
             )
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("Reset statistics?") },
+            text = {
+                Text(
+                    "Tracker, ad and HTTPS-upgrade counts will go back to zero. " +
+                        "Your protection settings won't change."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.resetShieldsStatistics()
+                    showResetConfirm = false
+                }) { Text("Reset statistics") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

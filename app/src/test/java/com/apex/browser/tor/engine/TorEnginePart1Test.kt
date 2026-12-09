@@ -4,12 +4,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.BufferedReader
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.StringReader
 
 class TorEnginePart1Test {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun torrcContainsSocksControlAndDataDir() {
@@ -165,6 +172,101 @@ class TorEnginePart1Test {
         assertTrue(obfs4At >= 0)
         assertTrue(snowAt > obfs4At)
         assertTrue(torrc.contains("Bridge obfs4 192.0.2.10:443 ABC cert=xyz"))
+    }
+
+    @Test
+    fun copyWithProgressReportsCumulativeBytesAndTotal() {
+        val data = ByteArray(20_000) { (it % 251).toByte() }
+        val out = ByteArrayOutputStream()
+        val reports = mutableListOf<Pair<Long, Long>>()
+        val copied = TorBinaryInstaller.copyWithProgress(
+            ByteArrayInputStream(data), out, data.size.toLong()
+        ) { copiedBytes, total ->
+            reports += copiedBytes to total
+        }
+        assertEquals(data.size.toLong(), copied)
+        assertTrue(out.toByteArray().contentEquals(data))
+        assertEquals(data.size.toLong(), reports.last().first)
+        assertTrue(reports.all { it.second == data.size.toLong() })
+        assertTrue(reports.zipWithNext().all { (a, b) -> b.first > a.first })
+    }
+
+    @Test
+    fun copyWithProgressUnknownTotalStillReportsBytesCopied() {
+        val reports = mutableListOf<Pair<Long, Long>>()
+        val copied = TorBinaryInstaller.copyWithProgress(
+            ByteArrayInputStream(byteArrayOf(1, 2, 3)), ByteArrayOutputStream(), -1L
+        ) { copiedBytes, total ->
+            reports += copiedBytes to total
+        }
+        assertEquals(3L, copied)
+        assertEquals(listOf(3L to -1L), reports)
+    }
+
+    @Test
+    fun extractExecutableReportsProgressAndWritesFileAtomically() {
+        val dir = tempFolder.newFolder()
+        val target = File(dir, "tor")
+        val data = ByteArray(9_000) { 7 }
+        val reports = mutableListOf<Pair<Long, Long>>()
+        val ok = TorBinaryInstaller.extractExecutable(
+            ByteArrayInputStream(data), target, data.size.toLong()
+        ) { copiedBytes, total ->
+            reports += copiedBytes to total
+        }
+        assertTrue(ok)
+        assertTrue(target.readBytes().contentEquals(data))
+        assertEquals(data.size.toLong(), reports.last().first)
+        assertEquals(data.size.toLong(), reports.last().second)
+        // Temp file was renamed into place, not left behind.
+        assertEquals(listOf("tor"), dir.list()?.toList())
+    }
+
+    @Test
+    fun deleteExtractedRemovesTorDataAndWritesRemovedMarker() {
+        val filesDir = tempFolder.newFolder()
+        val binaryDir = TorrcBuilder.binaryDir(filesDir).apply { mkdirs() }
+        val binary = TorrcBuilder.binaryFile(filesDir).apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val marker = File(binaryDir, "tor.version").apply { writeText("arm64-v8a\n3\n") }
+        val torrc = TorrcBuilder.torrcFile(filesDir).apply { writeText("SocksPort 9050\n") }
+        val leftoverTemp = File(binaryDir, "tor.tmp-1234").apply { writeBytes(byteArrayOf(9)) }
+        val unrelated = File(binaryDir, "keep.txt").apply { writeText("keep") }
+        val dataFile = File(TorrcBuilder.dataDir(filesDir), "keys").apply {
+            parentFile?.mkdirs()
+            writeText("secret")
+        }
+
+        val deleted = TorBinaryInstaller.deleteExtracted(filesDir)
+
+        assertFalse(binary.exists())
+        assertFalse(marker.exists())
+        assertFalse(torrc.exists())
+        assertFalse(leftoverTemp.exists())
+        assertFalse(dataFile.exists())
+        assertFalse(TorrcBuilder.dataDir(filesDir).exists())
+        assertTrue(unrelated.exists())
+        assertTrue(TorBinaryInstaller.isRemoved(filesDir))
+        assertTrue(deleted.contains(binary))
+        assertTrue(deleted.contains(TorrcBuilder.dataDir(filesDir)))
+    }
+
+    @Test
+    fun transportsDeleteExtractedRemovesBinariesAndMarkersOnlyExtracted() {
+        val filesDir = tempFolder.newFolder()
+        val binaryDir = TorrcBuilder.binaryDir(filesDir).apply { mkdirs() }
+        val removed = mutableListOf<File>()
+        for (transport in TorPluggableTransports.REGISTRY) {
+            removed += File(binaryDir, transport.binaryName).apply { writeBytes(byteArrayOf(1)) }
+            removed += File(binaryDir, transport.binaryName + ".version")
+                .apply { writeText("arm64-v8a\n1\n") }
+        }
+        val unrelated = File(binaryDir, "keep.txt").apply { writeText("keep") }
+
+        val deleted = TorPluggableTransports.deleteExtracted(filesDir)
+
+        assertTrue(removed.all { !it.exists() })
+        assertEquals(removed.toSet(), deleted.toSet())
+        assertTrue(unrelated.exists())
     }
 
     @Test

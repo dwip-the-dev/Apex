@@ -8,10 +8,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -22,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.apex.browser.data.Bookmark
 import com.apex.browser.ui.MainViewModel
 import com.apex.browser.ui.components.EmptyState
 import com.apex.browser.ui.components.ListItemRow
@@ -37,6 +40,7 @@ fun BookmarksPanel(
     var title by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
+    var pendingRemove by remember { mutableStateOf<Bookmark?>(null) }
     val visibleBookmarks = remember(bookmarks, searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) {
@@ -92,7 +96,7 @@ fun BookmarksPanel(
         Spacer(Modifier.height(10.dp))
         Button(
             onClick = { submit() },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
             enabled = url.isNotBlank()
         ) {
             Text("Add bookmark")
@@ -112,30 +116,51 @@ fun BookmarksPanel(
         Spacer(Modifier.height(10.dp))
 
         if (bookmarks.isEmpty()) {
-            EmptyState("No bookmarks yet")
+            EmptyState("No bookmarks yet. Add one above and it will appear here.")
         } else if (visibleBookmarks.isEmpty()) {
             EmptyState("No bookmarks match your search")
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 items(visibleBookmarks, key = { it.id }) { bookmark ->
                     val host = runCatching { android.net.Uri.parse(bookmark.url).host.orEmpty() }
                         .getOrNull().orEmpty()
                     ListItemRow(
+                        // Title fallback: title -> host -> url (never blank).
                         title = bookmark.title.ifBlank { host.ifBlank { bookmark.url } },
                         subtitle = bookmark.url,
                         onClick = {
                             onOpenUrl(bookmark.url)
                             onClose()
                         },
-                        onDelete = { viewModel.removeBookmark(bookmark.id) },
+                        onDelete = { pendingRemove = bookmark },
                         url = bookmark.url,
                         favicons = viewModel.favicons
                     )
                 }
             }
         }
+    }
+
+    pendingRemove?.let { bookmark ->
+        val host = runCatching { android.net.Uri.parse(bookmark.url).host.orEmpty() }
+            .getOrNull().orEmpty()
+        val displayTitle = bookmark.title.ifBlank { host.ifBlank { bookmark.url } }
+        AlertDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = { Text("Remove bookmark?") },
+            text = { Text("“$displayTitle” will be removed from your bookmarks. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.removeBookmark(bookmark.id)
+                    pendingRemove = null
+                }) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemove = null }) { Text("Cancel") }
+            }
+        )
     }
 }

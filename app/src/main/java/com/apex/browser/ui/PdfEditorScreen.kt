@@ -16,6 +16,7 @@ import android.provider.MediaStore
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,6 +73,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -203,8 +207,17 @@ fun PdfEditorScreen(
                 errorText,
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
             )
+        }
+
+        if (renderer == null) {
+            Text(
+                "Unable to open this PDF.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(12.dp)
+            )
+            return@Column
         }
 
         Row(
@@ -231,46 +244,57 @@ fun PdfEditorScreen(
                 label = { Text("Sign") }
             )
             Spacer(Modifier.width(4.dp))
-            EditorColors.forEach { option ->
+            EditorColors.forEachIndexed { index, option ->
+                val selected = color == option
                 Box(
                     Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(option)
+                        .size(40.dp)
                         .clickable { color = option }
-                )
+                        .semantics {
+                            contentDescription = "Colour ${index + 1}${if (selected) ", selected" else ""}"
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(option)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                }
             }
             Spacer(Modifier.width(4.dp))
+            val pageAnnotations = annotations[lastTouchedPage].orEmpty()
             TextButton(
                 onClick = {
-                    val pageAnnotations = annotations[lastTouchedPage].orEmpty()
                     if (pageAnnotations.isNotEmpty()) {
                         annotations = annotations + (lastTouchedPage to pageAnnotations.dropLast(1))
                     }
-                }
+                },
+                enabled = pageAnnotations.isNotEmpty()
             ) {
                 Text("Undo")
             }
             TextButton(
                 onClick = {
                     annotations = annotations - lastTouchedPage
-                }
+                },
+                enabled = pageAnnotations.isNotEmpty()
             ) {
-                Text("Clear page")
+                Text("Clear page ${lastTouchedPage + 1}")
             }
-        }
-
-        if (renderer == null) {
-            Text(
-                "Unable to open this PDF.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(20.dp)
-            )
-            return@Column
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             itemsIndexed((0 until renderer.pageCount).toList()) { pageIndex, _ ->

@@ -262,6 +262,14 @@ class BrowserEngine(context: Context, initial: AppSettings) {
         }.onFailure { Log.w(TAG, "Unable to send hide-element request", it) }
     }
 
+    /** Asks the Shield extension to open the autofill panel on the active tab (3-dot menu). */
+    fun sendAutofillRequest() {
+        val port = torPort ?: return
+        runCatching {
+            port.postMessage(JSONObject().put("type", "apex-autofill"))
+        }.onFailure { Log.w(TAG, "Unable to send autofill request", it) }
+    }
+
     fun setShieldEnabled(enabled: Boolean) {
         val extension = shieldExtension ?: return
         runCatching {

@@ -390,26 +390,26 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                 Spacer(Modifier.height(12.dp))
                 TextButton(
                     onClick = { viewModel.openContextLinkInNewTab() },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 ) { Text("Open in new tab") }
                 TextButton(
                     onClick = {
                         viewModel.copyLink(context, link.uri)
                         viewModel.contextLink = null
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 ) { Text("Copy link") }
                 TextButton(
                     onClick = {
                         viewModel.copyCleanLink(context, link.uri)
                         viewModel.contextLink = null
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 ) { Text("Copy clean link") }
                 if (link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
                     TextButton(
                         onClick = { viewModel.openMediaViewer(link.mediaUri) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                     ) { Text("View image") }
                 }
                 if (link.type == GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO ||
@@ -417,12 +417,12 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                 ) {
                     TextButton(
                         onClick = { viewModel.openMediaViewer(link.mediaUri) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                     ) { Text("Open media in tab") }
                 }
                 TextButton(
                     onClick = { viewModel.downloadContextLink(context) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 ) { Text("Download link") }
             }
         },

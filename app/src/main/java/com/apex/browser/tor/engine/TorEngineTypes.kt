@@ -27,6 +27,15 @@ data class TorEngineState(
     val socksEndpoint: String? = null
 )
 
+/**
+ * Install/copy progress: (bytesCopied, bytesTotal). The bundled binary
+ * ships in the APK, so this is local extracting/preparing progress,
+ * never a network download. bytesTotal is -1 when the source length is
+ * unknown (e.g. a jar resource stream), in which case no percentage can
+ * be shown honestly.
+ */
+typealias TorInstallProgress = (bytesCopied: Long, bytesTotal: Long) -> Unit
+
 /** Result of copying a bundled tor binary into app storage. */
 sealed interface TorInstallResult {
     data class Installed(val binaryPath: String, val bytes: Long, val abi: String) : TorInstallResult

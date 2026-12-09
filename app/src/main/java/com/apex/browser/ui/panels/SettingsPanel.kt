@@ -1,7 +1,9 @@
 package com.apex.browser.ui.panels
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
@@ -37,9 +40,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,7 +73,7 @@ fun SettingsPanel(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) })
         ) {
             SectionTitle("Appearance")
             SettingsCard {
@@ -78,7 +84,13 @@ fun SettingsPanel(
                         val selected = settings.themeMode == value
                         Surface(
                             onClick = { viewModel.setThemeMode(value) },
-                            modifier = Modifier.weight(1f).height(44.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription =
+                                        "$label theme, ${if (selected) "selected" else "not selected"}"
+                                },
                             shape = RoundedCornerShape(14.dp),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
@@ -86,15 +98,19 @@ fun SettingsPanel(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (selected) {
-                                    Icon(
-                                        Icons.Default.Check,
-                                        null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
+                                // Reserve the check slot when unselected so
+                                // the label does not jump on selection.
+                                Box(Modifier.size(15.dp), contentAlignment = Alignment.Center) {
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            "Selected",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.width(5.dp))
                                 Text(
                                     label,
                                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -115,6 +131,7 @@ fun SettingsPanel(
                     singleLine = true,
                     label = { Text("Homepage URL") },
                     placeholder = { Text("apex://newtab") },
+                    supportingText = { Text("Blank uses the new-tab page") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = { viewModel.setHomepage(homepage.trim().ifBlank { "apex://newtab" }) }
@@ -136,7 +153,7 @@ fun SettingsPanel(
                 ) { onOpenSearchEngines() }
                 SettingToggleRow(
                     title = "Search suggestions",
-                    subtitle = "Show bookmarks and history matches",
+                    subtitle = "Show search, open-tab, bookmark and history suggestions",
                     checked = settings.searchSuggestions,
                     onCheckedChange = { viewModel.setSearchSuggestions(it) }
                 )
@@ -149,6 +166,16 @@ fun SettingsPanel(
                     title = "Shields dashboard",
                     subtitle = "Trackers, ads, cookies and HTTPS"
                 ) { onOpenShields() }
+                SettingLinkRow(
+                    icon = Icons.Default.Lock,
+                    title = "Site permissions",
+                    subtitle = "Camera, microphone, location and more"
+                ) { onOpenPermissions() }
+                SettingLinkRow(
+                    icon = Icons.Default.Build,
+                    title = "Extensions",
+                    subtitle = "Built-in Shield and installed add-ons"
+                ) { onOpenExtensions() }
                 SettingToggleRow("Shields", "Master privacy switch", settings.shieldsEnabled) {
                     viewModel.setShieldsEnabled(it)
                 }
@@ -189,30 +216,23 @@ fun SettingsPanel(
 
             TorSettingsCard(viewModel, onClose)
 
-            SectionTitle("Performance")
+            SectionTitle("Engine")
             SettingsCard {
                 InfoRow("Rendering", "WebRender + GPU compositing")
                 InfoRow("Video", "Hardware decoding preferred")
-                InfoRow("App", BuildConfig.VERSION_NAME)
                 InfoRow("Engine", "GeckoView (bundled)")
-                Text(
-                    "Some engine options apply after restarting Apex.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
             }
 
             SectionTitle("Data")
             SettingsCard {
                 OutlinedButton(
                     onClick = { showClearHistoryConfirm = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) { Text("Clear browsing history") }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(14.dp))
                 OutlinedButton(
                     onClick = { showClearDataConfirm = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) { Text("Clear cookies, cache and site data") }
             }
 
@@ -300,7 +320,12 @@ private fun SettingToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        // Whole row toggles (the Switch itself still consumes its own taps),
+        // with a full-width target of at least ~48dp including row padding.
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
@@ -324,7 +349,7 @@ private fun SettingLinkRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

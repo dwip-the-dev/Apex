@@ -866,7 +866,9 @@ class ApexDownloadManager(
         const val STATUS_CANCELLED = "cancelled"
 
         fun percentOf(downloadedBytes: Long, totalBytes: Long): Int {
-            if (totalBytes <= 0L || downloadedBytes < 0L) return -1
+            // Overshoot (server sent more than Content-Length promised) is
+            // reported as unknown rather than a misleading clamped 100%.
+            if (totalBytes <= 0L || downloadedBytes < 0L || downloadedBytes > totalBytes) return -1
             return ((downloadedBytes * 100L) / totalBytes)
                 .coerceIn(0L, 100L)
                 .toInt()

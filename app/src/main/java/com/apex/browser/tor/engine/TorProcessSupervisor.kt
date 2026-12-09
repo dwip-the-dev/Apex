@@ -56,7 +56,7 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
     val hasLiveProcess: Boolean
         get() = process?.isAlive == true
 
-    fun refreshInstalled(context: Context) {
+    fun refreshInstalled(context: Context, force: Boolean = false) {
         val livePhase = state.phase == TorEnginePhase.RUNNING ||
             state.phase == TorEnginePhase.BOOTSTRAPPING ||
             state.phase == TorEnginePhase.STARTING
@@ -75,7 +75,10 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
         }
         // Never clobber a FAILED state with a plain installed/not-installed
         // reset: the failure message is the useful thing on screen.
-        if (state.phase == TorEnginePhase.FAILED) return
+        // Install/delete callers pass force=true: after a successful
+        // install the binary exists again, after a delete it is gone
+        // (removed-marker), and the plain reset is the truthful state.
+        if (state.phase == TorEnginePhase.FAILED && !force) return
         state = if (TorBinaryInstaller.resolveBinary(context) != null) {
             state.copy(phase = TorEnginePhase.STOPPED, message = "Built-in tor installed")
         } else {

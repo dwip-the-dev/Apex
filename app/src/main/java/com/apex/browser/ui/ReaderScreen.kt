@@ -1,8 +1,10 @@
 package com.apex.browser.ui
 
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +52,11 @@ fun ReaderScreen(
     var fontSize by remember(data) { mutableFloatStateOf(18f) }
     var speaking by remember(data) { mutableStateOf(false) }
     var engine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsFailed by remember { mutableStateOf(false) }
+    var lastUtteranceId by remember(data) { mutableStateOf<String?>(null) }
+    val paragraphs = remember(data) {
+        data.text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+    }
 
     // M5: Back closes the reader itself, never the tab underneath.
     BackHandler { onClose() }
@@ -58,7 +66,24 @@ fun ReaderScreen(
         tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine = tts
+                ttsFailed = false
                 runCatching { tts.language = Locale.getDefault() }
+                // Clear "speaking" when the last chunk actually finishes
+                // (or errors) instead of leaving Listen stuck on "Stop".
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == lastUtteranceId) speaking = false
+                    }
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId == lastUtteranceId) speaking = false
+                    }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        if (utteranceId == lastUtteranceId) speaking = false
+                    }
+                })
+            } else {
+                ttsFailed = true
             }
         }
         onDispose {
@@ -71,10 +96,8 @@ fun ReaderScreen(
 
     fun speak() {
         val active = engine ?: return
-        val paragraphs = data.text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
         if (paragraphs.isEmpty()) return
         active.stop()
-        var first = true
         val chunks = mutableListOf<String>()
         var current = StringBuilder()
         fun flush() {
@@ -99,14 +122,14 @@ fun ReaderScreen(
             current.append(paragraph)
         }
         flush()
-        chunks.forEach { chunk ->
+        lastUtteranceId = "apex-reader-${chunks.lastIndex}"
+        chunks.forEachIndexed { index, chunk ->
             active.speak(
                 chunk,
-                if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+                if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
                 null,
-                "apex-reader-$first"
+                "apex-reader-$index"
             )
-            first = false
         }
         speaking = true
     }
@@ -115,9 +138,11 @@ fun ReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
         ) {
             TextButton(onClick = onClose) { Text("Close") }
@@ -138,16 +163,30 @@ fun ReaderScreen(
                         speak()
                     }
                 },
-                enabled = engine != null
+                enabled = engine != null && !ttsFailed && paragraphs.isNotEmpty()
             ) {
                 Text(if (speaking) "Stop" else "Listen")
             }
-            TextButton(onClick = { fontSize = (fontSize - 2f).coerceAtLeast(13f) }) {
+            TextButton(
+                onClick = { fontSize = (fontSize - 2f).coerceAtLeast(13f) },
+                enabled = fontSize > 13f
+            ) {
                 Text("A-")
             }
-            TextButton(onClick = { fontSize = (fontSize + 2f).coerceAtMost(32f) }) {
+            TextButton(
+                onClick = { fontSize = (fontSize + 2f).coerceAtMost(32f) },
+                enabled = fontSize < 32f
+            ) {
                 Text("A+")
             }
+        }
+        if (ttsFailed) {
+            Text(
+                "Voice unavailable on this device",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
         }
         Column(
             modifier = Modifier
@@ -162,7 +201,7 @@ fun ReaderScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
             }
             Text(
                 data.url,
@@ -170,7 +209,6 @@ fun ReaderScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(18.dp))
-            val paragraphs = data.text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
             if (paragraphs.isEmpty()) {
                 Text(
                     "No readable text could be extracted from this page.",

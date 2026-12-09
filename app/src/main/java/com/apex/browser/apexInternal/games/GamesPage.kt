@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.apex.browser.apexInternal.InternalHeader
@@ -59,6 +62,8 @@ fun ApexGamesPage() {
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
     ) {
         InternalHeader("Games", "apex://games · tiny games that run offline")
@@ -66,8 +71,18 @@ fun ApexGamesPage() {
             modifier = Modifier.padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(onClick = { game = "dino" }, enabled = game != "dino") { Text("Dino Runner") }
-            OutlinedButton(onClick = { game = "aim" }, enabled = game != "aim") { Text("Aim Trainer") }
+            // Both stay enabled; the filled style marks the current game
+            // instead of looking disabled.
+            if (game == "dino") {
+                Button(onClick = { game = "dino" }) { Text("Dino Runner") }
+            } else {
+                OutlinedButton(onClick = { game = "dino" }) { Text("Dino Runner") }
+            }
+            if (game == "aim") {
+                Button(onClick = { game = "aim" }) { Text("Aim Trainer") }
+            } else {
+                OutlinedButton(onClick = { game = "aim" }) { Text("Aim Trainer") }
+            }
         }
         Spacer(Modifier.height(14.dp))
         if (game == "dino") {
@@ -88,6 +103,7 @@ private fun DinoGame() {
     var obstacles by remember { mutableStateOf(listOf(0.85f, 1.25f, 1.7f)) }
     var distance by remember { mutableFloatStateOf(0f) }
     var lastFrame by remember { mutableStateOf(0L) }
+    var expanded by remember { mutableStateOf(true) }
 
     fun reset() {
         airborneHeight = 0f
@@ -106,10 +122,10 @@ private fun DinoGame() {
         }
     }
 
-    LaunchedEffect(started, gameOver) {
-        if (started && !gameOver) {
+    LaunchedEffect(started, gameOver, expanded) {
+        if (started && !gameOver && expanded) {
             lastFrame = withFrameMillis { it }
-            while (started && !gameOver) {
+            while (started && !gameOver && expanded) {
                 withFrameMillis { frame ->
                     val dt = ((frame - lastFrame) / 1000f).coerceIn(0f, 0.05f)
                     lastFrame = frame
@@ -145,7 +161,11 @@ private fun DinoGame() {
         }
     }
 
-    ToolCard("Dino Runner") {
+    ToolCard(
+        "Dino Runner",
+        initiallyExpanded = true,
+        onExpandedChange = { expanded = it }
+    ) {
         Text(
             "Score: ${(distance * 10).toInt()} · tap to jump",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -163,7 +183,15 @@ private fun DinoGame() {
                         )
                     )
                     .semantics {
-                        contentDescription = "Dino Runner game area, tap to jump"
+                        contentDescription = when {
+                            !started -> "Dino Runner game area, tap to start"
+                            gameOver -> "Dino Runner game area, tap to restart"
+                            else -> "Dino Runner game area, tap to jump"
+                        }
+                        onClick {
+                            jump()
+                            true
+                        }
                     }
                     .pointerInput(started, gameOver) {
                         detectTapGestures { jump() }
@@ -246,13 +274,14 @@ private fun AimTrainerGame() {
     var timeLeft by remember { mutableFloatStateOf(AIM_ROUND_SECONDS) }
     var running by remember { mutableStateOf(false) }
     var roundStartMillis by remember { mutableLongStateOf(0L) }
+    var expanded by remember { mutableStateOf(true) }
 
     // Timer is derived from the round start timestamp each frame, so
     // frame drops / scheduling delays do not accumulate drift the way a
     // fixed 100ms delay loop would.
-    LaunchedEffect(running, roundStartMillis) {
-        if (running) {
-            while (running) {
+    LaunchedEffect(running, roundStartMillis, expanded) {
+        if (running && expanded) {
+            while (running && expanded) {
                 withFrameMillis {
                     val elapsedSeconds =
                         (System.currentTimeMillis() - roundStartMillis) / 1000f
@@ -268,7 +297,19 @@ private fun AimTrainerGame() {
         target = (0.12f + Random.nextFloat() * 0.76f) to (0.15f + Random.nextFloat() * 0.7f)
     }
 
-    ToolCard("Aim Trainer") {
+    ToolCard(
+        "Aim Trainer",
+        initiallyExpanded = true,
+        onExpandedChange = { newExpanded ->
+            if (newExpanded && running && roundStartMillis > 0L) {
+                // Resume: rewind the start timestamp so folded time does
+                // not drain the round.
+                val elapsedMillis = ((AIM_ROUND_SECONDS - timeLeft) * 1000f).toLong()
+                roundStartMillis = System.currentTimeMillis() - elapsedMillis
+            }
+            expanded = newExpanded
+        }
+    ) {
         Text(
             if (running) "Score: $score · ${"%.1f".format(timeLeft)}s"
             else "Score: $score · tap Start, then tap the target",
@@ -287,7 +328,11 @@ private fun AimTrainerGame() {
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics {
-                        contentDescription = "Aim Trainer game area, tap the target"
+                        contentDescription = if (running) {
+                            "Aim Trainer game area, tap the target"
+                        } else {
+                            "Aim Trainer game area, tap Start to begin"
+                        }
                     }
                     .pointerInput(running, target) {
                         detectTapGestures { offset ->
@@ -297,7 +342,7 @@ private fun AimTrainerGame() {
                             // canvas dimension, matching the drawn circle.
                             val centerX = target.first * size.width
                             val centerY = target.second * size.height
-                            val radius = min(size.width, size.height) * 0.045f
+                            val radius = min(size.width, size.height) * 0.07f
                             val dx = offset.x - centerX
                             val dy = offset.y - centerY
                             val dist = kotlin.math.sqrt(dx * dx + dy * dy)
@@ -313,7 +358,7 @@ private fun AimTrainerGame() {
                         target.first * size.width,
                         target.second * size.height
                     )
-                    val radius = min(size.width, size.height) * 0.045f
+                    val radius = min(size.width, size.height) * 0.07f
                     drawCircle(
                         color = Color(0xFFB3261E),
                         radius = radius,
@@ -346,7 +391,7 @@ private fun AimTrainerGame() {
             },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Start 15s round")
+            Text(if (running) "Restart 15s round" else "Start 15s round")
         }
     }
 }

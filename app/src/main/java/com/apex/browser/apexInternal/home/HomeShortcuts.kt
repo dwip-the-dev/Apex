@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +37,6 @@ fun HomeShortcuts(
     modifier: Modifier = Modifier
 ) {
     val shortcuts = listOf(
-        Triple("Home", Icons.Default.Home, "apex://home"),
         Triple("Tools", Icons.Default.Build, "apex://tools"),
         Triple("Games", Icons.Default.PlayArrow, "apex://games")
     )
