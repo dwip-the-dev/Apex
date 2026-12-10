@@ -184,7 +184,7 @@ HTML games (drop-in): any self-contained HTML/CSS/JS game folder placed at app/s
 
 Rules for HTML games in Apex: they must be fully offline/self-contained. Games are served from APK assets over a fake local origin (https://apex.games) via WebViewAssetLoader — that origin is what lets ES-module game scripts load (module scripts are CORS-blocked on file://), while every request to any other origin is refused and network loads are blocked at the WebView level, so games cannot phone home, cannot bypass Tor, and cannot read other app data. Games run in a separate WebView, outside Gecko: Shields, cosmetic filtering, farbling, forcedark, and form-helper content scripts never apply to them. JavaScript and DOM storage are enabled for the game sandbox; file-access flags are off. Desktop-sized layouts are fitted to phone width automatically, keyboard games (Tetris, Pacman, Bounce) get an on-screen D-pad, and Bounce also forwards touch drags to the paddle. If a game page fails to load, Apex shows a Retry prompt instead of a blank screen. A folder without index.html (such as the shared utils library some imported games use) is treated as a library, not a game.
 
-Bundled today: Snake and Aim Trainer (HTML) written for Apex, plus Tetris, Pacman, Bounce, Defender, and Spider imported from the MIT-licensed TomMalbran/games collection (see chapter 11). Keyboard-first imported games may want on-screen controls on touch devices — that is a per-game addition, made in the game's folder."""
+Bundled today: 2048 (MIT, by Gabriele Cirulli; touch swipe + keyboard, fully responsive), Flappy Bird (Apache-2.0, by nebez; tap to flap), Snake (MIT, by Manuel Cerón; built-in touch D-pad), and Aim Trainer (HTML) written for Apex. Earlier desktop-layout games (Tetris, Pacman, Bounce, Defender, Spider) were removed in favor of these purpose-built responsive titles. Keyboard-first imported games may want on-screen controls on touch devices — that is a per-game addition, made in the game's folder."""
         )
         Spacer(Modifier.height(14.dp))
 
@@ -296,7 +296,7 @@ Third-party components and their licenses (summaries — the component licenses 
 
 • Filter lists — EasyList and EasyPrivacy are GPLv3 (or later) community lists; uBlock Origin lists are GPLv3. The generated rules table in the app derives from them; list authors' terms apply to the list data.
 
-• Bundled HTML games Tetris/Pacman/Bounce/Defender/Spider — MIT License, copyright Tomas Malbran (each folder in assets/games carries its LICENSE; credit in assets/games/THIRD-PARTY.md).
+• Bundled HTML games: 2048 (MIT, Gabriele Cirulli), Flappy Bird (Apache-2.0, nebez), Snake (MIT, Manuel Cerón), Aim Trainer HTML (original) — each folder in assets/games carries its LICENSE; credit in assets/games/THIRD-PARTY.md.
 
 • Icons/emoji/workspace assets — the Apex launcher logo is original artwork for this project.
 

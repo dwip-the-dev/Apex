@@ -46,7 +46,11 @@ fun ApexChangelogPage() {
         ) {
             Group("Added") {
                 item("apex://changelog — this page. The changelog now ships inside the app and tracks GitHub Releases.")
-                item("Mobile game fit: desktop HTML layouts are zoom-fitted to phone width, keyboard games (Tetris, Pacman, Bounce) get an on-screen touch D-pad, and Bounce forwards touch drags to its paddle.")
+                item("Mobile game fit: desktop HTML layouts are zoom-fitted to phone width, and game pages get a device-width viewport.")
+                item("Responsive game catalog: 2048 (swipe + keys), Flappy Bird (tap), and a touch-controlled Snake replaced the previous desktop games; every bundled game is verified in a mobile browser harness (load, fit, input, screenshots).")
+            }
+            Group("Removed") {
+                item("Desktop-layout games (Tetris, Pacman, Bounce, Defender, Spider) removed from the games catalog in favor of responsive titles.")
             }
             Group("Changed") {
                 item("Game WebViews block network loads entirely and run outside Gecko/Shields by design (separate WebView; no content scripts ever apply).")

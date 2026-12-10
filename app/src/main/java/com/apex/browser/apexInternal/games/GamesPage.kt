@@ -283,15 +283,6 @@ private fun HtmlGamePage(folder: String) {
                     // full-size), and add touch controls for keyboard
                     // games. Re-runs are idempotent/guarded in-page.
                     view.evaluateJavascript(GAME_FIT_SCRIPT, null)
-                    if (folder == "tetris" || folder == "pacman" || folder == "bounce") {
-                        view.evaluateJavascript(GAME_DPAD_SCRIPT, null)
-                    }
-                    if (folder == "bounce") {
-                        view.evaluateJavascript(GAME_TOUCH_SCRIPT, null)
-                    }
-                    if (folder == "spider") {
-                        view.evaluateJavascript(GAME_SPIDER_SCRIPT, null)
-                    }
                 }
             }
         }
@@ -372,26 +363,4 @@ private fun injectViewportMeta(loaded: WebResourceResponse): WebResourceResponse
 private val GAME_FIT_SCRIPT =
     """
     (function(){function meas(){var minL=Infinity,maxR=-Infinity;try{document.querySelectorAll('*').forEach(function(el){var r=el.getBoundingClientRect();if(r.left<minL)minL=r.left;if(r.right>maxR)maxR=r.right;});}catch(e){}return{minL:minL,maxR:maxR};}function fit(){try{var t=document.body;if(!t)return;t.style.zoom='1';t.style.width='';t.style.marginLeft='0px';var vw=window.visualViewport?window.visualViewport.width:window.innerWidth;var m=meas();if(!isFinite(m.minL))return;var w=Math.max(m.maxR-m.minL,t.scrollWidth||0,document.documentElement.scrollWidth||0);var s=vw/Math.max(w,1);if(s>=1)return;t.style.width=w+'px';var z=s;t.style.zoom=String(z);var m2=meas();var w2=m2.maxR-m2.minL;if(w2>vw){z=z*vw/Math.max(w2,1);t.style.zoom=String(z);m2=meas();}if(m2.minL<0&&isFinite(m2.minL)){t.style.marginLeft=String(-m2.minL/Math.max(z,0.01))+'px';}}catch(e){}}fit();window.addEventListener('resize',fit);try{setInterval(fit,1500);}catch(e){}})();
-    """.trim()
-
-// Touch D-pad for keyboard games: dispatches real keydown/keyup events
-// (with legacy keyCode, which older game loops read) on press/release.
-private val GAME_DPAD_SCRIPT =
-    """
-    (function(){if(document.getElementById('apex-dpad'))return;var d=document.createElement('div');d.id='apex-dpad';d.style.cssText='position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:99999;display:grid;grid-template-columns:52px 52px 52px;grid-template-rows:52px 52px 52px;gap:6px;touch-action:none';var defs=[['▲','ArrowUp',38,'1 / 2'],['◀','ArrowLeft',37,'2 / 1'],['OK','Enter',13,'2 / 2'],['▼','ArrowDown',40,'3 / 2'],['▶','ArrowRight',39,'2 / 3']];defs.forEach(function(b){var btn=document.createElement('button');btn.textContent=b[0];btn.style.cssText='border-radius:14px;border:1px solid rgba(255,255,255,.45);background:rgba(20,20,20,.6);color:#fff;font-size:22px';btn.style.gridArea=b[3];function key(type){var e=new KeyboardEvent(type,{key:b[1],bubbles:true,cancelable:true});try{Object.defineProperty(e,'keyCode',{value:b[2]});Object.defineProperty(e,'which',{value:b[2]});}catch(x){}document.dispatchEvent(e);window.dispatchEvent(e);}btn.addEventListener('pointerdown',function(ev){ev.preventDefault();key('keydown');});btn.addEventListener('pointerup',function(){key('keyup');});btn.addEventListener('pointercancel',function(){key('keyup');});d.appendChild(btn);});(document.documentElement||document.body).appendChild(d);})();
-    """.trim()
-
-// Bounce paddle follows the finger: forward canvas touchmove as mousemove.
-private val GAME_TOUCH_SCRIPT =
-    """
-    (function(){function attach(){var c=document.querySelector('canvas');if(!c||c.__apexTouch)return true;c.__apexTouch=true;c.addEventListener('touchmove',function(e){var t=e.touches[0];if(!t)return;var m=new MouseEvent('mousemove',{clientX:t.clientX,clientY:t.clientY,bubbles:true,cancelable:true});c.dispatchEvent(m);},{passive:true});return false;}if(!attach()){var n=0;var iv=setInterval(function(){if(attach()||++n>20)clearInterval(iv);},750);}})();
-    """.trim()
-
-// Spider deals 54 cards with sequential transition waits (~8s stock);
-// shorten transitions so the deal (and card moves) complete promptly
-// on touch devices. Game logic listens for transitionend, which then
-// simply fires sooner.
-private val GAME_SPIDER_SCRIPT =
-    """
-    (function(){if(document.getElementById('apex-spider-speed'))return;var s=document.createElement('style');s.id='apex-spider-speed';s.textContent='*{transition-duration:0.01s !important;animation-duration:0.01s !important;}';document.head.appendChild(s);})();
     """.trim()

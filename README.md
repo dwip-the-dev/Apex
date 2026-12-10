@@ -187,9 +187,10 @@ no whitespace/control characters) before anything loads.
   are served over a fake local origin (`https://apex.games`) via
   WebViewAssetLoader and **refuse all network requests** (offline-only: no
   network, no Tor bypass), fitted to phone width.
-- **Bundled HTML games:** Snake, Aim Trainer (HTML) — written for Apex; and
-  Tetris, Pacman, Bounce, Defender, Spider imported from the MIT-licensed
-  `TomMalbran/games` collection (see `assets/games/THIRD-PARTY.md`).
+- **Bundled HTML games:** 2048 (MIT), Flappy Bird (Apache-2.0), Snake
+  (MIT, touch controls), Aim Trainer (HTML) — responsive/touch-first
+  titles verified in a mobile browser harness (see
+  `assets/games/THIRD-PARTY.md` for credits).
 
 ## Permissions
 
@@ -311,7 +312,7 @@ Summaries only — each component's own license governs.
 - **Jetpack Compose / AndroidX (Google), Kotlin (JetBrains)** — Apache License 2.0.
 - **Tor daemon (Briar Maven artefacts), obfs4proxy, Snowflake client** — BSD-3-Clause (Tor Project / Briar).
 - **Filter lists** — EasyList / EasyPrivacy: GPLv3+ community lists; uBlock Origin lists: GPLv3. The compiled rules table derives from them.
-- **Bundled HTML games** (Tetris, Pacman, Bounce, Defender, Spider) — MIT License, © Tomás Malbrán; see `app/src/main/assets/games/THIRD-PARTY.md` and each folder's `LICENSE`.
+- **Bundled HTML games** — 2048: MIT License, © Gabriele Cirulli; Flappy Bird: Apache License 2.0, © nebez; Snake: MIT License, © Manuel Cerón; Aim Trainer (HTML): original for Apex. See `app/src/main/assets/games/THIRD-PARTY.md` and each folder's license file.
 - **Apex launcher logo** — original project artwork.
 
 ## Security reporting
