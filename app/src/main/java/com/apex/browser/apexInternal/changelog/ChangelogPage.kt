@@ -40,8 +40,8 @@ fun ApexChangelogPage() {
         )
 
         VersionCard(
-            title = "Unreleased",
-            badge = "next",
+            title = "0.1.4-beta",
+            badge = "2026-12-25 · prerelease",
             initiallyExpanded = true
         ) {
             Group("Added") {

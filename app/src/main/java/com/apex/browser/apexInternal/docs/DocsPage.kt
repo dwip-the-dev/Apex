@@ -170,7 +170,7 @@ Form helper & autofill: drafts typed into forms are autosaved per tab (session s
 
 Copy-link hygiene: context-menu Copy clean link strips known tracking parameters (fbclid, gclid, and friends) before the URL reaches your clipboard.
 
-Home page: rotating Pexels-backed wallpapers (tap the lock strip for photo credit; pull to refresh for a new one), Recent capped at five entries with See all → History, a blocked-trackers/ads chart when Shields is on, manual bookmark adding (typed URL + name), real favicons everywhere, and shortcuts to apex://tools, apex://games, and this manual (type apex://docs).
+Home page: rotating Pexels-backed wallpapers (tap the lock strip for photo credit; pull to refresh for a new one), Favorites (bookmarks) with an Add shortcut, Frequently visited top sites from local history, Recent capped at five entries with See all → History, a blocked-trackers/ads chart when Shields is on, manual bookmark adding (typed URL + name), real favicons everywhere, and shortcuts to apex://tools, apex://games, and this manual (type apex://docs). History is grouped by day. A Safari-style Reading List saves pages for later from the menu (Library → Reading List) and is included in local backups.
 
 Internal pages: apex://home (new tab), apex://tools (PDF, calculator, JSON formatter with error-aware output and copy of results, Base64 encode/decode, SHA-256 hash, UUID generator that survives collapsing the card, and Tor diagnostics), Settings → Backup & restore for a local JSON export/import of bookmarks, history and search engines, apex://games (chapter 6), apex://docs (this page), apex://changelog (GitHub-style release changelog). Unknown apex:// hosts are refused, and external deep links can only open the canonical internal pages."""
         )

@@ -57,8 +57,8 @@ android {
         applicationId = "com.apex.browser"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.3-beta"
+        versionCode = 5
+        versionName = "0.1.4-beta"
         buildConfigField("String", "PEXELS_API_KEY", "\"$pexelsApiKeyEscaped\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
