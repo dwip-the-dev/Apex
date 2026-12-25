@@ -79,6 +79,28 @@ fun SettingsPanel(
     var showClearDataConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Default-browser role (Android 10+): lets Apex open http(s) links.
+    val roleManager = remember {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            context.getSystemService(android.app.role.RoleManager::class.java)
+        } else {
+            null
+        }
+    }
+    val canBeDefaultBrowser = roleManager != null &&
+        roleManager.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER)
+    var isDefaultBrowser by remember {
+        mutableStateOf(
+            canBeDefaultBrowser &&
+                roleManager?.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER) == true
+        )
+    }
+    val roleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        isDefaultBrowser = canBeDefaultBrowser &&
+            roleManager?.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER) == true
+    }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -322,6 +344,34 @@ fun SettingsPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
+            }
+
+            if (canBeDefaultBrowser) {
+                SectionTitle("Default browser")
+                SettingsCard {
+                    Text(
+                        if (isDefaultBrowser) {
+                            "Apex is your default browser"
+                        } else {
+                            "Make Apex open web links by default"
+                        },
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val intent = roleManager?.createRequestRoleIntent(
+                                android.app.role.RoleManager.ROLE_BROWSER
+                            )
+                            if (intent != null) roleLauncher.launch(intent)
+                        },
+                        enabled = !isDefaultBrowser,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(if (isDefaultBrowser) "Default browser" else "Set as default browser")
+                    }
+                }
             }
 
             SectionTitle("About")

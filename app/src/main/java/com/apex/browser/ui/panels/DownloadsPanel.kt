@@ -72,14 +72,27 @@ fun DownloadsPanel(viewModel: MainViewModel, onClose: () -> Unit) {
         if (downloads.isEmpty()) {
             EmptyState("No downloads yet. Files you download will appear here.")
         } else {
-            if (summaryParts.isNotEmpty()) {
-                Text(
-                    summaryParts.joinToString(" · "),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 10.dp)
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (summaryParts.isNotEmpty()) {
+                    Text(
+                        summaryParts.joinToString(" · "),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(bottom = 4.dp)
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (completedCount > 0) {
+                    TextButton(onClick = { viewModel.clearCompletedDownloads() }) {
+                        Text("Clear completed")
+                    }
+                }
             }
+            Spacer(Modifier.height(6.dp))
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

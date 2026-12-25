@@ -34,6 +34,7 @@ import com.apex.browser.data.AppSettings
 import com.apex.browser.data.DEFAULT_SEARCH_ENGINES
 import com.apex.browser.data.DownloadEntry
 import com.apex.browser.data.OpenTab
+import com.apex.browser.download.ApexDownloadManager
 import com.apex.browser.tor.TorConfig
 import com.apex.browser.engine.BrowserEngine
 import com.apex.browser.tor.TorApplied
@@ -2241,6 +2242,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openDownload(entry: DownloadEntry) = downloads.open(entry)
     fun cancelDownload(entry: DownloadEntry) = downloads.cancel(entry)
     fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
+
+    /** Removes every completed download row from the list (files stay). */
+    fun clearCompletedDownloads() {
+        val completed = downloadsList.value.filter {
+            it.status == ApexDownloadManager.STATUS_COMPLETED
+        }
+        if (completed.isEmpty()) {
+            toast("No completed downloads")
+            return
+        }
+        completed.forEach { downloads.remove(it) }
+        toast("Cleared ${completed.size} completed downloads")
+    }
 
     /** Returns true when a new download was enqueued (retry allowed to proceed). */
     fun retryDownload(entry: DownloadEntry): Boolean {
