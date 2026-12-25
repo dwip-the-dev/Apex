@@ -338,8 +338,14 @@ private fun BrowserContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(
+                                    // iOS-style soft fade from the chrome into
+                                    // the page instead of a heavy black scrim.
                                     Brush.verticalGradient(
-                                        listOf(Color(0xD9000000), Color(0x6E000000), Color.Transparent)
+                                        listOf(
+                                            MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                                            MaterialTheme.colorScheme.background.copy(alpha = 0.62f),
+                                            Color.Transparent
+                                        )
                                     )
                                 )
                                 .statusBarsPadding()

@@ -27,8 +27,11 @@ class SitePermissionManager(private val runtime: GeckoRuntime) {
         permission: GeckoSession.PermissionDelegate.ContentPermission,
         value: Int
     ) {
-        runCatching { controller.setPermission(permission, value) }
-            .onFailure { Log.w(TAG, "Unable to update permission", it) }
+        runCatching {
+            controller.setPermission(permission, value).accept({}, { error ->
+                Log.w(TAG, "Unable to update permission", error)
+            })
+        }.onFailure { Log.w(TAG, "Unable to update permission", it) }
     }
 
     companion object {

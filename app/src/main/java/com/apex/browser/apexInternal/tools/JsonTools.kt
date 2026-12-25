@@ -58,7 +58,10 @@ object JsonTools {
         // conventions differ by platform (Android throws from next(),
         // the JVM build returns '\u0000'); tokener.more() bounds the loop
         // either way, and more() exists in both implementations.
-        while (tokener.more()) {
+        // Do not use more() here: on Android's org.json more() itself
+        // advances the tokener (and it is not consistent across builds).
+        // Consume one character at a time until end-of-input.
+        while (true) {
             val c = try {
                 tokener.next()
             } catch (e: JSONException) {

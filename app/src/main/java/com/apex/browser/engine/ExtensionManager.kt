@@ -38,14 +38,28 @@ class ExtensionManager(private val runtime: GeckoRuntime) {
         }
     }
 
-    fun setEnabled(extension: WebExtension, enabled: Boolean) {
+    fun setEnabled(
+        extension: WebExtension,
+        enabled: Boolean,
+        onComplete: () -> Unit = {}
+    ) {
+        // enable/disable are asynchronous: refresh only after the operation
+        // lands, otherwise an immediate list() returns the old state.
         runCatching {
             val action = if (enabled) {
                 controller.enable(extension, WebExtensionController.EnableSource.APP)
             } else {
                 controller.disable(extension, WebExtensionController.EnableSource.APP)
             }
-            action.accept({}, { error -> Log.w(TAG, "Unable to toggle extension", error) })
+            action.accept({
+                onComplete()
+            }, { error ->
+                Log.w(TAG, "Unable to toggle extension", error)
+                onComplete()
+            })
+        }.onFailure {
+            Log.w(TAG, "Unable to toggle extension", it)
+            onComplete()
         }
     }
 

@@ -45,23 +45,26 @@ fun ApexChangelogPage() {
             initiallyExpanded = true
         ) {
             Group("Added") {
-                item("apex://tools — SHA-256 hash tool (fully on-device) alongside calculator, JSON, Base64 and UUID.")
+                item("apex://tools — SHA-256 hash tool, URL encode/decode, and an on-device password generator alongside calculator, JSON, Base64 and UUID.")
                 item("Settings → Backup & restore: export bookmarks, history and search engines to a local JSON file and merge a backup back in (validated, de-duplicated; cookies, passwords and private tabs are never included).")
             }
-            Group("Fixed") {
-                item("Favicon fetches now respect Tor routing (no direct fetch leaks while Tor is applied), verify redirects, and the in-memory cache is bounded.")
-                item(".onion guard: halfwidth/percent-encoded Unicode dots (e.g. “abc｡onion”, %EF%BD%A1) are normalized first, so they can no longer bypass the fail-closed guard.")
-                item("Media viewer/image viewer refuses non-http(s) URLs and private/Tor sessions instead of fetching outside the proxy.")
-                item("Link load guard now fails closed for unknown URL schemes.")
-                item("Restart-to-apply waits for the tab snapshot to persist before exiting; restored tabs are persisted after restore.")
-                item("Address bar no longer drops what you are typing when the page URL changes.")
-                item("Background tabs can no longer raise a context menu over the foreground tab; new tabs suspend the outgoing session.")
-                item("Defence in depth: wallpapers reject absurd image dimensions; game error screen no longer cleared by onPageFinished; home blocked-count no longer double-counts ads.")
-                item("Shields rescue parser no longer applies \$to/\$denyallow as origin filters; Tor settings card no longer auto-contacts check.torproject.org; Clear browsing data in the menu now asks for confirmation.")
-                item("Tor proxy settings API call now sends the proper { value: { proxyType: ‘socks’ … } } payload; autofill now fills first/last name correctly.")
-            }
             Group("Changed") {
+                item("Apple/iOS-inspired UI polish: floating translucent capsule address bar with hairline border, soft chrome fade into the page, large bold screen titles, grouped rounded cards, and horizontal-ellipsis menu button.")
                 item("Shields stats writes are serialized under one lock so HTTPS-upgrade counts cannot be lost.")
+                item("Theme: semantic status colors now meet contrast on light and dark surfaces; missing surface roles defined for all schemes.")
+            }
+            Group("Fixed") {
+                item("Tor stop/start race: stopping no longer cancels or kills a newer start; Tor settings no longer auto-contact the check service.")
+                item(".onion guard normalizes NFKC before separators and percent-decodes Unicode dots (e.g. “abc｡onion”, %EF%BD%A1) so they cannot bypass the fail-closed guard.")
+                item("Favicon fetches respect Tor routing (no direct fetch leaks while Tor is applied), verify redirects, and the in-memory cache is bounded.")
+                item("Media viewer / image viewer refuse non-http(s) URLs and private/Tor sessions instead of fetching outside the proxy; the load guard fails closed for unknown URL schemes.")
+                item("Extension switches refresh after the async enable/disable completes; download Retry stays usable after a blocked retry; search engine dialog validates the URL.")
+                item("Restart-to-apply waits for the tab snapshot to persist before exiting; restored tabs are persisted after restore.")
+                item("Address bar no longer drops what you are typing when the page URL changes; background tabs cannot raise a context menu over the foreground tab; new tabs suspend the outgoing session.")
+                item("PDF save cleans up its MediaStore row on any failure; Reader Listen tracks the last accepted TTS chunk; JSON tool trailing-content check fixed.")
+                item("Wallpapers reject absurd image dimensions; game error screen no longer cleared by onPageFinished; home blocked-count no longer double-counts ads.")
+                item("Shields rescue parser no longer applies \$to/\$denyallow as origin filters; Clear browsing data in the menu asks for confirmation.")
+                item("Shield proxy settings API call sends the proper { value: { proxyType: ‘socks’ … } } payload; autofill fills first/last name correctly.")
             }
         }
         Spacer(Modifier.height(14.dp))

@@ -167,6 +167,12 @@ private fun AddSearchEngineDialog(
 ) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    val trimmedUrl = url.trim()
+    val urlValid = trimmedUrl.contains("%s") &&
+        (trimmedUrl.startsWith("http://", ignoreCase = true) ||
+            trimmedUrl.startsWith("https://", ignoreCase = true)) &&
+        trimmedUrl.substringAfter("://").substringBefore('/').substringBefore('?').isNotBlank() &&
+        trimmedUrl.none { it <= ' ' }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -186,14 +192,20 @@ private fun AddSearchEngineDialog(
                     onValueChange = { url = it },
                     label = { Text("Search URL (use %s for the query)") },
                     singleLine = true,
+                    isError = trimmedUrl.isNotEmpty() && !urlValid,
+                    supportingText = {
+                        if (trimmedUrl.isNotEmpty() && !urlValid) {
+                            Text("Enter an http(s) URL that contains %s for the query")
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank() && url.contains("%s"),
-                onClick = { onAdd(name.trim(), url.trim()) }
+                enabled = name.isNotBlank() && urlValid,
+                onClick = { onAdd(name.trim(), trimmedUrl) }
             ) {
                 Text("Add")
             }

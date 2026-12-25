@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -268,15 +269,21 @@ fun AddressBar(
         label = "loadProgress"
     )
 
-    Column(modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+    // iOS-style floating capsule address field: translucent rounded pill
+    // with a hairline border instead of a heavy elevated bar.
+    Column(modifier = modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(52.dp)
                 .addressBarGestures(addressHasFocus, focusRequester, onSwipeTab),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 2.dp
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+            tonalElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+            )
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -287,7 +294,7 @@ fun AddressBar(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         "Back",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 TextField(
@@ -389,8 +396,8 @@ fun AddressBar(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
                     modifier = Modifier.clickable(onClick = onTabs)
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .semantics { contentDescription = "Tabs, $tabCount" }
@@ -419,22 +426,22 @@ fun AddressBar(
                     }
                 }
                 IconButton(onClick = onMenu, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.MoreVert, "Menu", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Default.MoreHoriz, "Menu", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                 }
             }
         }
 
-        // Reserve the 7dp progress slot even when idle so the page does
-        // not jump when loading starts/stops.
-        Box(modifier = Modifier.fillMaxWidth().height(7.dp)) {
+        // Reserve the progress slot even when idle so the page does not
+        // jump when loading starts/stops.
+        Box(modifier = Modifier.fillMaxWidth().height(6.dp)) {
             if (isLoading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp)
+                        .padding(top = 3.dp)
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -781,7 +788,7 @@ fun NewTabPage(
                         }
                     }
                     IconButton(onClick = onMenu, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.MoreVert, "Menu", tint = textColor, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Default.MoreHoriz, "Menu", tint = textColor, modifier = Modifier.size(22.dp))
                     }
                 }
                 }
@@ -1176,8 +1183,8 @@ fun PanelScaffold(
                 }
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f).padding(start = 4.dp)
                 )

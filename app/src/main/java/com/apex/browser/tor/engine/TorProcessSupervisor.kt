@@ -327,16 +327,37 @@ class TorProcessSupervisor(private val scope: CoroutineScope) {
     }
 
     fun stop() {
-        generation++
+        // Capture the run being stopped synchronously. The teardown then
+        // works only on that generation/process: it must never cancel a
+        // newer start or kill a process spawned after this call.
+        val gen = ++generation
         val job = startJob
+        val target = process
         startJob = null
         job?.cancel()
-        if (process == null && job == null) {
+        if (target == null && job == null) {
             state = state.copy(phase = TorEnginePhase.STOPPED, bootstrapPercent = 0)
             return
         }
         scope.launch(Dispatchers.IO) {
-            shutdownAndWait()
+            runCatching { controlClient?.signalShutdown() }
+            if (target != null) {
+                delay(300)
+                runCatching { target.destroy() }
+                runCatching { target.waitFor(3, TimeUnit.SECONDS) }
+                if (target.isAlive) {
+                    runCatching { target.destroyForcibly() }
+                    runCatching { target.waitFor(2, TimeUnit.SECONDS) }
+                }
+            }
+            if (process === target) process = null
+            // Only claim STOPPED when no newer start/stop superseded this.
+            if (gen == generation) {
+                state = TorEngineState(
+                    phase = TorEnginePhase.STOPPED,
+                    message = "Built-in tor stopped"
+                )
+            }
         }
     }
 

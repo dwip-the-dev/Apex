@@ -2201,13 +2201,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelDownload(entry: DownloadEntry) = downloads.cancel(entry)
     fun removeDownload(entry: DownloadEntry) = downloads.remove(entry)
 
-    fun retryDownload(entry: DownloadEntry) {
+    /** Returns true when a new download was enqueued (retry allowed to proceed). */
+    fun retryDownload(entry: DownloadEntry): Boolean {
         if (isDirectDownloadBlocked(
                 entry.url,
                 torMessage = "Tor is on: retries would bypass Tor — open the page and download again"
             )
         ) {
-            return
+            return false
         }
         val started = downloads.enqueue(
             url = entry.url,
@@ -2226,6 +2227,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             toast("Download couldn't be restarted")
         }
+        return started != null
     }
 
     fun openPdfEditorForUrl(url: String) {
@@ -2512,8 +2514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleExtension(extension: WebExtension, enabled: Boolean) {
-        extensionManager?.setEnabled(extension, enabled)
-        refreshExtensions()
+        extensionManager?.setEnabled(extension, enabled) { refreshExtensions() }
     }
 
     fun uninstallExtension(extension: WebExtension) {

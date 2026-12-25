@@ -51,6 +51,16 @@ fun ApexToolsPage(
     var b64Output by remember { mutableStateOf("") }
     var b64Error by remember { mutableStateOf(false) }
     var hashInput by remember { mutableStateOf("") }
+    var urlCodecInput by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf(pw16()) }
+    val urlEncoded = remember(urlCodecInput) {
+        runCatching {
+            java.net.URLEncoder.encode(urlCodecInput, "UTF-8").replace("+", "%20")
+        }.getOrDefault("")
+    }
+    val urlDecoded = remember(urlCodecInput) {
+        runCatching { java.net.URLDecoder.decode(urlCodecInput, "UTF-8") }.getOrDefault("")
+    }
     val hashOutput = remember(hashInput) {
         if (hashInput.isEmpty()) {
             ""
@@ -314,6 +324,58 @@ fun ApexToolsPage(
             }
         }
         Spacer(Modifier.height(14.dp))
+        ToolCard("URL encode / decode", initiallyExpanded = false) {
+            OutlinedTextField(
+                value = urlCodecInput,
+                onValueChange = { urlCodecInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Text or URL") },
+                placeholder = { Text("Type or paste text") }
+            )
+            if (urlCodecInput.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                CodeResult(label = "Encoded", value = urlEncoded, clipboard = clipboard)
+                Spacer(Modifier.height(8.dp))
+                CodeResult(label = "Decoded", value = urlDecoded, clipboard = clipboard)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        ToolCard("Password generator", initiallyExpanded = false) {
+            Text(
+                "Random, generated on-device with SecureRandom. Nothing is stored or sent anywhere.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SelectionContainer {
+                    Text(
+                        password,
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { password = pw16() }) { Text("Generate new") }
+                OutlinedButton(
+                    onClick = {
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("Apex", password)
+                        )
+                    }
+                ) {
+                    Text("Copy")
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         ToolCard("UUID generator", initiallyExpanded = false) {
             SelectionContainer {
                 Text(
@@ -436,6 +498,55 @@ private fun CalculatorTool() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CodeResult(
+    label: String,
+    value: String,
+    clipboard: android.content.ClipboardManager?
+) {
+    Column {
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall
+        )
+        Spacer(Modifier.height(4.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SelectionContainer {
+                Text(
+                    value,
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = {
+                clipboard?.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Apex", value)
+                )
+            }
+        ) {
+            Text("Copy $label")
+        }
+    }
+}
+
+/** 16-character random password from SecureRandom (on-device only). */
+private fun pw16(): String {
+    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^&*-_=+"
+    val random = java.security.SecureRandom()
+    return buildString(16) {
+        repeat(16) { append(alphabet[random.nextInt(alphabet.length)]) }
     }
 }
 

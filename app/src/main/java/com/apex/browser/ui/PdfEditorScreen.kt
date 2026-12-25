@@ -610,7 +610,12 @@ private fun saveEditedPdf(
             // M9: a null stream is a failure, not a silent empty "success".
             // Delete the pending row on any failure so no zombie
             // IS_PENDING=1 entry is left in Downloads.
-            val out = resolver.openOutputStream(uri)
+            val out = try {
+                resolver.openOutputStream(uri)
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw t
+            }
             if (out == null) {
                 runCatching { resolver.delete(uri, null, null) }
                 error("Unable to open Downloads file for writing")
@@ -624,7 +629,12 @@ private fun saveEditedPdf(
             val done = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
             }
-            val updatedRows = resolver.update(uri, done, null, null)
+            val updatedRows = try {
+                resolver.update(uri, done, null, null)
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw t
+            }
             if (updatedRows <= 0) {
                 runCatching { resolver.delete(uri, null, null) }
                 error("Unable to publish PDF in Downloads")

@@ -15,12 +15,14 @@ val ApexSuccess = Color(0xFF4ADE80)
 val ApexInfo = Color(0xFF60A5FA)
 
 object ApexSemanticColors {
-    val privateAccent: Color = ApexMint
-    val success: Color = ApexSuccess
-    val warning: Color = ApexAmber
-    val info: Color = ApexInfo
-    val shieldsUp: Color = ApexMint
-    val shieldsDown: Color = ApexError
+    // Mid-tone mint: keeps >=3:1 contrast against both the light and the
+    // dark surfaces (the bright ApexMint was nearly invisible on white).
+    val privateAccent: Color = Color(0xFF2E9E73)
+    val success: Color = Color(0xFF2EA05A)
+    val warning: Color = Color(0xFFC98A00)
+    val info: Color = Color(0xFF2F7FD1)
+    val shieldsUp: Color = Color(0xFF2E9E73)
+    val shieldsDown: Color = Color(0xFFCF5A5A)
 }
 
 private val DarkColors = darkColorScheme(
@@ -41,7 +43,13 @@ private val DarkColors = darkColorScheme(
     inverseSurface = Color(0xFFE8E8F0),
     inverseOnSurface = Color(0xFF1A1A20),
     error = ApexError,
-    onError = Color.White
+    onError = Color.White,
+    secondaryContainer = Color(0xFF25352D),
+    onSecondaryContainer = Color(0xFFD3E7DB),
+    surfaceContainer = Color(0xFF181B21),
+    surfaceContainerLow = Color(0xFF15181D),
+    surfaceContainerHigh = Color(0xFF20242C),
+    surfaceContainerHighest = Color(0xFF2A2F39)
 )
 
 private val OledColors = darkColorScheme(
@@ -66,7 +74,9 @@ private val OledColors = darkColorScheme(
     inverseSurface = Color(0xFFE8E8F0),
     inverseOnSurface = Color(0xFF1A1A20),
     error = ApexError,
-    onError = Color.White
+    onError = Color.White,
+    secondaryContainer = Color(0xFF12301F),
+    onSecondaryContainer = Color(0xFFC8F1DB)
 )
 
 private val LightColors = lightColorScheme(
@@ -87,7 +97,13 @@ private val LightColors = lightColorScheme(
     inverseSurface = Color(0xFF2A2A33),
     inverseOnSurface = Color(0xFFF5F5F7),
     error = Color(0xFFB3261E),
-    onError = Color.White
+    onError = Color.White,
+    secondaryContainer = Color(0xFFD8F1E4),
+    onSecondaryContainer = Color(0xFF123D2A),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFF2F2F7),
+    surfaceContainerHighest = Color(0xFFE9E9EE)
 )
 
 @Composable

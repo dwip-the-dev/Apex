@@ -105,18 +105,28 @@ object TorConfig {
         // slip past the .onion guard and reach the local resolver.
         s = Normalizer.normalize(s, Normalizer.Form.NFKC)
         s = s.replace('。', '.').replace('．', '.') // U+3002, U+FF0E
-        // Percent-decode ASCII letters/digits and label punctuation:
-        // Gecko percent-decodes the host before DNS, so "%61bc.onion" and
-        // "abc.onio%6E" are onion names to it even though the literal
-        // strings do not end in ".onion". Reserved characters (%2F etc.)
-        // are left encoded.
-        s = Regex("%([0-9A-Fa-f]{2})").replace(s) { match ->
-            val decoded = match.groupValues[1].toInt(16).toChar()
-            if (decoded in 'a'..'z' || decoded in 'A'..'Z' ||
-                decoded in '0'..'9' || decoded == '.' ||
-                decoded == '-' || decoded == '_'
+        // Percent-decode host-safe sequences: Gecko percent-decodes the
+        // host before DNS, so "%61bc.onion", "abc.onio%6E" and even a
+        // percent-encoded Unicode separator (%EF%BD%A1 = U+FF61 → "｡")
+        // are onion names to it. Each run of %XX bytes is decoded as UTF-8
+        // and NFKC-normalized; the result is accepted only when it is a
+        // plain ASCII host label (letters/digits/dot/hyphen/underscore),
+        // so reserved characters (%2F etc.) stay encoded.
+        s = Regex("(%[0-9A-Fa-f]{2})+").replace(s) { match ->
+            val seq = match.value
+            val bytes = ByteArray(seq.length / 3) { i ->
+                seq.substring(i * 3 + 1, i * 3 + 3).toInt(16).toByte()
+            }
+            val decoded = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
+                ?: return@replace match.value
+            val normalized = Normalizer.normalize(decoded, Normalizer.Form.NFKC)
+                .replace('。', '.').replace('．', '.').lowercase()
+            if (normalized.isNotEmpty() && normalized.all { ch ->
+                    ch in 'a'..'z' || ch in '0'..'9' ||
+                        ch == '.' || ch == '-' || ch == '_'
+                }
             ) {
-                decoded.toString()
+                normalized
             } else {
                 match.value
             }

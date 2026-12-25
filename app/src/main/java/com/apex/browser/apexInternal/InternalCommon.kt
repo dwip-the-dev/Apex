@@ -35,17 +35,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun InternalHeader(title: String, subtitle: String) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+    // iOS-style large title block: bold display title, quiet footnote.
+    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp)) {
         Text(
             title,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             subtitle,
             style = MaterialTheme.typography.bodyMedium,
@@ -69,7 +71,7 @@ internal fun ToolCard(
     val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(220), label = "toolCardChevron")
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(Modifier.padding(16.dp)) {

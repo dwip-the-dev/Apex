@@ -143,8 +143,8 @@ fun ReaderScreen(
             speaking = false
             return
         }
-        lastUtteranceId = "apex-reader-${chunks.lastIndex}"
         var anyAccepted = false
+        var lastAcceptedId: String? = null
         chunks.forEachIndexed { index, chunk ->
             val result = active.speak(
                 chunk,
@@ -152,11 +152,16 @@ fun ReaderScreen(
                 null,
                 "apex-reader-$index"
             )
-            if (result == TextToSpeech.SUCCESS) anyAccepted = true
+            if (result == TextToSpeech.SUCCESS) {
+                anyAccepted = true
+                lastAcceptedId = "apex-reader-$index"
+            }
         }
-        // If every chunk was rejected, no utterance callbacks will ever
-        // arrive to clear the flag; stay on "Listen" instead of being
-        // stuck on "Stop" forever.
+        // Track the last ACCEPTED utterance, not the last chunk: if the
+        // final chunk was rejected its done callback never fires, which
+        // left the button stuck on "Stop" forever. If every chunk was
+        // rejected, no callbacks will arrive at all — stay on "Listen".
+        lastUtteranceId = lastAcceptedId
         speaking = anyAccepted
     }
 

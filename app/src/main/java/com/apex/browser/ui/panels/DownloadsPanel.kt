@@ -105,7 +105,7 @@ private fun DownloadRow(
     entry: DownloadEntry,
     onOpen: () -> Unit,
     onCancel: () -> Unit,
-    onRetry: () -> Unit,
+    onRetry: () -> Boolean,
     onRemove: () -> Unit,
     onEditPdf: () -> Unit = {}
 ) {
@@ -238,8 +238,10 @@ private fun DownloadRow(
                     ApexDownloadManager.STATUS_FAILED,
                     ApexDownloadManager.STATUS_CANCELLED -> TextButton(
                         onClick = {
-                            retryStarted = true
-                            onRetry()
+                            // Only lock the button when the retry actually
+                            // enqueued: a blocked retry (Tor on) keeps the
+                            // row, so the button must stay usable.
+                            retryStarted = onRetry()
                         },
                         enabled = !retryStarted,
                         modifier = Modifier.height(48.dp)
