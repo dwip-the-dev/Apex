@@ -4,6 +4,7 @@ enum class BrowserPanel {
     TABS,
     MENU,
     BOOKMARKS,
+    READING_LIST,
     HISTORY,
     DOWNLOADS,
     SEARCH_ENGINES,

@@ -329,7 +329,7 @@ fun SettingsPanel(
                 OutlinedButton(
                     onClick = { exportLauncher.launch("apex-backup.json") },
                     modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Back up bookmarks, history & search engines") }
+                ) { Text("Back up bookmarks, history, reading list & search engines") }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {

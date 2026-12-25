@@ -236,6 +236,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
     val bookmarks = prefs.bookmarks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val readingList = prefs.readingList.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val history = prefs.history.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val downloadsList = combine(prefs.downloads, downloads.liveDownloads) { entries, live ->
         val liveById = live.associateBy { it.id }
@@ -2169,6 +2170,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("Bookmark added")
         }
     }
+
+    /** Saves the current page to the Reading List (private tabs store no text). */
+    fun addCurrentToReadingList() {
+        val tab = activeTab ?: return
+        val url = tab.url
+        if (url.isBlank() ||
+            !(url.startsWith("http://", ignoreCase = true) ||
+                url.startsWith("https://", ignoreCase = true))
+        ) {
+            toast("Open a web page first")
+            return
+        }
+        val snapshotTitle = tab.title
+        val isPrivate = tab.isPrivate
+        runCatching {
+            tab.session.sessionPageExtractor.getPageContent().accept(
+                { content ->
+                    viewModelScope.launch {
+                        prefs.addReadingItem(
+                            snapshotTitle, url, if (isPrivate) "" else content.orEmpty()
+                        )
+                    }
+                    toast("Added to Reading List")
+                },
+                {
+                    viewModelScope.launch { prefs.addReadingItem(snapshotTitle, url) }
+                    toast("Added to Reading List")
+                }
+            )
+        }.onFailure {
+            viewModelScope.launch { prefs.addReadingItem(snapshotTitle, url) }
+            toast("Added to Reading List")
+        }
+    }
+
+    fun removeReadingItem(id: Long) = viewModelScope.launch { prefs.removeReadingItem(id) }
+    fun clearReadingList() = viewModelScope.launch { prefs.clearReadingList() }
 
     /**
      * Saves a bookmark the user typed in manually.

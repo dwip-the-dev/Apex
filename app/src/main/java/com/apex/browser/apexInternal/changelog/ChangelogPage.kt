@@ -50,6 +50,7 @@ fun ApexChangelogPage() {
                 item("Home → Frequently visited (iOS Safari-style top sites from local history) and History grouped by day (Today / Yesterday / date).")
                 item("Long-press a link → Open in private tab.")
                 item("Settings → Set Apex as your default browser (Android 10+ role request), Downloads → Clear completed, and Tabs → Close private.")
+                item("Safari-style Reading List: save the current page from the menu, browse/search it under Library → Reading List, and include it in local backups.")
             }
             Group("Changed") {
                 item("Apple/iOS-inspired UI polish: floating translucent capsule address bar with hairline border, soft chrome fade into the page, large bold screen titles, grouped rounded cards with hairline row separators, and a destructive-red action row.")

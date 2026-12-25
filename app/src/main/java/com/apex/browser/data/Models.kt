@@ -12,6 +12,16 @@ data class Bookmark(
     val text: String = ""
 )
 
+/** Saved for later (Safari-style Reading List); text is captured on-device. */
+@Serializable
+data class ReadingItem(
+    val id: Long = 0L,
+    val title: String,
+    val url: String,
+    val addedAt: Long = System.currentTimeMillis(),
+    val text: String = ""
+)
+
 @Serializable
 data class HistoryEntry(
     val id: Long = 0L,
@@ -61,7 +71,8 @@ data class ApexBackup(
     val exportedAt: Long = 0L,
     val bookmarks: List<Bookmark> = emptyList(),
     val history: List<HistoryEntry> = emptyList(),
-    val searchEngines: List<SearchEngine> = emptyList()
+    val searchEngines: List<SearchEngine> = emptyList(),
+    val readingList: List<ReadingItem> = emptyList()
 ) {
     companion object {
         const val FORMAT = "apex-backup"

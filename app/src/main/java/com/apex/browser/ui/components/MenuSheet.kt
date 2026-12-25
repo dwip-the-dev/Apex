@@ -185,6 +185,10 @@ fun MenuSheet(
             viewModel.bookmarkCurrent()
             onDismiss()
         },
+        RowAction("Add to Reading List", Icons.Default.Info) {
+            viewModel.addCurrentToReadingList()
+            onDismiss()
+        },
         RowAction("Save as PDF", Icons.Default.KeyboardArrowDown) {
             viewModel.savePageAsPdf(context)
             onDismiss()
@@ -209,6 +213,9 @@ fun MenuSheet(
     // Bookmarks / History / Downloads stay as quick tiles above; listing
     // them again here duplicated the tile row inside the Library section.
     val libraryActions = listOf(
+        RowAction("Reading List", Icons.Default.DateRange) {
+            onOpenPanel(BrowserPanel.READING_LIST)
+        },
         RowAction("Extensions", Icons.Default.Build) {
             onOpenPanel(BrowserPanel.EXTENSIONS)
         },

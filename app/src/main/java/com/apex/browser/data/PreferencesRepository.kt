@@ -54,6 +54,7 @@ class PreferencesRepository(context: Context) {
         const val TOR_ENGINE_SOURCE = "tor_engine_source"
 
         const val BOOKMARKS = "bookmarks_json"
+        const val READING_LIST = "reading_list_json"
         const val HISTORY = "history_json"
         const val DOWNLOADS = "downloads_json"
         const val SEARCH_ENGINES = "search_engines_json"
@@ -73,6 +74,11 @@ class PreferencesRepository(context: Context) {
         readList(Keys.BOOKMARKS, Bookmark.serializer()).sortedByDescending { it.createdAt }
     )
     val bookmarks: StateFlow<List<Bookmark>> = _bookmarks.asStateFlow()
+
+    private val _readingList = MutableStateFlow(
+        readList(Keys.READING_LIST, ReadingItem.serializer()).sortedByDescending { it.addedAt }
+    )
+    val readingList: StateFlow<List<ReadingItem>> = _readingList.asStateFlow()
 
     private val _history = MutableStateFlow(
         readList(Keys.HISTORY, HistoryEntry.serializer()).sortedByDescending { it.visitedAt }
@@ -98,6 +104,7 @@ class PreferencesRepository(context: Context) {
     // polling, bookmark capture, seed writes racing on IO) cannot lose
     // updates by interleaving read-modify-write of the StateFlow value.
     private val bookmarksMutex = Mutex()
+    private val readingListMutex = Mutex()
     private val historyMutex = Mutex()
     private val downloadsMutex = Mutex()
     private val searchEnginesMutex = Mutex()
@@ -299,6 +306,44 @@ class PreferencesRepository(context: Context) {
         }
     }
 
+    // ---- Reading list (iOS Safari-style "save for later") ----
+
+    suspend fun addReadingItem(title: String, url: String, text: String = "") {
+        val lower = url.lowercase()
+        if (url.isBlank() || url.length > MAX_STORED_URL_LENGTH ||
+            !(lower.startsWith("http://") || lower.startsWith("https://"))
+        ) return
+        readingListMutex.withLock {
+            val current = _readingList.value.filterNot { it.url == url }
+            val item = ReadingItem(
+                id = nextId(),
+                title = sanitizeTitle(title, url),
+                url = url,
+                text = text.take(20_000)
+            )
+            val updated = (listOf(item) + current)
+                .sortedByDescending { it.addedAt }
+                .take(MAX_READING_ITEMS)
+            _readingList.value = updated
+            writeList(Keys.READING_LIST, updated, ReadingItem.serializer())
+        }
+    }
+
+    suspend fun removeReadingItem(id: Long) {
+        readingListMutex.withLock {
+            val updated = _readingList.value.filterNot { it.id == id }
+            _readingList.value = updated
+            writeList(Keys.READING_LIST, updated, ReadingItem.serializer())
+        }
+    }
+
+    suspend fun clearReadingList() {
+        readingListMutex.withLock {
+            _readingList.value = emptyList()
+            prefs.edit().remove(Keys.READING_LIST).apply()
+        }
+    }
+
     // ---- History ----
 
     suspend fun addHistory(title: String, url: String) {
@@ -406,11 +451,13 @@ class PreferencesRepository(context: Context) {
         val bookmarks = bookmarksMutex.withLock { _bookmarks.value }
         val history = historyMutex.withLock { _history.value }
         val engines = searchEnginesMutex.withLock { _searchEngines.value }
+        val reading = readingListMutex.withLock { _readingList.value }
         val backup = ApexBackup(
             exportedAt = System.currentTimeMillis(),
             bookmarks = bookmarks.take(MAX_BACKUP_BOOKMARKS),
             history = history.take(MAX_BACKUP_HISTORY),
-            searchEngines = engines
+            searchEngines = engines,
+            readingList = reading.take(MAX_BACKUP_READING)
         )
         return json.encodeToString(ApexBackup.serializer(), backup)
     }
@@ -466,10 +513,24 @@ class PreferencesRepository(context: Context) {
         val importedEngines = backup.searchEngines
             .take(MAX_BACKUP_ENGINES)
             .mapNotNull { sanitizeSearchEngine(it.copy(id = 0L)) }
+        val importedReading = backup.readingList
+            .take(MAX_BACKUP_READING)
+            .filter { safeHttpUrl(it.url) }
+            .map {
+                ReadingItem(
+                    id = nextId(),
+                    title = sanitizeTitle(it.title, it.url),
+                    url = it.url,
+                    addedAt = it.addedAt.takeIf { t -> t > 0L }
+                        ?: System.currentTimeMillis(),
+                    text = it.text.take(20_000)
+                )
+            }
 
         var addedBookmarks = 0
         var addedHistory = 0
         var addedEngines = 0
+        var addedReading = 0
 
         bookmarksMutex.withLock {
             val known = _bookmarks.value.map { it.url }.toSet()
@@ -507,9 +568,21 @@ class PreferencesRepository(context: Context) {
                 writeList(Keys.SEARCH_ENGINES, updated, SearchEngine.serializer())
             }
         }
+        readingListMutex.withLock {
+            val known = _readingList.value.map { it.url }.toSet()
+            val fresh = importedReading.filter { it.url !in known }
+            addedReading = fresh.size
+            if (fresh.isNotEmpty()) {
+                val updated = (fresh + _readingList.value)
+                    .sortedByDescending { it.addedAt }
+                    .take(MAX_READING_ITEMS)
+                _readingList.value = updated
+                writeList(Keys.READING_LIST, updated, ReadingItem.serializer())
+            }
+        }
 
         return "Imported $addedBookmarks bookmarks, $addedHistory history entries, " +
-            "$addedEngines search engines"
+            "$addedEngines search engines, $addedReading reading list items"
     }
 
     // ---- Helpers ----
@@ -682,6 +755,8 @@ class PreferencesRepository(context: Context) {
         private const val MAX_BACKUP_BOOKMARKS = 5000
         private const val MAX_BACKUP_HISTORY = 10_000
         private const val MAX_BACKUP_ENGINES = 50
+        private const val MAX_BACKUP_READING = 2000
+        private const val MAX_READING_ITEMS = 500
         private const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
     }
 }

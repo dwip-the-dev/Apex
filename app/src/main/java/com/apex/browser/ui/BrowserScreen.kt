@@ -78,6 +78,7 @@ import com.apex.browser.ui.panels.BookmarksPanel
 import com.apex.browser.ui.panels.DownloadsPanel
 import com.apex.browser.ui.panels.ExtensionsPanel
 import com.apex.browser.ui.panels.HistoryPanel
+import com.apex.browser.ui.panels.ReadingListPanel
 import com.apex.browser.ui.panels.SearchEnginesPanel
 import com.apex.browser.ui.panels.SettingsPanel
 import com.apex.browser.ui.panels.ShieldsPanel
@@ -646,6 +647,11 @@ private fun BrowserContent(
                         onOpenUrl = { viewModel.loadAddress(it) }
                     )
                     BrowserPanel.HISTORY -> HistoryPanel(
+                        viewModel = viewModel,
+                        onClose = closePanel,
+                        onOpenUrl = { viewModel.loadAddress(it) }
+                    )
+                    BrowserPanel.READING_LIST -> ReadingListPanel(
                         viewModel = viewModel,
                         onClose = closePanel,
                         onOpenUrl = { viewModel.loadAddress(it) }
