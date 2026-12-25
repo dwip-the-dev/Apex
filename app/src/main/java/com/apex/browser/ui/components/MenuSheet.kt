@@ -73,8 +73,8 @@ private data class QuickAction(val label: String, val icon: ImageVector, val onC
 private data class RowAction(
     val label: String,
     val icon: ImageVector,
-    val onClick: () -> Unit,
-    val destructive: Boolean = false
+    val destructive: Boolean = false,
+    val onClick: () -> Unit
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

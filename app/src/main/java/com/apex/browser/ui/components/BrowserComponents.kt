@@ -798,7 +798,7 @@ fun NewTabPage(
                 TextField(
                     value = query,
                     onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(60.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(54.dp),
                     singleLine = true,
                     placeholder = { Text("Search or enter address", color = secondaryText) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accentOnPhoto) },
@@ -809,7 +809,7 @@ fun NewTabPage(
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { if (query.isNotBlank()) onSearch(query) }),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(27.dp),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = fieldColor,
                         unfocusedContainerColor = fieldColor,
@@ -856,7 +856,7 @@ fun NewTabPage(
             item {
                 EnterAnimation(delayMs = 140) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Saved places", style = MaterialTheme.typography.titleMedium, color = textColor, modifier = Modifier.weight(1f))
+                    Text("Favorites", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = textColor, modifier = Modifier.weight(1f))
                     TextButton(onClick = onAddShortcut) { Text("Add", color = accentOnPhoto) }
                 }
                 }
@@ -874,7 +874,7 @@ fun NewTabPage(
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Star, null, tint = secondaryText)
                             Spacer(Modifier.width(12.dp))
-                            Text("Bookmarks you save will appear here", color = secondaryText, style = MaterialTheme.typography.bodyMedium)
+                            Text("Bookmarks you save appear here as favorites", color = secondaryText, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                     }

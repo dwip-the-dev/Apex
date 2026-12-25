@@ -1908,6 +1908,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         contextLink = null
     }
 
+    /** Opens the long-pressed link in a new private tab. */
+    fun openContextLinkInPrivateTab() {
+        val link = contextLink ?: return
+        if (!isSafeTopLevelUrl(link.uri)) {
+            toast("That link can't be opened here")
+            contextLink = null
+            return
+        }
+        newTab(isPrivate = true, url = link.uri)
+        contextLink = null
+    }
+
     // ---- Fullscreen ----
 
     fun exitFullscreen() {

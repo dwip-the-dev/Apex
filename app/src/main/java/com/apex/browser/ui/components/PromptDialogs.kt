@@ -394,6 +394,10 @@ fun ContextLinkDialog(viewModel: MainViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 ) { Text("Open in new tab") }
                 TextButton(
+                    onClick = { viewModel.openContextLinkInPrivateTab() },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                ) { Text("Open in private tab") }
+                TextButton(
                     onClick = {
                         viewModel.copyLink(context, link.uri)
                         viewModel.contextLink = null
