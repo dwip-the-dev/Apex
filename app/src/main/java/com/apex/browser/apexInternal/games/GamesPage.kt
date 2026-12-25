@@ -276,6 +276,13 @@ private fun HtmlGamePage(folder: String) {
                     }
                 }
 
+                // onPageCommitVisible is not called for WebView's own error
+                // page, so clearing the error here lets a successful Retry
+                // hide the overlay while a failed retry keeps it.
+                override fun onPageCommitVisible(view: WebView, url: String?) {
+                    loadError = null
+                }
+
                 override fun onPageFinished(view: WebView, url: String?) {
                     // Do not clear loadError here: WebView also calls
                     // onPageFinished after its own error page, which would
@@ -350,7 +357,8 @@ private fun injectViewportMeta(loaded: WebResourceResponse): WebResourceResponse
         )
     }
     val meta = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-    val withMeta = Regex("<head[^>]*>", RegexOption.IGNORE_CASE)
+    // Must match <head> exactly, not <header> (which [^>]* would consume).
+    val withMeta = Regex("<head(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
         .replaceFirst(html, "$0" + meta)
     val out = if (withMeta == html) html else withMeta
     return WebResourceResponse(

@@ -56,8 +56,9 @@ Tor-routed browsing work without a separate Orbot install.
 - **Copy clean link** — strips tracking parameters (`fbclid`, `gclid`, …)
   before copying.
 - **Home page** — rotating wallpaper images (Pexels when configured; suppressed
-  for private tabs and under Tor), Recent (max 5) with real favicons, blocked
-  ads/trackers chart, manual bookmark adding, pull-to-refresh.
+  for private tabs and under Tor), Favorites, Frequently visited top sites,
+  Recent (max 5) with real favicons, blocked ads/trackers chart, manual
+  bookmark adding, pull-to-refresh. History is grouped by day.
 - **Tools page (`apex://tools`)** — PDF opener, calculator, JSON formatter
   (error-aware output), Base64 encode/decode, SHA-256 hash, UUID generator, and
   the Tor diagnostics card (routing status + one-tap Tor test with exit IP).

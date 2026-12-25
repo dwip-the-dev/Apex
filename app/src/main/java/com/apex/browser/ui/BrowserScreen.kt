@@ -407,6 +407,7 @@ private fun BrowserContent(
                                 onSelect = { suggestion ->
                                     showSuggestions = false
                                     addressFocused = false
+                                    focusManager.clearFocus()
                                     addressText = suggestion.url
                                     // #30: a TAB suggestion switches to the
                                     // already-open tab instead of reloading

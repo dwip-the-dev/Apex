@@ -58,9 +58,10 @@ fun ApexToolsPage(
             java.net.URLEncoder.encode(urlCodecInput, "UTF-8").replace("+", "%20")
         }.getOrDefault("")
     }
-    val urlDecoded = remember(urlCodecInput) {
-        runCatching { java.net.URLDecoder.decode(urlCodecInput, "UTF-8") }.getOrDefault("")
+    val urlDecodeResult = remember(urlCodecInput) {
+        runCatching { java.net.URLDecoder.decode(urlCodecInput, "UTF-8") }
     }
+    val urlDecoded = urlDecodeResult.getOrDefault("")
     val hashOutput = remember(hashInput) {
         if (hashInput.isEmpty()) {
             ""
@@ -336,7 +337,15 @@ fun ApexToolsPage(
                 Spacer(Modifier.height(10.dp))
                 CodeResult(label = "Encoded", value = urlEncoded, clipboard = clipboard)
                 Spacer(Modifier.height(8.dp))
-                CodeResult(label = "Decoded", value = urlDecoded, clipboard = clipboard)
+                if (urlDecodeResult.isFailure) {
+                    Text(
+                        "Decoded: invalid percent-encoding",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    CodeResult(label = "Decoded", value = urlDecoded, clipboard = clipboard)
+                }
             }
         }
         Spacer(Modifier.height(14.dp))

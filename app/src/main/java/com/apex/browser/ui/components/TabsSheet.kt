@@ -1,5 +1,7 @@
 package com.apex.browser.ui.components
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +46,9 @@ import com.apex.browser.ui.MainViewModel
 fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var tabQuery by remember { mutableStateOf("") }
-    val visibleTabs = remember(viewModel.tabs.toList(), tabQuery) {
+    // Computed on every composition (no remember): a tab's title/url
+    // changes after the page loads and must re-filter an active search.
+    val visibleTabs = run {
         val q = tabQuery.trim().lowercase()
         if (q.isEmpty()) {
             viewModel.tabs.toList()
@@ -74,26 +78,37 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                if (viewModel.closedTabs.isNotEmpty()) {
-                    TextButton(onClick = {
-                        viewModel.reopenClosedTab()
-                        onDismiss()
-                    }) {
-                        Text("Reopen closed")
-                    }
-                }
-                if (viewModel.tabs.size > 1) {
-                    TextButton(onClick = {
-                        viewModel.closeDuplicateTabs()
-                    }) {
-                        Text("Close duplicates")
-                    }
-                }
                 TextButton(onClick = {
                     viewModel.closeAllTabs()
                     onDismiss()
                 }) {
                     Text("Close all")
+                }
+            }
+            // Secondary actions live on their own scrollable row so they
+            // can never squeeze the title off-screen on narrow displays.
+            if (viewModel.closedTabs.isNotEmpty() || viewModel.tabs.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    if (viewModel.closedTabs.isNotEmpty()) {
+                        TextButton(onClick = {
+                            viewModel.reopenClosedTab()
+                            onDismiss()
+                        }) {
+                            Text("Reopen closed")
+                        }
+                    }
+                    if (viewModel.tabs.size > 1) {
+                        TextButton(onClick = {
+                            viewModel.closeDuplicateTabs()
+                        }) {
+                            Text("Close duplicates")
+                        }
+                    }
                 }
             }
 

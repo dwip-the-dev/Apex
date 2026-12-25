@@ -351,8 +351,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeGeckoViewRef: WeakReference<GeckoView>? = null
 
     init {
-        // Favicon fetches are direct HTTP: never while Tor routing is active.
-        favicons.setNetworkGate { tor.routingApplied() }
+        // Favicon fetches are direct HTTP: never while Tor is enabled or
+        // applied. Uses app/prefs (not `this`) so the app-scoped FaviconStore
+        // does not retain this ViewModel after it is cleared.
+        favicons.setNetworkGate {
+            app.engine?.torApplied == true || prefs.currentSettings().torEnabled
+        }
         viewModelScope.launch { prefs.ensureSeeded() }
         if (engine != null) {
             val saved = prefs.readOpenTabs()
@@ -947,12 +951,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reopenClosedTab() {
-        val closed = closedTabs.removeLastOrNull() ?: return
+        val closed = closedTabs.lastOrNull() ?: return
         val beforeCount = tabs.size
         newTab(isPrivate = closed.isPrivate, url = closed.url.takeIf { it.isNotBlank() })
-        // At the tab cap newTab() adds nothing; tabs.last() would then be an
-        // unrelated tab whose title must not be overwritten.
+        // At the tab cap newTab() adds nothing: keep the closed entry so the
+        // user can retry after closing a tab (it used to be lost forever).
         if (tabs.size <= beforeCount) return
+        if (closedTabs.lastOrNull() === closed) closedTabs.removeLastOrNull()
         val created = tabs.last()
         if (closed.title.isNotBlank()) created.title = closed.title
     }
@@ -1384,7 +1389,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         torMessage: String = "Tor is on: downloads must start from the page itself so they stay on Tor"
     ): Boolean {
         if (url.isBlank()) return true
-        if (tor.routingApplied()) {
+        // Tor enabled but not yet applied (restart pending) still counts:
+        // a direct fetch would leak the real IP outside the proxy.
+        if (settings.value.torEnabled || tor.routingApplied()) {
             toast(torMessage)
             return true
         }
@@ -1787,6 +1794,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addToHomeScreen(context: Context) {
         val tab = activeTab ?: return
         if (tab.url.isBlank()) return
+        // A private tab's URL must never be pinned to the launcher (the
+        // shortcut would open it in a normal tab and record history).
+        if (tab.isPrivate) {
+            toast("Can't add private tabs to home screen")
+            return
+        }
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(tab.url), context, MainActivity::class.java)
             val shortcut = ShortcutInfoCompat.Builder(context, "apex_site_${tab.id}")
@@ -1823,44 +1836,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     toast("PDF not available for this page")
                     return@accept
                 }
-                runCatching {
-                    val base = tab.title.ifBlank { "page" }
-                        .replace(Regex("[^A-Za-z0-9._-]"), "_").take(60)
-                    val name = "$base.pdf"
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val resolver = context.contentResolver
-                        val values = ContentValues().apply {
-                            put(MediaStore.Downloads.DISPLAY_NAME, name)
-                            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                            put(MediaStore.Downloads.IS_PENDING, 1)
-                        }
-                        val target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                        if (target == null) {
-                            toast("Unable to create PDF in Downloads")
-                            return@accept
-                        }
-                        val output = resolver.openOutputStream(target)
-                        if (output == null) {
-                            resolver.delete(target, null, null)
-                            toast("Unable to write PDF")
-                            return@accept
-                        }
-                        output.use { out -> stream.copyTo(out) }
-                        runCatching { stream.close() }
-                        values.clear()
-                        values.put(MediaStore.Downloads.IS_PENDING, 0)
-                        resolver.update(target, values, null, null)
-                        toast("PDF saved to Downloads/$name")
-                    } else {
-                        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                            ?: context.filesDir
-                        val file = File(dir, name)
-                        file.outputStream().use { out -> stream.copyTo(out) }
-                        runCatching { stream.close() }
-                        toast("PDF saved to ${file.absolutePath}")
+                val base = tab.title.ifBlank { "page" }
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_").take(60)
+                val name = "$base.pdf"
+                // The copy and MediaStore write must not run on the main
+                // thread (ANR for large pages). The stream is always closed
+                // and a pending MediaStore row is removed on failure.
+                viewModelScope.launch {
+                    val message = kotlinx.coroutines.withContext(
+                        kotlinx.coroutines.Dispatchers.IO
+                    ) {
+                        runCatching {
+                            stream.use { input ->
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val resolver = context.contentResolver
+                                    val values = ContentValues().apply {
+                                        put(MediaStore.Downloads.DISPLAY_NAME, name)
+                                        put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                                        put(MediaStore.Downloads.IS_PENDING, 1)
+                                    }
+                                    val target = resolver.insert(
+                                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                                    ) ?: error("Unable to create PDF in Downloads")
+                                    try {
+                                        val output = resolver.openOutputStream(target)
+                                            ?: error("Unable to write PDF")
+                                        output.use { out -> input.copyTo(out) }
+                                        values.clear()
+                                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                                        if (resolver.update(target, values, null, null) <= 0) {
+                                            error("Unable to publish PDF")
+                                        }
+                                    } catch (t: Throwable) {
+                                        runCatching { resolver.delete(target, null, null) }
+                                        throw t
+                                    }
+                                    "PDF saved to Downloads/$name"
+                                } else {
+                                    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                                        ?: context.filesDir
+                                    val file = File(dir, name)
+                                    try {
+                                        file.outputStream().use { out -> input.copyTo(out) }
+                                    } catch (t: Throwable) {
+                                        runCatching { file.delete() }
+                                        throw t
+                                    }
+                                    "PDF saved to ${file.absolutePath}"
+                                }
+                            }
+                        }.getOrElse { "Unable to write PDF" }
                     }
-                }.onFailure { toast("Unable to write PDF") }
+                    toast(message)
+                }
             }, {
                 toast("Unable to save PDF")
             })
@@ -2276,6 +2305,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (copied != null) {
                 if (activeTab === tab) {
+                    // Drop the previous temp copy (may hold private content)
+                    // before reusing the single editor slot.
+                    editingPdfPath?.let { old ->
+                        if (!pdfEditorSaving && old != copied) {
+                            runCatching { File(old).delete() }
+                        }
+                    }
                     editingPdfPath = copied
                 } else {
                     // Originating tab was switched away/closed during the
@@ -2402,6 +2438,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (copied != null) {
                 if (originTab == null || activeTab === originTab) {
+                    editingPdfPath?.let { old ->
+                        if (!pdfEditorSaving && old != copied) {
+                            runCatching { File(old).delete() }
+                        }
+                    }
                     editingPdfPath = copied
                 } else {
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -2587,23 +2628,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         applyJsSetting(tab)
     }
 
+    /** Lowercased host used for the JS block list (case-insensitive). */
+    private fun jsHostOf(url: String): String? = runCatching {
+        Uri.parse(url).host?.lowercase()?.trimEnd('.')
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
     private fun applyJsSetting(tab: BrowserTab) {
-        val host = runCatching { Uri.parse(tab.url).host }.getOrNull() ?: return
+        val host = jsHostOf(tab.url) ?: return
         runCatching {
             tab.session.settings.allowJavascript = !jsBlockedHosts.contains(host)
         }
     }
 
     fun isJavaScriptBlockedForActiveTab(): Boolean {
-        val host = activeTab?.url?.let {
-            runCatching { Uri.parse(it).host }.getOrNull()
-        } ?: return false
+        val host = activeTab?.url?.let { jsHostOf(it) } ?: return false
         return jsBlockedHosts.contains(host)
     }
 
     fun toggleBlockJavaScript() {
         val tab = activeTab ?: return
-        val host = runCatching { Uri.parse(tab.url).host }.getOrNull()
+        val host = jsHostOf(tab.url)
         if (host.isNullOrBlank()) {
             toast("Open a website first")
             return
@@ -2684,7 +2728,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         promptOriginHost = null
         rejectPendingsForTab(null)
         runCatching { tor.stopBuiltinTor() }
-        persistTabsJob?.cancel()
+        // Flush the final tab snapshot before the scope dies, then release
+        // the Gecko sessions (they used to be left behind).
+        runBlocking {
+            withTimeoutOrNull(1500) { persistTabsJob?.join() }
+        }
+        tabs.forEach { tab ->
+            runCatching { tab.session.close() }
+        }
         super.onCleared()
     }
 

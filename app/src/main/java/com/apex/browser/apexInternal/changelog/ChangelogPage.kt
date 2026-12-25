@@ -47,6 +47,8 @@ fun ApexChangelogPage() {
             Group("Added") {
                 item("apex://tools — SHA-256 hash tool, URL encode/decode, and an on-device password generator alongside calculator, JSON, Base64 and UUID.")
                 item("Settings → Backup & restore: export bookmarks, history and search engines to a local JSON file and merge a backup back in (validated, de-duplicated; cookies, passwords and private tabs are never included).")
+                item("Home → Frequently visited (iOS Safari-style top sites from local history) and History grouped by day (Today / Yesterday / date).")
+                item("Long-press a link → Open in private tab.")
             }
             Group("Changed") {
                 item("Apple/iOS-inspired UI polish: floating translucent capsule address bar with hairline border, soft chrome fade into the page, large bold screen titles, grouped rounded cards with hairline row separators, and a destructive-red action row.")
@@ -65,6 +67,8 @@ fun ApexChangelogPage() {
                 item("Wallpapers reject absurd image dimensions; game error screen no longer cleared by onPageFinished; home blocked-count no longer double-counts ads.")
                 item("Shields rescue parser no longer applies \$to/\$denyallow as origin filters; Clear browsing data in the menu asks for confirmation.")
                 item("Shield proxy settings API call sends the proper { value: { proxyType: ‘socks’ … } } payload; autofill fills first/last name correctly.")
+                item("Clear browsing data confirmation from the menu now actually shows; picking a suggestion releases keyboard focus; Tabs header actions no longer squeeze/clip the title and tab search updates live; suggestions list scrolls on short screens.")
+                item("Private tabs cannot be pinned to the home screen; direct PDF/download fetches refuse while Tor is enabled (even restart-pending); favicon fetch gate no longer retains the view model; Save as PDF runs off the main thread and cleans up on failure; final tab state is flushed and Gecko sessions closed on clear.")
             }
         }
         Spacer(Modifier.height(14.dp))

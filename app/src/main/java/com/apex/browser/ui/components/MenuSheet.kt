@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -61,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -222,8 +224,9 @@ fun MenuSheet(
         },
         RowAction("Settings", Icons.Default.Settings) { onOpenPanel(BrowserPanel.SETTINGS) },
         RowAction("Clear browsing data", Icons.Default.Delete, onClick = {
+            // Keep the sheet open: onDismiss would unmount this composable
+            // (and the confirmation dialog with it) before it can show.
             showClearDataConfirm = true
-            onDismiss()
         }, destructive = true),
         RowAction("Exit Apex", Icons.Default.ExitToApp) {
             onDismiss()
@@ -246,6 +249,7 @@ fun MenuSheet(
                 TextButton(onClick = {
                     viewModel.clearBrowsingData()
                     showClearDataConfirm = false
+                    onDismiss()
                 }) { Text("Clear data") }
             },
             dismissButton = {
@@ -296,6 +300,7 @@ fun MenuSheet(
                         Spacer(Modifier.width(10.dp))
                         Row(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     if (protectionOn) {
@@ -304,7 +309,7 @@ fun MenuSheet(
                                         MaterialTheme.colorScheme.errorContainer
                                     }
                                 )
-                                .clickable { onOpenPanel(BrowserPanel.SHIELDS) }
+                                .clickable(role = Role.Button) { onOpenPanel(BrowserPanel.SHIELDS) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -595,9 +600,9 @@ private fun MenuGroup(
 private fun MenuTile(action: QuickAction, modifier: Modifier) {
     Column(
         modifier = modifier
-            .clickable(onClick = action.onClick)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = action.onClick)
             .height(78.dp)
             .padding(horizontal = 4.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

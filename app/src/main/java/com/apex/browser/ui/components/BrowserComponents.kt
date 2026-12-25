@@ -31,13 +31,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -623,6 +627,27 @@ fun NewTabPage(
     val refreshScope = rememberCoroutineScope()
     val destinations = if (isPrivate) emptyList<Bookmark>() else bookmarks.take(8)
     val recentHistory = if (isPrivate) emptyList<HistoryEntry>() else history.take(5)
+    // iOS Safari-style "Frequently Visited": most-visited hosts from local
+    // history (never for private tabs; history is already local-only).
+    val frequentSites = remember(history, isPrivate) {
+        if (isPrivate) {
+            emptyList()
+        } else {
+            history.asSequence()
+                .filter { it.url.startsWith("http", ignoreCase = true) }
+                .mapNotNull { entry ->
+                    val host = runCatching {
+                        android.net.Uri.parse(entry.url).host
+                    }.getOrNull()?.lowercase()?.removePrefix("www.")
+                    if (host.isNullOrBlank()) null else host to entry.url
+                }
+                .groupBy({ it.first }, { it.second })
+                .entries
+                .sortedByDescending { it.value.size }
+                .take(8)
+                .map { (host, urls) -> host to urls.first() }
+        }
+    }
     // blockedSeries already counts every blocked request (ads included).
     val blockedCount = blockedSeries.sum()
     val homeSuggestions = remember(query, bookmarks, history, openTabs, searchSuggestionsEnabled, isPrivate) {
@@ -914,6 +939,58 @@ fun NewTabPage(
                 }
             }
 
+            if (frequentSites.isNotEmpty()) {
+                item {
+                    EnterAnimation(delayMs = 260) {
+                        Column {
+                            Text(
+                                "Frequently visited",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textColor,
+                                modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp)
+                            )
+                            LazyRow(
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(frequentSites, key = { it.first }) { site ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(74.dp)
+                                            .clickable { onOpenHistory(site.second) }
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = surfaceColor,
+                                            modifier = Modifier.size(58.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                SiteIcon(
+                                                    url = site.second,
+                                                    title = site.first,
+                                                    favicons = favicons,
+                                                    modifier = Modifier.size(38.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            site.first,
+                                            color = textColor,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 EnterAnimation(delayMs = 300) {
                 Surface(
@@ -1100,12 +1177,16 @@ fun AddressSuggestions(
     favicons: FaviconStore? = null
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth().heightIn(max = 380.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 6.dp
     ) {
-        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp)
+        ) {
             suggestions.take(7).forEach { suggestion ->
                 Row(
                     modifier = Modifier
