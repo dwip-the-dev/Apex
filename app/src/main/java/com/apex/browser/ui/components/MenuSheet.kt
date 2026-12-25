@@ -70,7 +70,12 @@ import com.apex.browser.ui.MainViewModel
 import com.apex.browser.ui.theme.ApexSemanticColors
 
 private data class QuickAction(val label: String, val icon: ImageVector, val onClick: () -> Unit)
-private data class RowAction(val label: String, val icon: ImageVector, val onClick: () -> Unit)
+private data class RowAction(
+    val label: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+    val destructive: Boolean = false
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 // rememberModalBottomSheetState is deprecated in favor of
@@ -216,10 +221,10 @@ fun MenuSheet(
             onOpenPanel(BrowserPanel.SEARCH_ENGINES)
         },
         RowAction("Settings", Icons.Default.Settings) { onOpenPanel(BrowserPanel.SETTINGS) },
-        RowAction("Clear browsing data", Icons.Default.Delete) {
+        RowAction("Clear browsing data", Icons.Default.Delete, onClick = {
             showClearDataConfirm = true
             onDismiss()
-        },
+        }, destructive = true),
         RowAction("Exit Apex", Icons.Default.ExitToApp) {
             onDismiss()
             onExit()
@@ -533,7 +538,12 @@ private fun MenuGroup(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(vertical = 8.dp)
     ) {
-        actions.forEach { action ->
+        actions.forEachIndexed { index, action ->
+            val tint = if (action.destructive) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -544,19 +554,38 @@ private fun MenuGroup(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (action.destructive) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         action.icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (action.destructive) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(19.dp)
                     )
                 }
                 Spacer(Modifier.width(14.dp))
-                Text(action.label, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+                Text(action.label, color = tint, fontSize = 15.sp)
+            }
+            if (index != actions.lastIndex) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 66.dp, end = 16.dp)
+                        .height(0.5.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                )
             }
         }
     }

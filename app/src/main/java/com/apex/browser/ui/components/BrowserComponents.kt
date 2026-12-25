@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -426,7 +425,7 @@ fun AddressBar(
                     }
                 }
                 IconButton(onClick = onMenu, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.MoreHoriz, "Menu", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Default.MoreVert, "Menu", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -788,7 +787,7 @@ fun NewTabPage(
                         }
                     }
                     IconButton(onClick = onMenu, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.MoreHoriz, "Menu", tint = textColor, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Default.MoreVert, "Menu", tint = textColor, modifier = Modifier.size(22.dp))
                     }
                 }
                 }

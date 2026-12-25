@@ -49,7 +49,7 @@ fun ApexChangelogPage() {
                 item("Settings → Backup & restore: export bookmarks, history and search engines to a local JSON file and merge a backup back in (validated, de-duplicated; cookies, passwords and private tabs are never included).")
             }
             Group("Changed") {
-                item("Apple/iOS-inspired UI polish: floating translucent capsule address bar with hairline border, soft chrome fade into the page, large bold screen titles, grouped rounded cards, and horizontal-ellipsis menu button.")
+                item("Apple/iOS-inspired UI polish: floating translucent capsule address bar with hairline border, soft chrome fade into the page, large bold screen titles, grouped rounded cards with hairline row separators, and a destructive-red action row.")
                 item("Shields stats writes are serialized under one lock so HTTPS-upgrade counts cannot be lost.")
                 item("Theme: semantic status colors now meet contrast on light and dark surfaces; missing surface roles defined for all schemes.")
             }

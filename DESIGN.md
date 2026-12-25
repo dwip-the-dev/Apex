@@ -51,8 +51,8 @@ components:
 
 > **2026 UI direction:** Apple/iOS-inspired browser chrome — floating translucent
 > capsule address field with a hairline border, soft chrome fade into the page,
-> large bold screen titles, grouped rounded cards with generous spacing, and a
-> horizontal-ellipsis menu button. The graphite/mint palette below stays the
+> large bold screen titles, and grouped rounded cards with generous spacing and
+> hairline row separators. The graphite/mint palette below stays the
 > brand; layout and surface treatment follow iOS Safari conventions.
 
 ## Overview
