@@ -87,7 +87,9 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
             }
             // Secondary actions live on their own scrollable row so they
             // can never squeeze the title off-screen on narrow displays.
-            if (viewModel.closedTabs.isNotEmpty() || viewModel.tabs.size > 1) {
+            if (viewModel.closedTabs.isNotEmpty() || viewModel.tabs.size > 1 ||
+                viewModel.tabs.any { it.isPrivate }
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -107,6 +109,13 @@ fun TabsSheet(viewModel: MainViewModel, onDismiss: () -> Unit) {
                             viewModel.closeDuplicateTabs()
                         }) {
                             Text("Close duplicates")
+                        }
+                    }
+                    if (viewModel.tabs.any { it.isPrivate }) {
+                        TextButton(onClick = {
+                            viewModel.closePrivateTabs()
+                        }) {
+                            Text("Close private")
                         }
                     }
                 }

@@ -990,6 +990,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return duplicates.size
     }
 
+    /** Closes every private tab (one tap from the Tabs sheet). */
+    fun closePrivateTabs() {
+        val private = tabs.filter { it.isPrivate }
+        if (private.isEmpty()) {
+            toast("No private tabs open")
+            return
+        }
+        private.forEach { closeTab(it) }
+        toast(
+            if (private.size == 1) "Closed 1 private tab"
+            else "Closed ${private.size} private tabs"
+        )
+    }
+
     /** Switches to the next/previous tab (address-bar swipe gesture). */
     fun switchTabByOffset(offset: Int) {
         if (tabs.size < 2) return
