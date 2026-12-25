@@ -59,8 +59,11 @@ Tor-routed browsing work without a separate Orbot install.
   for private tabs and under Tor), Recent (max 5) with real favicons, blocked
   ads/trackers chart, manual bookmark adding, pull-to-refresh.
 - **Tools page (`apex://tools`)** — PDF opener, calculator, JSON formatter
-  (error-aware output), Base64 encode/decode, UUID generator, and the Tor
-  diagnostics card (routing status + one-tap Tor test with exit IP).
+  (error-aware output), Base64 encode/decode, SHA-256 hash, UUID generator, and
+  the Tor diagnostics card (routing status + one-tap Tor test with exit IP).
+- **Backup & restore** — export bookmarks, history and search engines to a
+  local JSON file you pick the location for, and merge a backup back in
+  (validated, de-duplicated; cookies/passwords/private tabs never included).
 - **Games page (`apex://games`)** — see [Games](#games).
 - **Force dark mode** for sites, OLED true-black theme, system/light/dark/OLED
   appearance settings, custom search engines, HTTPS-only mode, encrypted DNS

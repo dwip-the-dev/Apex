@@ -399,6 +399,119 @@ class PreferencesRepository(context: Context) {
         }
     }
 
+    // ---- Backup & restore ----
+
+    /** Exports bookmarks, history and search engines as a local JSON file. */
+    suspend fun exportBackup(): String {
+        val bookmarks = bookmarksMutex.withLock { _bookmarks.value }
+        val history = historyMutex.withLock { _history.value }
+        val engines = searchEnginesMutex.withLock { _searchEngines.value }
+        val backup = ApexBackup(
+            exportedAt = System.currentTimeMillis(),
+            bookmarks = bookmarks.take(MAX_BACKUP_BOOKMARKS),
+            history = history.take(MAX_BACKUP_HISTORY),
+            searchEngines = engines
+        )
+        return json.encodeToString(ApexBackup.serializer(), backup)
+    }
+
+    /**
+     * Merges a backup file into the local collections. Every record is
+     * revalidated (http/https URLs only, sanitized titles, sanitized search
+     * engine templates, new local ids) and de-duplicated by URL, so a
+     * tampered file can never inject a dangerous URL or overwrite data.
+     * Returns a human-readable summary; throws on an invalid file.
+     */
+    suspend fun importBackup(raw: String): String {
+        if (raw.length > MAX_BACKUP_BYTES) {
+            throw IllegalArgumentException("Backup file is too large")
+        }
+        val backup = runCatching {
+            json.decodeFromString(ApexBackup.serializer(), raw)
+        }.getOrNull() ?: throw IllegalArgumentException("Not an Apex backup file")
+        if (backup.format != ApexBackup.FORMAT) {
+            throw IllegalArgumentException("Not an Apex backup file")
+        }
+
+        fun safeHttpUrl(url: String): Boolean {
+            if (url.isBlank() || url.length > MAX_STORED_URL_LENGTH) return false
+            val lower = url.lowercase()
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+            return url.none { it < ' ' }
+        }
+
+        val importedBookmarks = backup.bookmarks.take(MAX_BACKUP_BOOKMARKS)
+            .filter { safeHttpUrl(it.url) }
+            .map {
+                Bookmark(
+                    id = nextId(),
+                    title = sanitizeTitle(it.title, it.url),
+                    url = it.url,
+                    createdAt = it.createdAt.takeIf { t -> t > 0L }
+                        ?: System.currentTimeMillis(),
+                    text = it.text.take(20_000)
+                )
+            }
+        val importedHistory = backup.history.take(MAX_BACKUP_HISTORY)
+            .filter { safeHttpUrl(it.url) }
+            .map {
+                HistoryEntry(
+                    id = nextId(),
+                    title = sanitizeTitle(it.title, it.url),
+                    url = it.url,
+                    visitedAt = it.visitedAt.takeIf { t -> t > 0L }
+                        ?: System.currentTimeMillis()
+                )
+            }
+        val importedEngines = backup.searchEngines
+            .take(MAX_BACKUP_ENGINES)
+            .mapNotNull { sanitizeSearchEngine(it.copy(id = 0L)) }
+
+        var addedBookmarks = 0
+        var addedHistory = 0
+        var addedEngines = 0
+
+        bookmarksMutex.withLock {
+            val known = _bookmarks.value.map { it.url }.toSet()
+            val fresh = importedBookmarks.filter { it.url !in known }
+            addedBookmarks = fresh.size
+            if (fresh.isNotEmpty()) {
+                val updated = (fresh + _bookmarks.value)
+                    .sortedByDescending { it.createdAt }
+                    .take(MAX_BACKUP_BOOKMARKS)
+                _bookmarks.value = updated
+                writeList(Keys.BOOKMARKS, updated, Bookmark.serializer())
+            }
+        }
+        historyMutex.withLock {
+            val known = _history.value.map { it.url }.toSet()
+            val fresh = importedHistory.filter { it.url !in known }
+            addedHistory = fresh.size
+            if (fresh.isNotEmpty()) {
+                val updated = (fresh + _history.value)
+                    .sortedByDescending { it.visitedAt }
+                    .take(MAX_BACKUP_HISTORY)
+                _history.value = updated
+                writeList(Keys.HISTORY, updated, HistoryEntry.serializer())
+            }
+        }
+        searchEnginesMutex.withLock {
+            val known = _searchEngines.value.map { it.searchUrl }.toSet()
+            val fresh = importedEngines
+                .filter { it.searchUrl !in known }
+                .map { it.copy(id = nextId()) }
+            addedEngines = fresh.size
+            if (fresh.isNotEmpty()) {
+                val updated = _searchEngines.value + fresh
+                _searchEngines.value = updated
+                writeList(Keys.SEARCH_ENGINES, updated, SearchEngine.serializer())
+            }
+        }
+
+        return "Imported $addedBookmarks bookmarks, $addedHistory history entries, " +
+            "$addedEngines search engines"
+    }
+
     // ---- Helpers ----
 
     private fun readSettings(): AppSettings {
@@ -566,5 +679,9 @@ class PreferencesRepository(context: Context) {
         private const val MAX_STORED_TABS = 200
         private const val MAX_STORED_DOWNLOADS = 1000
         private const val MAX_STORED_URL_LENGTH = 8192
+        private const val MAX_BACKUP_BOOKMARKS = 5000
+        private const val MAX_BACKUP_HISTORY = 10_000
+        private const val MAX_BACKUP_ENGINES = 50
+        private const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
     }
 }

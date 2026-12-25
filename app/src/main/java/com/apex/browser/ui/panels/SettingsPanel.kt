@@ -1,5 +1,7 @@
 package com.apex.browser.ui.panels
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,10 +43,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -55,6 +59,9 @@ import com.apex.browser.ui.MainViewModel
 import com.apex.browser.ui.components.PanelScaffold
 import com.apex.browser.ui.components.SectionTitle
 import com.apex.browser.ui.theme.ApexSemanticColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsPanel(
@@ -70,6 +77,43 @@ fun SettingsPanel(
     var homepage by remember(settings.homepage) { mutableStateOf(settings.homepage) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val data = viewModel.exportBackup()
+                if (data == null) {
+                    viewModel.toast("Couldn't build the backup file")
+                    return@launch
+                }
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(data.toByteArray(Charsets.UTF_8))
+                        } ?: error("no output stream")
+                    }.isSuccess
+                }
+                viewModel.toast(if (ok) "Backup saved" else "Couldn't save the backup file")
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = withContext(Dispatchers.IO) { readTextCapped(context, uri) }
+                if (raw == null) {
+                    viewModel.toast("Couldn't read that file")
+                } else {
+                    viewModel.importBackup(raw)
+                }
+            }
+        }
+    }
     PanelScaffold(title = "Settings", onClose = onClose) {
         Column(
             modifier = Modifier
@@ -259,6 +303,25 @@ fun SettingsPanel(
                     onClick = { showClearDataConfirm = true },
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) { Text("Clear cookies, cache and site data") }
+                Spacer(Modifier.height(14.dp))
+                OutlinedButton(
+                    onClick = { exportLauncher.launch("apex-backup.json") },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) { Text("Back up bookmarks, history & search engines") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) { Text("Restore from backup file") }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Backups are plain JSON files you choose the location for — they never leave " +
+                        "your device, and cookies, passwords and private tabs are never included.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
             }
 
             SectionTitle("About")
@@ -328,6 +391,26 @@ fun SettingsPanel(
             }
         )
     }
+}
+
+/** Reads a user-picked backup file, refusing anything over 8 MiB. */
+private fun readTextCapped(context: android.content.Context, uri: android.net.Uri): String? {
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val limit = 8 * 1024 * 1024
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > limit) return null
+                out.write(buffer, 0, read)
+            }
+            out.toString("UTF-8")
+        }
+    }.getOrNull()
 }
 
 @Composable

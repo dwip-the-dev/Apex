@@ -48,6 +48,26 @@ data class SearchEngine(
     val isDefault: Boolean = false
 )
 
+/**
+ * Settings → Backup & restore file format (local JSON export of the
+ * user's own data — never uploaded anywhere). Only bookmarks, history and
+ * search engines are exported; cookies, passwords and private tabs are
+ * deliberately excluded.
+ */
+@Serializable
+data class ApexBackup(
+    val format: String = FORMAT,
+    val version: Int = 1,
+    val exportedAt: Long = 0L,
+    val bookmarks: List<Bookmark> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
+    val searchEngines: List<SearchEngine> = emptyList()
+) {
+    companion object {
+        const val FORMAT = "apex-backup"
+    }
+}
+
 data class AppSettings(
     val themeMode: Int = 0,
     val homepage: String = "apex://newtab",

@@ -2178,6 +2178,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Site data and history cleared — tabs, bookmarks and downloads retained")
     }
 
+    // ---- Backup & restore (local JSON file, never uploaded) ----
+
+    /** Builds the backup JSON off the main thread; null when it fails. */
+    suspend fun exportBackup(): String? {
+        return runCatching { prefs.exportBackup() }
+            .onFailure { Log.w(TAG, "Unable to export backup", it) }
+            .getOrNull()
+    }
+
+    /** Merges a backup file and toasts the summary; returns the message. */
+    suspend fun importBackup(raw: String): String {
+        val message = runCatching { prefs.importBackup(raw) }
+            .getOrElse { "Import failed: ${it.message ?: "invalid backup file"}" }
+        toast(message)
+        return message
+    }
+
     // ---- Downloads ----
 
     fun openDownload(entry: DownloadEntry) = downloads.open(entry)

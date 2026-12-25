@@ -181,7 +181,7 @@ class FaviconStore(private val cacheDir: File) {
 
     private fun readIcon(connection: HttpURLConnection): ByteArray? {
             if (connection.contentLengthLong > MAX_ICON_BYTES) return null
-            connection.inputStream.use { stream ->
+            return connection.inputStream.use { stream ->
                 val buffer = ByteArray(MAX_ICON_BYTES)
                 var read = 0
                 while (read < buffer.size) {

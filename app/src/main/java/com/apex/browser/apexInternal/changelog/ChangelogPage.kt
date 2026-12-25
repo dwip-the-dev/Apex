@@ -46,6 +46,7 @@ fun ApexChangelogPage() {
         ) {
             Group("Added") {
                 item("apex://tools — SHA-256 hash tool (fully on-device) alongside calculator, JSON, Base64 and UUID.")
+                item("Settings → Backup & restore: export bookmarks, history and search engines to a local JSON file and merge a backup back in (validated, de-duplicated; cookies, passwords and private tabs are never included).")
             }
             Group("Fixed") {
                 item("Favicon fetches now respect Tor routing (no direct fetch leaks while Tor is applied), verify redirects, and the in-memory cache is bounded.")
