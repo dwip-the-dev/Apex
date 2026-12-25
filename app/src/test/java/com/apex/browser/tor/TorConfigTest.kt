@@ -109,6 +109,16 @@ class TorConfigTest {
         assertTrue(TorConfig.isOnionUrl("http://abc%2Eonion/"))
         assertEquals("abc.onion", TorConfig.hostOf("http://abc。onion/"))
         assertEquals("abc.onion", TorConfig.hostOf("http://abc．onion/"))
+        // Halfwidth stop U+FF61 becomes U+3002 under NFKC, so it must be
+        // normalized BEFORE the separator replacement to catch "abc｡onion".
+        assertEquals("abc.onion", TorConfig.hostOf("http://abc｡onion/"))
+        assertTrue(TorConfig.isOnionUrl("http://abc｡onion/"))
+        // Percent-encoded halfwidth stop (%EF%BD%A1) decoded then normalized.
+        assertEquals("abc.onion", TorConfig.hostOf("http://abc%EF%BD%A1onion/"))
+        assertTrue(TorConfig.isOnionUrl("http://abc%EF%BD%A1onion/"))
+        // Fullwidth letters.
+        assertEquals("abc.onion", TorConfig.hostOf("http://ａｂｃ.onion/"))
+        assertTrue(TorConfig.isOnionUrl("http://ａｂｃ.onion/"))
         // Encoded dots in the path do not invent an onion host.
         assertFalse(TorConfig.isOnionUrl("https://example.com/abc%2Eonion"))
     }

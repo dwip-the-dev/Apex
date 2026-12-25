@@ -89,6 +89,7 @@ fun MenuSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val settings by viewModel.settings.collectAsState()
     var showSignDialog by remember { mutableStateOf(false) }
+    var showClearDataConfirm by remember { mutableStateOf(false) }
     var signText by remember { mutableStateOf("") }
     // Accordion sections: exactly one open at a time (tap header to switch).
     var openSection by remember { mutableStateOf<String?>("tabs") }
@@ -216,7 +217,7 @@ fun MenuSheet(
         },
         RowAction("Settings", Icons.Default.Settings) { onOpenPanel(BrowserPanel.SETTINGS) },
         RowAction("Clear browsing data", Icons.Default.Delete) {
-            viewModel.clearBrowsingData()
+            showClearDataConfirm = true
             onDismiss()
         },
         RowAction("Exit Apex", Icons.Default.ExitToApp) {
@@ -224,6 +225,29 @@ fun MenuSheet(
             onExit()
         }
     )
+
+    if (showClearDataConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearDataConfirm = false },
+            title = { Text("Clear browsing data?") },
+            text = {
+                Text(
+                    "This will permanently delete your browsing history, cookies, " +
+                        "cache and site data, and reset your Shields statistics. " +
+                        "This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.clearBrowsingData()
+                    showClearDataConfirm = false
+                }) { Text("Clear data") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDataConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

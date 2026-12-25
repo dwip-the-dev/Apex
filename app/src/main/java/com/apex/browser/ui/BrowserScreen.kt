@@ -152,9 +152,14 @@ private fun BrowserContent(
 
     // Key on the tab id too: switching to a tab with the same URL must
     // still reset the address field/focus left over from the previous tab.
-    LaunchedEffect(active?.id, active?.url) {
+    LaunchedEffect(active?.id) {
         addressText = active?.url.orEmpty()
         addressFocused = false
+    }
+    // URL changes (redirects, in-page navigation) update the field only
+    // while the user is not typing in it.
+    LaunchedEffect(active?.url) {
+        if (!addressFocused) addressText = active?.url.orEmpty()
     }
 
     // Key on the monotonic request id and skip ids already consumed, so a

@@ -146,6 +146,12 @@ class PreferencesRepository(context: Context) {
         } ?: ShieldsStats()
 
     fun saveShieldsStats(stats: ShieldsStats) {
+        synchronized(statsLock) {
+            writeShieldsStatsLocked(stats)
+        }
+    }
+
+    private fun writeShieldsStatsLocked(stats: ShieldsStats) {
         val bounded = stats.copy(
             trackersBlocked = stats.trackersBlocked.coerceAtLeast(0),
             adsBlocked = stats.adsBlocked.coerceAtLeast(0),

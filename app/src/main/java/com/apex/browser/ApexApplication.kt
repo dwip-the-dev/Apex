@@ -75,9 +75,11 @@ class ApexApplication : Application() {
                 val pid = android.os.Process.myPid()
                 val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                 val process = am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName
-                process == null || process == packageName
+                // Fail closed: if the process name cannot be determined, do
+                // not treat this process as the main one.
+                process == packageName
             } catch (t: Throwable) {
-                true
+                false
             }
         }
     }

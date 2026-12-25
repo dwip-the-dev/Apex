@@ -64,7 +64,16 @@ fun MediaViewer(uri: String, onClose: () -> Unit) {
     var scale by remember(uri) { mutableFloatStateOf(1f) }
     var offset by remember(uri) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
 
-    LaunchedEffect(uri, isVideo, isAudio) {
+    val scheme = remember(uri) {
+        runCatching { Uri.parse(uri).scheme?.lowercase() }.getOrNull()
+    }
+    val allowedUri = scheme == "http" || scheme == "https"
+
+    LaunchedEffect(uri, isVideo, isAudio, allowedUri) {
+        if (!allowedUri) {
+            failed = true
+            return@LaunchedEffect
+        }
         if (!isVideo && !isAudio) {
             withContext(Dispatchers.IO) {
                 runCatching { URL(uri).openStream().use(BitmapFactory::decodeStream) }

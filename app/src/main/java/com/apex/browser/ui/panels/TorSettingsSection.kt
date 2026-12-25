@@ -78,14 +78,9 @@ fun TorSettingsCard(viewModel: MainViewModel, onClosePanel: () -> Unit) {
         }
     }
 
-    // Re-check the exit automatically whenever Tor routing becomes live
-    // (toggled on, or applied after a restart). Keyed on the routing
-    // state itself, not on whether a status message happens to be set.
-    LaunchedEffect(settings.torEnabled, tor.routingApplied()) {
-        if (settings.torEnabled && tor.routingApplied()) {
-            tor.testConnection()
-        }
-    }
+    // Connection tests are strictly on-demand (button press): they contact
+    // check.torproject.org, which must never happen just from opening a
+    // settings screen.
 
     SectionTitle("Network engine")
     SettingsCard {

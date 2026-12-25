@@ -33,6 +33,21 @@ class FaviconStore(private val cacheDir: File) {
     private val failedAt: MutableMap<String, Long> =
         Collections.synchronizedMap(mutableMapOf<String, Long>())
 
+    /**
+     * Runtime gate consulted before any direct network fetch: while Tor
+     * routing is applied no favicon may be fetched outside the proxy (a
+     * direct connection would leak the real IP and the visited host).
+     * Wired by the view model to `tor.routingApplied()`.
+     */
+    @Volatile
+    private var networkGate: () -> Boolean = { false }
+
+    fun setNetworkGate(gate: () -> Boolean) {
+        networkGate = gate
+    }
+
+    private fun directFetchAllowed(): Boolean = !networkGate()
+
     init {
         runCatching {
             if (!cacheDir.exists()) cacheDir.mkdirs()
@@ -51,7 +66,7 @@ class FaviconStore(private val cacheDir: File) {
         val host = hostOf(url) ?: return null
         if (host.endsWith(".onion")) return null
         icons[host]?.let { return it }
-        if (isPrivate) return null
+        if (isPrivate || !directFetchAllowed()) return null
         if (recentlyFailed(host)) return null
         if (host in inFlight) return null
         val cached = cachedFile(host)
@@ -86,6 +101,7 @@ class FaviconStore(private val cacheDir: File) {
     fun rememberDeclaredIcon(url: String, iconUrl: String) {
         val host = hostOf(url) ?: return
         if (host.endsWith(".onion")) return
+        if (!directFetchAllowed()) return
         if (icons.containsKey(host)) return
         request(host, preferredIconUrl = normalizeIconUrl(iconUrl))
     }
@@ -97,6 +113,7 @@ class FaviconStore(private val cacheDir: File) {
 
     private fun request(host: String, preferredIconUrl: String? = null) {
         if (host.endsWith(".onion")) return
+        if (!directFetchAllowed()) return
         if (recentlyFailed(host)) return
         if (!inFlight.add(host)) return
         scope.launch {
@@ -108,7 +125,15 @@ class FaviconStore(private val cacheDir: File) {
                     failedAt.remove(host)
                     val file = cachedFile(host)
                     withContext(Dispatchers.IO) { runCatching { file.writeBytes(bytes) } }
-                    withContext(Dispatchers.Main) { icons[host] = decoded }
+                    withContext(Dispatchers.Main) {
+                        // Bound the in-memory map so a long session cannot
+                        // retain an unbounded number of bitmaps.
+                        while (icons.size >= MAX_MEMORY_ICONS) {
+                            val oldest = icons.keys.firstOrNull() ?: break
+                            icons.remove(oldest)
+                        }
+                        icons[host] = decoded
+                    }
                 } else {
                     // M15: negative-cache so a dead host is not refetched on
                     // every recomposition for the rest of the session window.
@@ -120,19 +145,42 @@ class FaviconStore(private val cacheDir: File) {
         }
     }
 
-    private fun fetch(url: String): ByteArray? = runCatching {
-        // Defense in depth: never open a direct connection to an onion name,
-        // even via a declared icon URL supplied by the page.
-        if (hostOf(url)?.endsWith(".onion") == true) return@runCatching null
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = TIMEOUT_MS
-        connection.readTimeout = TIMEOUT_MS
-        connection.instanceFollowRedirects = true
-        connection.setRequestProperty("User-Agent", USER_AGENT)
-        connection.setRequestProperty("Accept", "image/*")
-        try {
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-            if (connection.contentLengthLong > MAX_ICON_BYTES) return@runCatching null
+    private fun fetch(initialUrl: String): ByteArray? = runCatching {
+        if (!directFetchAllowed()) return@runCatching null
+        var current = initialUrl
+        for (hop in 0..MAX_REDIRECTS) {
+            // Defense in depth: never open a direct connection to an onion
+            // name or a non-web scheme, even via a page-declared icon URL or
+            // a redirect hop.
+            val parsed = runCatching { URI(current) }.getOrNull() ?: return@runCatching null
+            val scheme = parsed.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return@runCatching null
+            if (parsed.host?.lowercase()?.endsWith(".onion") == true) return@runCatching null
+            val connection = URL(current).openConnection() as HttpURLConnection
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("Accept", "image/*")
+            try {
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val location = connection.getHeaderField("Location") ?: return@runCatching null
+                    current = runCatching { URI(current).resolve(location).toString() }
+                        .getOrNull() ?: return@runCatching null
+                    continue
+                }
+                if (code != HttpURLConnection.HTTP_OK) return@runCatching null
+                return@runCatching readIcon(connection)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        null
+    }.getOrNull()
+
+    private fun readIcon(connection: HttpURLConnection): ByteArray? {
+            if (connection.contentLengthLong > MAX_ICON_BYTES) return null
             connection.inputStream.use { stream ->
                 val buffer = ByteArray(MAX_ICON_BYTES)
                 var read = 0
@@ -145,14 +193,11 @@ class FaviconStore(private val cacheDir: File) {
                 // L23: a completely full buffer may mean truncation — probe
                 // for one more byte; more data means reject, not a torn icon.
                 if (read == buffer.size && stream.read() != -1) {
-                    return@runCatching null
+                    return null
                 }
                 buffer.copyOf(read)
             }
-        } finally {
-            connection.disconnect()
-        }
-    }.getOrNull()
+    }
 
     // H9: bound the decode — reject oversized images outright and sample
     // down so a favicon can never allocate a full-size bitmap.
@@ -205,6 +250,8 @@ class FaviconStore(private val cacheDir: File) {
         const val MAX_DECODE_DIMENSION = 512
         const val TARGET_DECODE_DIMENSION = 64
         const val NEGATIVE_CACHE_TTL_MS = 15 * 60 * 1000L
+        const val MAX_MEMORY_ICONS = 96
+        const val MAX_REDIRECTS = 3
         const val USER_AGENT =
             "Mozilla/5.0 (Android 14; Mobile; rv:126.0) Gecko/126.0 Firefox/126.0"
     }

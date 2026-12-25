@@ -45,6 +45,8 @@ import com.apex.browser.tor.engine.TorProcessSupervisor
 import com.apex.browser.engine.PromptRequest
 import com.apex.browser.engine.SessionListener
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -204,6 +206,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // denies by default, so surface the prompt here instead of
         // letting installs hang or auto-approving them.
         engine?.extensionInstallPromptHandler = { extension, permissions, origins, _ ->
+            // A second prompt while one is showing would drop the first
+            // GeckoResult and hang that install: deny the stale one first.
+            extensionInstallPrompt?.result?.complete(
+                WebExtension.PermissionPromptResponse(false, false, false)
+            )
             val result = GeckoResult<WebExtension.PermissionPromptResponse>()
             val name = runCatching { extension.metaData.name }
                 .getOrNull()
@@ -344,6 +351,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeGeckoViewRef: WeakReference<GeckoView>? = null
 
     init {
+        // Favicon fetches are direct HTTP: never while Tor routing is active.
+        favicons.setNetworkGate { tor.routingApplied() }
         viewModelScope.launch { prefs.ensureSeeded() }
         if (engine != null) {
             val saved = prefs.readOpenTabs()
@@ -376,6 +385,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (tabs.isEmpty()) newTab()
+                // The restored URLs/session states were assigned after each
+                // newTab() persisted; persist once more so the final state
+                // (including the last restored tab) is on disk.
+                persistTabs()
             }
         }
 
@@ -627,7 +640,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.lastUsedAt = System.currentTimeMillis()
                     if (success) it.crashCount = 0
                     if (success && !it.isPrivate) {
-                        viewModelScope.launch { prefs.addHistory(it.title, it.url) }
+                        // Snapshot before launching: the tab may navigate
+                        // before the coroutine runs.
+                        val title = it.title
+                        val url = it.url
+                        viewModelScope.launch { prefs.addHistory(title, url) }
                     }
                     persistTabs()
                 }
@@ -726,6 +743,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onContextMenu(element: GeckoSession.ContentDelegate.ContextElement) {
+                // Background tabs must not raise a context menu over the
+                // foreground page (or supply its privacy state).
+                if (tab != null && activeTab !== tab) return
                 val uri = element.linkUri?.takeIf { it.isNotBlank() }
                     ?: element.srcUri?.takeIf { it.isNotBlank() }
                     ?: return
@@ -834,6 +854,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // activeTab is still the outgoing tab.
             if (activeTab != null && activeTab !== created) {
                 clearTransientOverlaysForCurrentTab()
+                // Suspend the outgoing session so its media/timers do not
+                // keep running in the background.
+                runCatching { activeTab?.session?.setActive(false) }
             }
             activeTab = created
         }
@@ -1743,7 +1766,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openExternally(context: Context) {
-        val url = activeTab?.url ?: return
+        val tab = activeTab ?: return
+        val url = tab.url
+        if (url.isBlank()) return
+        // Handing the URL to another app bypasses Gecko's proxy: never do
+        // that for a private tab, an .onion host or while Tor is applied.
+        if (tab.isPrivate || tor.routingApplied() || TorConfig.isOnionUrl(url)) {
+            toast("Can't open externally: this tab is protected")
+            return
+        }
         try {
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1892,6 +1923,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openMediaViewer(url: String) {
+        val scheme = runCatching { Uri.parse(url).scheme?.lowercase() }.getOrNull()
+        // The viewer uses Android networking (not Gecko), so it cannot go
+        // through the SOCKS proxy: refuse while Tor is applied, on .onion
+        // hosts and from private tabs so no real IP or private URL leaks.
+        if (scheme != "http" && scheme != "https") {
+            toast("That media link can't be opened here")
+            contextLink = null
+            return
+        }
+        if (activeTab?.isPrivate == true || tor.routingApplied() || TorConfig.isOnionUrl(url)) {
+            toast("Can't view media outside the protected browser session")
+            contextLink = null
+            return
+        }
         imageViewerUrl = url
         contextLink = null
     }
@@ -2428,6 +2473,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Persists tabs, then restarts the process to apply engine prefs. */
     fun restartApp(context: Context) {
         persistTabs()
+        // The persist write is async and the restart exits the process:
+        // wait briefly so no open tab is lost on the way out.
+        runBlocking {
+            withTimeoutOrNull(1500) { persistTabsJob?.join() }
+        }
         tor.restart(context)
     }
 

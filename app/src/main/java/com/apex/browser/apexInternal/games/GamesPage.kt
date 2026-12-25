@@ -277,7 +277,9 @@ private fun HtmlGamePage(folder: String) {
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    loadError = null
+                    // Do not clear loadError here: WebView also calls
+                    // onPageFinished after its own error page, which would
+                    // hide the Retry overlay behind a blank screen.
                     // Mobile fit: shrink desktop layouts to phone width
                     // (zoom on <body> only, so injected controls stay
                     // full-size), and add touch controls for keyboard

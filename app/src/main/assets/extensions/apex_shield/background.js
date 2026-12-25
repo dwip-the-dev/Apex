@@ -56,7 +56,10 @@
   const RESCUE_DEAD_NAMES = new Set([
     'permissions', 'csp', 'rewrite', 'removeparam', 'replace', 'urlskip',
     'uritransform', 'generichide', 'ghide', 'specifichide', 'shide',
-    'genericblock', 'elemhide', 'popup', 'badfilter', 'empty'
+    'genericblock', 'elemhide', 'popup', 'badfilter', 'empty',
+    // Destination-host restrictions: the rescue matcher only tracks
+    // origin domains, so applying these as origin filters would be wrong.
+    'to', 'denyallow'
   ]);
   const RESCUE_KNOWN_NAMES = new Set([
     ...RESCUE_TYPES, ...Object.keys(RESCUE_TYPE_ALIASES), ...RESCUE_DEAD_NAMES,
@@ -78,7 +81,7 @@
     else if (name === 'strict1p') parsed.tp = 0;
     else if (name === 'important') parsed.imp = true;
     else if (name === 'redirect' || name === 'redirect-rule') parsed.redir = value.trim();
-    else if (name === 'domain' || name === 'to' || name === 'from' || name === 'denyallow') {
+    else if (name === 'domain' || name === 'from') {
       for (const part of value.split('|')) {
         const d = part.trim().toLowerCase().replace(/\.$/, '');
         if (!d) continue;

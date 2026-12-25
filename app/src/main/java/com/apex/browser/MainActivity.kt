@@ -83,7 +83,10 @@ class MainActivity : ComponentActivity() {
         super.onTrimMemory(level)
         // Under memory pressure, sleep background tabs instead of risking
         // Android killing the whole browser process.
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        // TRIM_MEMORY_UI_HIDDEN simply means the UI went to the background —
+        // that is not memory pressure. Only discard under a real low-memory
+        // signal.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             viewModel.discardBackgroundTabs()
         }
     }
@@ -123,6 +126,7 @@ class MainActivity : ComponentActivity() {
         // trusting the extra on any intent an other app cares to send
         // to this exported activity.
         if (intent?.action == Intent.ACTION_MAIN &&
+            intent.component?.className == MainActivity::class.java.name &&
             intent.getBooleanExtra("com.apex.browser.OPEN_DOWNLOADS", false)
         ) {
             viewModel.requestDownloadsPanel()

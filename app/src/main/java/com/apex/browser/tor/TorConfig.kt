@@ -97,13 +97,14 @@ object TorConfig {
         // dots (%2E, any case) and the Unicode full stops U+3002/U+FF0E.
         // Decoding here keeps the fail-closed .onion check from being
         // bypassed with an encoded dot, e.g. "abc%2Eonion".
-        s = s.replace('。', '.').replace('．', '.') // U+3002, U+FF0E
         // NFKC maps fullwidth/compatibility forms (e.g. fullwidth letters
-        // in "abc.ｏｎｉｏｎ") to their ASCII equivalents, matching
-        // Gecko's domain-to-ASCII before it resolves a name. Without it
-        // such a host would slip past the .onion guard and be sent to the
-        // local resolver when Tor is off.
+        // in "abc.ｏｎｉｏｎ" and halfwidth stop U+FF61 → U+3002) to their
+        // ASCII equivalents, matching Gecko's domain-to-ASCII before it
+        // resolves a name. It runs BEFORE the separator replacement because
+        // NFKC produces U+3002 from U+FF61; otherwise "abc｡onion" would
+        // slip past the .onion guard and reach the local resolver.
         s = Normalizer.normalize(s, Normalizer.Form.NFKC)
+        s = s.replace('。', '.').replace('．', '.') // U+3002, U+FF0E
         // Percent-decode ASCII letters/digits and label punctuation:
         // Gecko percent-decodes the host before DNS, so "%61bc.onion" and
         // "abc.onio%6E" are onion names to it even though the literal
@@ -120,6 +121,11 @@ object TorConfig {
                 match.value
             }
         }
+        // Percent-decoding can reveal Unicode separators (e.g. %EF%BD%A1 is
+        // U+FF61): normalize once more so an encoded dot cannot hide an
+        // .onion name either.
+        s = Normalizer.normalize(s, Normalizer.Form.NFKC)
+            .replace('。', '.').replace('．', '.')
         return s.trimEnd('.').trim().lowercase()
     }
 

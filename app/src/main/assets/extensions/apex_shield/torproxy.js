@@ -132,10 +132,13 @@
     try {
       if (config && config.enabled) {
         const pending = settings.set({
-          proxyType: 'socks5',
-          host: safeHost(),
-          port: safePort(),
-          proxyDNS: true
+          value: {
+            proxyType: 'socks',
+            socksVersion: 5,
+            host: safeHost(),
+            port: safePort(),
+            proxyDNS: true
+          }
         });
         if (pending && pending.catch) pending.catch(() => {});
       } else if (settings.clear) {

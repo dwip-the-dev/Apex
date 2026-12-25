@@ -45,9 +45,35 @@ fun ApexChangelogPage() {
             initiallyExpanded = true
         ) {
             Group("Added") {
-                item("apex://changelog — this page. The changelog now ships inside the app and tracks GitHub Releases.")
+                item("apex://tools — SHA-256 hash tool (fully on-device) alongside calculator, JSON, Base64 and UUID.")
+            }
+            Group("Fixed") {
+                item("Favicon fetches now respect Tor routing (no direct fetch leaks while Tor is applied), verify redirects, and the in-memory cache is bounded.")
+                item(".onion guard: halfwidth/percent-encoded Unicode dots (e.g. “abc｡onion”, %EF%BD%A1) are normalized first, so they can no longer bypass the fail-closed guard.")
+                item("Media viewer/image viewer refuses non-http(s) URLs and private/Tor sessions instead of fetching outside the proxy.")
+                item("Link load guard now fails closed for unknown URL schemes.")
+                item("Restart-to-apply waits for the tab snapshot to persist before exiting; restored tabs are persisted after restore.")
+                item("Address bar no longer drops what you are typing when the page URL changes.")
+                item("Background tabs can no longer raise a context menu over the foreground tab; new tabs suspend the outgoing session.")
+                item("Defence in depth: wallpapers reject absurd image dimensions; game error screen no longer cleared by onPageFinished; home blocked-count no longer double-counts ads.")
+                item("Shields rescue parser no longer applies \$to/\$denyallow as origin filters; Tor settings card no longer auto-contacts check.torproject.org; Clear browsing data in the menu now asks for confirmation.")
+                item("Tor proxy settings API call now sends the proper { value: { proxyType: ‘socks’ … } } payload; autofill now fills first/last name correctly.")
+            }
+            Group("Changed") {
+                item("Shields stats writes are serialized under one lock so HTTPS-upgrade counts cannot be lost.")
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        VersionCard(
+            title = "0.1.3-beta",
+            badge = "2026-12-10 · prerelease",
+            initiallyExpanded = true
+        ) {
+            Group("Added") {
+                item("apex://changelog — the changelog now ships inside the app and tracks GitHub Releases.")
                 item("Mobile game fit: desktop HTML layouts are zoom-fitted to phone width, and game pages get a device-width viewport.")
-                item("Responsive game catalog: 2048 (swipe + keys), Flappy Bird (tap), and a touch-controlled Snake replaced the previous desktop games; every bundled game is verified in a mobile browser harness (load, fit, input, screenshots).")
+                item("Responsive game catalog: 2048 (swipe + keys), Flappy Bird (tap), and a touch-controlled Snake; every bundled game is verified in a mobile browser harness (load, fit, input, screenshots).")
             }
             Group("Removed") {
                 item("Desktop-layout games (Tetris, Pacman, Bounce, Defender, Spider) removed from the games catalog in favor of responsive titles.")

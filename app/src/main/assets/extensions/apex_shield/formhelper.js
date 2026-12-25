@@ -127,9 +127,11 @@
     const last = fullName.trim().split(/\s+/).slice(1).join(' ');
     if (ac === 'email' || type === 'email' || hint.includes('email') || hint.includes('e-mail')) return profile.email;
     if (ac === 'tel' || type === 'tel' || hint.includes('phone') || hint.includes('mobile')) return profile.phone;
-    if (ac === 'name' || /(^|\s)(full\s*)?name(\s|$)/.test(hint)) return fullName;
+    // Given/family names first: the generic "name" pattern also matches
+    // "first name"/"last name" via the trailing "name" token.
     if (ac === 'given-name' || hint.includes('first')) return first;
     if (ac === 'family-name' || hint.includes('last')) return last;
+    if (ac === 'name' || /(^|\s)(full\s*)?name(\s|$)/.test(hint)) return fullName;
     if (ac.includes('street-address') || hint.includes('address') || hint.includes('street')) return profile.street;
     if (ac === 'address-level2' || hint.includes('city') || hint.includes('town')) return profile.city;
     if (ac === 'postal-code' || hint.includes('postal') || hint.includes('zip')) return profile.postal;

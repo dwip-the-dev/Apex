@@ -50,6 +50,18 @@ fun ApexToolsPage(
     var b64Input by remember { mutableStateOf("") }
     var b64Output by remember { mutableStateOf("") }
     var b64Error by remember { mutableStateOf(false) }
+    var hashInput by remember { mutableStateOf("") }
+    val hashOutput = remember(hashInput) {
+        if (hashInput.isEmpty()) {
+            ""
+        } else {
+            runCatching {
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(hashInput.toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) }
+            }.getOrDefault("")
+        }
+    }
     // Hoisted beside the other tool state: folding the UUID card must not
     // regenerate the UUID the user was about to copy.
     var uuid by remember { mutableStateOf(UUID.randomUUID().toString()) }
@@ -255,6 +267,49 @@ fun ApexToolsPage(
                                 else MaterialTheme.colorScheme.onSurface
                         )
                     }
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        ToolCard("SHA-256 hash", initiallyExpanded = false) {
+            Text(
+                "Hashes text locally. Nothing leaves your device.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = hashInput,
+                onValueChange = { hashInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Text to hash") },
+                placeholder = { Text("Type or paste text") }
+            )
+            if (hashOutput.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SelectionContainer {
+                        Text(
+                            hashOutput,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("Apex", hashOutput)
+                        )
+                    }
+                ) {
+                    Text("Copy hash")
                 }
             }
         }

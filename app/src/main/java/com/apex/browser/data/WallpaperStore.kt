@@ -118,7 +118,11 @@ class WallpaperStore(
             failedAt[seed] = System.currentTimeMillis()
             return
         }
-        val decoded = withContext(Dispatchers.IO) { decodeSampled(bytes) } ?: run {
+        val decoded = withContext(Dispatchers.IO) {
+            // A hostile or corrupt image must never crash the app: decode
+            // failures (OOM/IllegalArgument) fall back to the plain seed.
+            runCatching { decodeSampled(bytes) }.getOrNull()
+        } ?: run {
             failedAt[seed] = System.currentTimeMillis()
             return
         }
@@ -230,6 +234,10 @@ class WallpaperStore(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        // Reject absurd headers outright so the sample loop cannot overflow.
+        if (bounds.outWidth > MAX_DECODE_DIMENSION || bounds.outHeight > MAX_DECODE_DIMENSION) {
+            return null
+        }
         var sampleSize = 1
         val longest = max(bounds.outWidth, bounds.outHeight)
         while (longest / (sampleSize * 2) >= MAX_DECODED_DIMENSION) {
@@ -269,6 +277,7 @@ class WallpaperStore(
         private const val MAX_TEXT_BYTES = 1024 * 1024
         private const val MAX_IMAGE_BYTES = 6 * 1024 * 1024
         private const val MAX_DECODED_DIMENSION = 1600
+        private const val MAX_DECODE_DIMENSION = 8192
         private const val MAX_MEMORY_BITMAPS = 2
         private const val MAX_CACHED_FILES = 48
         private const val NEGATIVE_CACHE_TTL_MS = 15 * 60 * 1000L

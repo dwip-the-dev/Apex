@@ -617,7 +617,8 @@ fun NewTabPage(
     val refreshScope = rememberCoroutineScope()
     val destinations = if (isPrivate) emptyList<Bookmark>() else bookmarks.take(8)
     val recentHistory = if (isPrivate) emptyList<HistoryEntry>() else history.take(5)
-    val blockedCount = blockedSeries.sum() + adSeries.sum()
+    // blockedSeries already counts every blocked request (ads included).
+    val blockedCount = blockedSeries.sum()
     val homeSuggestions = remember(query, bookmarks, history, openTabs, searchSuggestionsEnabled, isPrivate) {
         if (isPrivate) {
             emptyList()

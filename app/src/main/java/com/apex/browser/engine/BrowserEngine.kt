@@ -491,7 +491,9 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             } else {
                 runtime.webExtensionController.disable(extension, WebExtensionController.EnableSource.APP)
             }
-            operation.accept({ updated -> shieldExtension = updated }, { error ->
+            operation.accept({ updated ->
+                if (updated != null) shieldExtension = updated
+            }, { error ->
                 Log.w(TAG, "Unable to toggle shield", error)
             })
         }.onFailure { Log.w(TAG, "Unable to toggle shield", it) }
@@ -543,7 +545,8 @@ class BrowserEngine(context: Context, initial: AppSettings) {
             "android-app", "apex", "view-source", "chrome",
             "chrome-resource", "moz-extension", "jar", "wyciwyg",
             "filesystem" -> true
-            else -> false
+            // Fail closed: an unknown scheme is never loaded inside Gecko.
+            else -> true
         }
     }
 
